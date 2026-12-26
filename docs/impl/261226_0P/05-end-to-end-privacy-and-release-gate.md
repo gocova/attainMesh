@@ -16,6 +16,8 @@ Demonstrate pairwise pool edit leaves every commercial value unchanged, correct 
 
 Actual browser tests of complete Quick and flexible synthetic commercial model, including modifying roles, grouping, weights, quota and continuation; confirm ability to define rules in tool, not approval of real rules. Verify old golden and new independent test values, browser worker responsiveness/cancel/replay, network inspection, build/typecheck/test/benchmark actual evidence. User accepts real product; no optional Set 0S dependency, no XLSX parser.
 
+At MVP gate run the §12.1 real production lightweight measurements on agreed test device/browser and fixtures: cold Quick ≤100 KiB gzip JS, complete distinct reachable JS chunks ≤250 KiB gzip (including worker/host glue), WASM, CSS and assets reported separately; graph/router 60 FPS target, representative table editing, worker progress/cancel and memory. Compare Set 01/04 baselines; report actual raw/gzip/chunk path, frame-time/FPS distributions, workload and timing/memory with environment. Resolve significant regressions or obtain explicit exception approval; no fabricated results. Preserve original kernel benchmark and real privacy/functional gates.
+
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.
 

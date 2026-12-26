@@ -15,6 +15,8 @@ Build client and worker, run synthetic fixed and lognormal test case locally, ve
 
 Replace explicitly labeled fixture service in production Play with real API, actual chosen WASM worker if accepted, with managed ownership and revision IDs. Demo mode remains opt-in with clear labeling. Implement actual Quick run first; test fixed original and Quick no/amount/rate/partial commission, actual results, stale/cancel/error states. No numerical fallback to demo.
 
+Keep native Web Worker and existing framework-independent model. Use real accepted WASM host/worker interface (AssemblyScript-first), binary/JS glue lazy-loading and coarse batch calls; no numerical execution on UI main thread, no eager graph-editor import into Quick. Measure actual Quick cold-load chunks and report worker/host JS and WASM separate, compare visual baseline.
+
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.
 

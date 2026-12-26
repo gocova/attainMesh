@@ -17,7 +17,7 @@ Implement a small interpreter over typed instruction objects, not graph traversa
 Unit-test each supported primitive across compatible shapes and broadcast cases, reject invalid types/units/shapes/positions, test legal zero vs invalid reads and illegal scratch reuse. Independently assert exact sums/counts, separate contributor/destination scopes and preserve untouched values. Test empty selected scopes, all/any, negative nonzero masks, selected invalid versus unselected invalid, divide-by-zero policies and signed 64-bit boundary overflow. Two worlds do not share state; no higher-level policy/graph execution yet.
 
 
-Signed Int64 add/sub/mul/div/reductions use checked operations in every build/target (including MIN / -1 and division-zero). Preserve f64 order and explicit finite checks, no fast-math. Run same independent tests on chosen VM target; if WASM, actual host/worker execution as well as native unit tests.
+Signed Int64 add/sub/mul/div/reductions use checked operations in every build/target (including MIN / -1 and division-zero). Preserve f64 order and explicit finite checks, no fast-math. Run same independent tests on chosen VM target; if WASM, actual debug and optimized binary host/worker execution and independent oracle checks (native unit tests additionally only for a later Rust target).
 
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.

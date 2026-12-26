@@ -9,6 +9,8 @@ Apply `docs/impl/COMMON-PROMPT-261226.md` and this prompt. Work from repository 
 ## Task
 Render selected asset/table or node output with stable row keys/typed columns, operation menu (select, join, fixed-value, calculate, group, allocate, MAX/IF, publish), graph node/port/edge visual controls, inspector and lineage/messages. Basic real draft selection/node/connection gestures use shared commands or minimal typed prototype state refined in Set 04, no vendor state as authoritative model. Provide create/link/delete/layout/fit/zoom interactions; graph types distinguish source/transform/aggregate/publish/metric/policy. Node colors support labels not color-only. Keep sort/filter temporary unless explicit model step and advanced unsupported nodes inspectable. No arbitrary formula or hidden evaluator.
 
+Use chosen graph library behind a small SolidJS adapter, never authoritative canonical state. Stable IDs and scoped cell/node updates; lazy-load graph. Use native/table core/Solid adapter as agreed; add TanStack Solid Virtual only if measured large-table workload benefits while maintaining editing/focus/keyboard. Measure actual graph dragging and table edits on agreed fixture and report frame times, memory where observable, and graph chunk size.
+
 ## Acceptance
 Real browser interactions with drag/connect/select, table and graph selections reflect shared project, incompatible ports/cycle diagnostics where structural validation available, layout does not alter executable order. Demo output labeled. Test keyboard-accessible alternatives and undo path once authoring support enabled; record remaining Set 04 items, no numerical gate.
 

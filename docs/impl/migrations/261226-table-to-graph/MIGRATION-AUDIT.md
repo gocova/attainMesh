@@ -2,7 +2,7 @@
 
 ## Status / preflight evidence
 
-Approved migration direction with latest explicit user corrections D8 (business rules authored by the user, not frozen in the spec) and D10 (prefer WASM/Rust defaults and 64-bit numeric values). This is a documentation-only candidate. No stage STATUS file or implemented source observed at preflight; existing docs, examples, designs and untracked user work were preserved. Local preflight found Node v26.7.0, Rust/Cargo 1.95.0 and installed wasm32-unknown-unknown target; wasm-pack not installed. No actual VM build, runtime test, dependency installation or benchmark performed. Verify toolchain compatibility at Set 07.
+Approved migration direction with latest explicit user corrections D8 (business rules authored by the user, not frozen in the spec) and D10 (WASM-compatible defaults and 64-bit numeric values). Subsequent user-approved refinements: SolidJS-first lightweight frontend with conditional Solid Flow preference, graph-specific dependency exception and TypeScript-like WASM-first (AssemblyScript) before considering Rust. Historical migration prompt/matrix and v0.3 are intentionally unchanged. This is a documentation-only candidate. No stage STATUS file or implemented source observed at preflight; existing docs, examples, designs and untracked user work were preserved. Local preflight found Node v26.7.0, Rust/Cargo 1.95.0 and installed wasm32-unknown-unknown target; wasm-pack not installed. No actual VM build, runtime test, dependency installation or benchmark performed. Verify toolchain compatibility at Set 07.
 
 Sources: [historical spec](../../../initial_specs/attainmesh-spec-v0.3.md), [old common](../../COMMON-PROMPT.md), [old plan](../../README.md), all 37 old increments, [design concept](../../../design/ui-concepts.html), [migration matrix](MIGRATION-MATRIX.md), [migration prompt](MIGRATION-PROMPT.md), accepted preflight D1–D10 with corrections. See [candidate spec](../../../initial_specs/attainmesh-spec-v0.4.md) §14 and [execution plan](../../README-261226.md).
 
@@ -19,12 +19,13 @@ Sources: [historical spec](../../../initial_specs/attainmesh-spec-v0.3.md), [old
 | D7 | General fixed-value column generates exactly two nodes; sparse explicit records with missing distinct from zero; conserved vs overlapping credit explicit. | Stable JOIN, static binding, flexible allocation/grain. |
 | **D8** | **Latest user correction: do not predefine actual business rules.** Generic authoring must let user define and change them. Synthetic BD/PAM test is only a mathematical oracle, not business policy. | Generic capability and equivalence gate; no pending actual business rules required for MVP. |
 | D9 | Preview 2,000, Quick 10,000, advanced 50,000; batch 4096, managed buffers 256 MiB, CRN on; retain when feasible. | Measure memory, cancellation, replay, exact stats on actual runtime. |
-| **D10** | **Latest user correction:** prefer WASM/Rust defaults; f64/i64 for nearly all values; original fixed 18-register contract, explicit LE/8-byte alignment, compact structural metadata, checked arithmetic. | Set 07 actual Rust/WASM bridge spike and approval. One production VM; TS fallback only with approval. BigInt/decimal int bridge, offset bounds and exact tests. |
+| **D10** | **Latest user correction:** start TypeScript-like → WASM (AssemblyScript first), Rust not prerequisite; f64/i64 for nearly all values; original fixed 18-register contract, explicit LE/8-byte alignment, compact structural metadata, checked arithmetic. | Set 07 actual AssemblyScript/WASM bridge spike and approval. One production VM; Rust later only if justified, plain TS contingency explicitly approved. BigInt/decimal int bridge, offset bounds, debug/optimized WASM checks. |
 | Sequencing | Visual workbench, canonical authoring first; then engine. | Explicit review and numerical fixture separation. |
-| Libraries | Reuse lean existing; >2 direct runtime dependencies or excessive complexity → alternative/reduced licensed version, scratch last; exceptions approved. | Review actual dependency trees, licenses and versions per stage. |
+| Libraries | SolidJS-first, browser-native/headless; reuse lean existing; >2 direct runtime dependencies or excessive complexity → alternative/reduced licensed version, scratch last; graph exception permits Solid Flow over Drawflow if better integration/maintainability on same proof, Drawflow if consistently easier. | Review actual compatible versions, dependency trees, licenses, graph comparison and measured footprint; exact selection approved per stage. |
+| Frontend budgets | Cold Quick ≤100 KiB gzip JS; total distinct MVP ≤250 KiB gzip JS including worker glue, WASM/CSS/assets separate; 60 FPS target on agreed device, not measured. | Set 01 measure, Set 04 regress, Set 0P actual worker/release measurement. Approve deviations explicitly. |
 | XLSX | Long-term only, separate approval. | No short-term/MVP parser, dependency or acceptance gate. |
 
-No remaining decision about actual BD/PAM business rules is necessary. Exact stack/packages, VM implementation target, checked bridge, PRNG version, SD convention/memory instrumentation and optional finite-bound numerical interpretation remain decisions at relevant pre-implementation gates, not invented facts.
+No remaining decision about actual BD/PAM business rules is necessary. Exact SolidJS-compatible stack/packages, graph-library comparison and target measurements, AssemblyScript-first VM implementation target, checked bridge, PRNG version, SD convention/memory instrumentation and optional finite-bound numerical interpretation remain decisions at relevant pre-implementation gates, not invented facts.
 
 ## Traceability: every original numbered increment
 
@@ -74,7 +75,7 @@ Every retained legacy body preserves its original task and acceptance text excep
 
 | Prior contract | Candidate anchors / implementation home |
 |---|---|
-| 3-layer model; fixed register ABI, source, R0/R1, typed arithmetic, scoped writes, constant directory, copy/publish/import | §§2–4; Set 07; original deterministic golden unchanged. WASM/Rust-friendly explicit layout. |
+| 3-layer model; fixed register ABI, source, R0/R1, typed arithmetic, scoped writes, constant directory, copy/publish/import | §§2–4; Set 07; original deterministic golden unchanged. WASM-compatible explicit layout; AssemblyScript first, Rust optional. |
 | Canonical keyed data, stable row order, typed joins, units, overrides | §§3.4, 5; Sets 04, 0A, 0M; one schema, sparse fixed lookup, explicit source and row grain. |
 | Policy post-commercial, independent scratch, immutable snapshots, accounting, reference ratio, no double count | §§6, 9; Set 0D preserves original tests and adds Quick. |
 | Stochastic provider boundary, fixed/lognormal, addressed randomness and reproducibility | §§7–8; Set 0G, unchanged original; mandatory Gaussian/router/branches Set 0M. |
@@ -94,7 +95,7 @@ Every retained legacy body preserves its original task and acceptance text excep
 | Generator controls, handles and fields, setup and later edits | 01/04 | 0M Gaussian, Beta, Lognormal, router and provider plans; 0P controls |
 | Flexible authoring of role/grain/allocation/MAX/publish/continuation | 04 user authoring, not fixed rules | 0M independent generic model; 0P editable actual end-to-end model |
 | Actual worker, local privacy, progress/cancel/replay, reports, benchmarks | 01/04 contracts only | 0J actual kernel; 0P local browser network inspection and release |
-| Lean libraries, one canonical model and one VM | New common and 01/07 approvals | Stage-specific dependency reviews, actual target proof |
+| Lean SolidJS frontend, preferred integrated Solid Flow, one canonical model and one VM | New common and 01/07 approvals | Graph comparison, dependency/bundle/interaction baseline and regression in 04/0P; actual TypeScript-like WASM target proof in 07 |
 | XLSX long-term | None for MVP | 0S planning placeholder only if separately requested |
 
 ## Gate order and verification

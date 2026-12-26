@@ -2,7 +2,7 @@
 
 **Prerequisite:** Set 0M accepted.
 
-**Gate:** Real worker + accepted authoring UI, full browser gates, privacy and regression.
+**Gate:** Real worker + accepted authoring UI, full browser gates, lightweight bundle/interaction regression, privacy and original numerical benchmark.
 
 Use the [candidate specification](../../initial_specs/attainmesh-spec-v0.4.md) and [revised common prompt](../COMMON-PROMPT-261226.md). Read this README and relevant original acceptance anchors; accept each increment before the next. An increment may not claim the stage gate passed until all required increments and tests have passed. Record evidence in this folder’s STATUS.md using the common prompt.
 

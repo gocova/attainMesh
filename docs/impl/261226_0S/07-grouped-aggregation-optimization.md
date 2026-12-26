@@ -10,7 +10,7 @@ Apply `docs/impl/COMMON-PROMPT-261226.md` and this prompt. Work from repository 
 Demonstrate repeated-mask scan bottleneck using measured benchmark; approve the grouped aggregation semantics, compatibility limits and a fallback. Set 0P accepted (includes Stage 6 kernel gate), no ABI redesign without user approval.
 
 ## Task
-Prototype a typed deterministic grouped reduction for applicable workloads preserving explicit contributor/destination masks, stable reduction ordering, units, validity, checked integer overflow, empty-group behavior and destination scopes. Keep fixed register ABI and external storage ownership. If group membership overlaps, preserve semantics or reject shortcut explicitly, rather than double counting/losing values. No GPU/WASM by default.
+Prototype a typed deterministic grouped reduction for applicable workloads preserving explicit contributor/destination masks, stable reduction ordering, units, validity, checked integer overflow, empty-group behavior and destination scopes. Keep fixed register ABI and external storage ownership. If group membership overlaps, preserve semantics or reject shortcut explicitly, rather than double counting/losing values. No additional GPU/backend or WASM acceleration rewrite by default; preserve the accepted existing VM target.
 ## Acceptance
 Compare grouped/ungrouped kernels per world on distinct groups, overlapping memberships where supported, zero/invalid/empty and integer bounds; golden outputs and full policy comparison unchanged. Benchmark actual time and memory against matched baseline, report limitations. Leave default off if improvement or correctness unverified.
 

@@ -12,6 +12,8 @@ Implement versioned canonical draft JSON export/import and validation (explicit 
 ## Acceptance
 Real browser/headless tests across all accepted authoring behaviors; exact project round-trip and stable IDs, no duplicate steps, sparse fixed values persisted, mapping and generator config preserved, invalid/canceled/stale states, no network transmission. Build/typecheck/test and authoring gate. User accepts visual-first milestones before Set 07.
 
+Repeat Set 01 lightweight baseline against actual canonical authoring: cold Quick and full frontend gzip JS, graph/router frame-time distribution and stable cell/node projections (normal and larger fixtures). Explain changes and resolve material regressions or obtain explicit approval; no simulated numbers from a fixture adapter are evidence of runtime performance.
+
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.
 

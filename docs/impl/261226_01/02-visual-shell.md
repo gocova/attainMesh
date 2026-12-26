@@ -9,6 +9,8 @@ Apply `docs/impl/COMMON-PROMPT-261226.md` and this prompt. Work from repository 
 ## Task
 Build a real local-first desktop-oriented workbench with responsive layouts and clear Quick/Table/Graph navigation. Project tree left and inspector right collapsible (hidden for novice); central breadcrumb/path, graph/table and results/debug panes. Reference `docs/design/ui-concepts.html` and generated reference images for direction, not unapproved features. Organize data, generator assets, programs, scenarios, policies, snapshots/results. Keep active project/mode/selection in canonical draft/view state; do not fork model when changing views. Provide fixture project and coherent design tokens, accessible labels/keyboard focus, resize/collapse and basic empty/error states.
 
+Use SolidJS reactive projections, native CSS and browser navigation/state where suitable; no general UI suite or additional store. Make Quick the default lightweight route, lazy-load graph/editor and advanced panels, prove cold Quick does not fetch those chunks.
+
 ## Acceptance
 Run real browser tests for navigation, mode/selection/data persistence in memory, collapsible panes, viewport and keyboard access. No backend/account/telemetry, no VM. No static screenshot as sole acceptance.
 

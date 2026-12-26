@@ -17,7 +17,7 @@ Reuse existing visual scaffold and accepted Set 07 target/ABI/tooling; no duplic
 Run `npm run typecheck`, `npm test` and `npm run build` (or the approved equivalents); show zero failures and the actual exit statuses. Test error context and numeric/unit helpers that are introduced. Inspect the built kernel dependency direction; no UI, DOM, network or unneeded runtime deps. If a required command cannot run, stop and explain.
 
 
-Keep strict TS host and Rust module/build if target accepted. Separate dev dependencies; justify runtime and Rust crates with the common library strategy. Include native and actual WASM host tests, exact i64 codecs and no DOM/UI/network in kernel. Preserve visual build/tests.
+Keep strict TS host and isolated AssemblyScript/approved WASM source and compiler build; avoid treating the AS subset as ordinary tsc input. Separate compiler/dev dependencies from actual shipped runtime imports; justify runtime/allocator and bindings with common library strategy. Include actual debug/optimized WASM host tests, exact i64 codecs and no DOM/UI/network in kernel; native tests only if Rust later approved. Preserve visual build/tests and report module/host glue size.
 
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.

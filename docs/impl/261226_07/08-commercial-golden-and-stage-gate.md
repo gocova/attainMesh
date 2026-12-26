@@ -16,7 +16,7 @@ Integrate in-memory project → compile → fixed-input fill of R1 → world-maj
 Run actual full build, typecheck, tests and independently compare all commercial golden outputs. Produce a gate checklist for §11 Stage 2 and every §14.3 requirement through Stage 2 (including ABI, constants, validity, masks, scratch, hazards, overflow, cycle/split/zero/fan-out), with concrete tests/results. Payout values are expected fixture data only until Stage 4. Obtain Stage 2 acceptance.
 
 
-Gate actual chosen execution target on original in-memory worlds; if Rust/WASM, verify same fixture through real instantiated WASM host/worker and native tests, document tolerances. The existing UI remains fixture-backed until Set 0P; do not claim actual user simulation yet.
+Gate actual chosen execution target on original in-memory worlds; verify same fixture through real instantiated debug and optimized WASM host/worker when WASM chosen; native tests additionally only if Rust later selected; document tolerances. The existing UI remains fixture-backed until Set 0P; do not claim actual user simulation yet.
 
 ## Verification and handoff
 Run applicable real build/typecheck/test commands recorded in the approved tooling baseline (browser interaction tests for visual work, selected target tests for numerical work); record exact commands, outcomes, changed files, oracle results, and unresolved blockers. Do not fabricate evidence or modify future increments. Follow status and approval rules in common prompt.

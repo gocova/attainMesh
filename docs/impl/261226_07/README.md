@@ -2,13 +2,13 @@
 
 **Prerequisite:** Set 04 accepted.
 
-**Gate:** Confirm one WASM/Rust-compatible target; pass original deterministic ABI/VM/commercial golden on selected runtime.
+**Gate:** Confirm one TypeScript-like WASM-first target (AssemblyScript preferred); pass original deterministic ABI/VM/commercial golden on selected runtime.
 
 Use the [candidate specification](../../initial_specs/attainmesh-spec-v0.4.md) and [revised common prompt](../COMMON-PROMPT-261226.md). Read this README and relevant original acceptance anchors; accept each increment before the next. An increment may not claim the stage gate passed until all required increments and tests have passed. Record evidence in this folder’s STATUS.md using the common prompt.
 
 ## Ordered increments
 
-1. [Finalize kernel contracts and prove WASM/Rust-compatible bridge](01-kernel-contracts-wasm-bridge.md)
+1. [Finalize kernel contracts and prove TypeScript-like WASM bridge](01-kernel-contracts-wasm-bridge.md)
 2. [Complete portable kernel scaffold and test harness](02-scaffold-and-test-harness.md)
 3. [Complete runtime contracts and unchanged deterministic golden fixture](03-schema-fixtures-and-stage-gate.md)
 4. [Implement fixed register memory and sealed constant segment](04-register-memory-and-constants.md)

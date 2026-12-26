@@ -2,7 +2,7 @@
 
 **Prerequisite:** None; approved candidate plan.
 
-**Gate:** Actual browser interactions with labeled demo numerical results; approve visual path.
+**Gate:** Actual SolidJS browser interactions with labeled demo numerical results; approve graph choice, measured frontend bundle/interaction baseline and visual path.
 
 Use the [candidate specification](../../initial_specs/attainmesh-spec-v0.4.md) and [revised common prompt](../COMMON-PROMPT-261226.md). Read this README and relevant original acceptance anchors; accept each increment before the next. An increment may not claim the stage gate passed until all required increments and tests have passed. Record evidence in this folder’s STATUS.md using the common prompt.
 
