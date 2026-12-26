@@ -1,0 +1,23 @@
+{
+  "browser": "151.0.7922.34",
+  "tests": [
+    {
+      "graph": "solid",
+      "beforeCount": 40,
+      "selectedClass": "solid-flow__node solid-flow__node-default connectable draggable nopan selectable selected",
+      "keyboardMove": true,
+      "afterDelete": 40,
+      "zoomChanged": true,
+      "errors": []
+    },
+    {
+      "graph": "draw",
+      "beforeCount": 40,
+      "selectedClass": "drawflow-node source selected",
+      "keyboardMove": false,
+      "afterDelete": 39,
+      "zoomChanged": true,
+      "errors": []
+    }
+  ]
+}

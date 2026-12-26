@@ -1,0 +1,6 @@
+body { font-family: sans-serif; margin: 24px; }
+.canvas { width: 900px; height: 500px; border: 1px solid #889; position: relative; }
+.typed-node { min-width: 105px; padding: 8px; font-size: 13px; color: #152839; background: #e3f0f7; }
+.drawflow .drawflow-node.typed { width: 130px; padding: 3px; }
+.drawflow .drawflow-node.typed .input { left: -10px; }
+.drawflow .drawflow-node.typed .output { right: -10px; left: auto; }

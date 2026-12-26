@@ -6,6 +6,8 @@
 
 Use the [candidate specification](../../initial_specs/attainmesh-spec-v0.4.md) and [revised common prompt](../COMMON-PROMPT-261226.md). Read this README and relevant original acceptance anchors; accept each increment before the next. An increment may not claim the stage gate passed until all required increments and tests have passed. Record evidence in this folder’s STATUS.md using the common prompt.
 
+See the [progress and completion ledger](STATUS.md) for the increment 01 comparison, approved tooling, and verification evidence. The [scaffold and contracts](scaffold-contracts.md) document local commands and the fixture boundary.
+
 ## Ordered increments
 
 1. [Agree visual workbench, minimal contracts and dependency plan](01-visual-contracts-tooling.md)

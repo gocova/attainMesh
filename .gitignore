@@ -44,3 +44,7 @@ _backup/*.tar*
 # testing and dev
 
 # Operator-specific named Wrangler configs; the reusable local config stays tracked.
+
+# Playwright output
+/test-results/
+/playwright-report/

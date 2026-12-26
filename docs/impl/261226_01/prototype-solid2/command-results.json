@@ -1,0 +1,14 @@
+{
+  "solid": {
+    "passed": true,
+    "browser": "151.0.7922.34",
+    "stableId": "source-0",
+    "errors": []
+  },
+  "draw": {
+    "passed": true,
+    "browser": "151.0.7922.34",
+    "stableId": "source-0",
+    "errors": []
+  }
+}

@@ -1,0 +1,12 @@
+:root {
+  color: #182533;
+  background: #f4f7f8;
+  font: 1rem / 1.5 system-ui, sans-serif;
+}
+
+main { max-width: 38rem; margin: 2rem auto; padding: 0 1rem; }
+button { font: inherit; padding: .45rem .8rem; }
+button:focus-visible { outline: 3px solid #19777a; outline-offset: 3px; }
+table { border-collapse: collapse; margin: 1rem 0; background: white; }
+caption, th, td { padding: .35rem .65rem; text-align: left; }
+th, td { border: 1px solid #ccd9df; }

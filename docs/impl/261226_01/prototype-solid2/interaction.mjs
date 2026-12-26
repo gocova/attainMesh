@@ -1,0 +1,40 @@
+import { chromium } from 'playwright';
+import { writeFileSync } from 'node:fs';
+
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_BIN });
+const results = { browser: browser.version(), tests: [] };
+for (const graph of ['solid', 'draw']) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(`http://127.0.0.1:4173/?graph=${graph}`, { waitUntil: 'networkidle' });
+  const selector = graph === 'solid' ? '.solid-flow__node' : '.drawflow-node';
+  const node = page.getByText('Source 0 · ratio', { exact: true });
+  await node.waitFor();
+  const parent = node.locator(`xpath=ancestor-or-self::*[contains(concat(' ', normalize-space(@class), ' '), ' ${graph === 'solid' ? 'solid-flow__node' : 'drawflow-node'} ')][1]`);
+  const beforeCount = await page.locator(selector).count();
+  await node.click();
+  const selectedClass = await parent.getAttribute('class');
+  const beforeKey = await node.boundingBox();
+  await page.keyboard.press('ArrowRight');
+  const afterKey = await node.boundingBox();
+  const keyboardMove = !!beforeKey && !!afterKey && Math.abs(afterKey.x - beforeKey.x) > 0.1;
+  await page.keyboard.press('Delete');
+  await page.waitForTimeout(300);
+  const afterDelete = await page.locator(selector).count();
+  const pane = page.locator('.canvas');
+  const beforeZoom = await pane.locator(selector).last().boundingBox();
+  const bounds = await pane.boundingBox();
+  if (!bounds) throw new Error('Missing canvas');
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  if (graph === 'draw') await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -200);
+  if (graph === 'draw') await page.keyboard.up('Control');
+  await page.waitForTimeout(500);
+  const afterZoom = await pane.locator(selector).last().boundingBox();
+  results.tests.push({ graph, beforeCount, selectedClass, keyboardMove, afterDelete, zoomChanged: !!beforeZoom && !!afterZoom && Math.abs(beforeZoom.width - afterZoom.width) > 0.1, errors });
+  await page.close();
+}
+await browser.close();
+writeFileSync('interaction-results-v2.json', JSON.stringify(results, null, 2) + '\n');
+console.log(JSON.stringify(results, null, 2));

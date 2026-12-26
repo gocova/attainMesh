@@ -1,0 +1,16 @@
+{
+  "name": "attainmesh-graph-comparison",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dschz/solid-flow": "0.2.6",
+    "drawflow": "0.0.60",
+    "solid-js": "1.9.21"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vite-plugin-solid": "2.11.17"
+  }
+}

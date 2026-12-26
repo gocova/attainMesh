@@ -3,5 +3,29 @@
   "version": "1.0.0",
   "main": "index.js",
   "author": "gocova@hotmail.com",
-  "license": "MIT"
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/unit/*.test.mjs",
+    "test:browser": "playwright test",
+    "measure:bundle": "node scripts/measure-bundle.mjs"
+  },
+  "dependencies": {
+    "@dschz/solid-flow": "1.0.4",
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@solidjs/vite-plugin": "3.0.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
 }

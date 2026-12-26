@@ -1,0 +1,90 @@
+declare const idBrand: unique symbol;
+type Id<Kind extends string> = string & { readonly [idBrand]: Kind };
+
+export type ProjectId = Id<'project'>;
+export type TableId = Id<'table'>;
+export type ColumnId = Id<'column'>;
+export type NodeId = Id<'node'>;
+export type PortId = Id<'port'>;
+export type EdgeId = Id<'edge'>;
+export type ProgramId = Id<'program'>;
+export type ScenarioId = Id<'scenario'>;
+export type PolicyId = Id<'policy'>;
+export type GeneratorId = Id<'generator'>;
+export type CurveId = Id<'curve'>;
+export type AssetId = Id<'asset'>;
+export type RowKey = Id<'row-key'>;
+export type Revision = number & { readonly [idBrand]: 'revision' };
+
+export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
+export type Column = { readonly id: ColumnId; readonly label: string } & (
+  | { readonly type: 'money'; readonly currency: string }
+  | { readonly type: Exclude<ValueType, 'money'> }
+);
+export type Cell = string | number | boolean | null;
+export interface InputTable {
+  readonly id: TableId;
+  readonly label: string;
+  readonly columns: readonly Column[];
+  readonly keyColumn: ColumnId;
+  readonly rows: readonly { readonly key: RowKey; readonly cells: Readonly<Partial<Record<ColumnId, Cell>>> }[];
+}
+
+export type ProgramKind = 'stochastic' | 'commercial' | 'policy';
+export type AssetRef =
+  | { readonly kind: 'generator'; readonly id: GeneratorId }
+  | { readonly kind: 'curve'; readonly id: CurveId }
+  | { readonly kind: 'asset'; readonly id: AssetId }
+  | { readonly kind: 'table'; readonly id: TableId };
+export interface Port {
+  readonly id: PortId;
+  readonly label: string;
+  readonly type: ValueType;
+  readonly direction: 'input' | 'output';
+}
+export interface Node {
+  readonly id: NodeId;
+  readonly label: string;
+  readonly operation: string;
+  readonly ports: readonly Port[];
+  readonly references: readonly AssetRef[];
+}
+export interface Endpoint {
+  readonly node: NodeId;
+  readonly port: PortId;
+}
+export interface Edge {
+  readonly id: EdgeId;
+  readonly from: Endpoint;
+  readonly to: Endpoint;
+}
+export interface Program {
+  readonly id: ProgramId;
+  readonly kind: ProgramKind;
+  readonly nodes: readonly Node[];
+  readonly edges: readonly Edge[];
+}
+export interface Project {
+  readonly id: ProjectId;
+  readonly label: string;
+  readonly tables: readonly InputTable[];
+  readonly programs: readonly Program[];
+  readonly scenarios: readonly { readonly id: ScenarioId; readonly label: string }[];
+  readonly policies: readonly { readonly id: PolicyId; readonly program: ProgramId }[];
+}
+export interface Diagnostic {
+  readonly severity: 'error' | 'warning';
+  readonly code: string;
+  readonly message: string;
+  readonly location?: { readonly table: TableId; readonly row?: RowKey; readonly column?: ColumnId }
+    | { readonly program: ProgramId; readonly endpoint?: Endpoint };
+}
+export interface Draft {
+  readonly revision: Revision;
+  readonly project: Project;
+  readonly diagnostics: readonly Diagnostic[];
+}
+export interface ViewMetadata {
+  readonly selectedNode?: NodeId;
+  readonly positions: Readonly<Partial<Record<NodeId, { readonly x: number; readonly y: number }>>>;
+}

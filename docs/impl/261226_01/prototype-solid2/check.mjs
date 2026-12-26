@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { chromium, expect } from '@playwright/test';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const results = {};
+try {
+  for (const kind of (process.env.GRAPH ? [process.env.GRAPH] : ['solid', 'draw'])) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    console.log('Checking', kind);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`http://127.0.0.1:4173/?graph=${kind}&size=small`);
+    const canvas = page.locator('.canvas');
+    const node = kind === 'solid' ? '.solid-flow__node' : '.drawflow-node';
+    const edge = kind === 'solid' ? '.solid-flow__edge' : '.drawflow .connection';
+    const status = page.getByRole('status');
+    const button = name => page.getByRole('button', { name, exact: true });
+    const source = canvas.locator(node).filter({ hasText: 'Source 0' });
+    const destination = i => canvas.locator(node).filter({ hasText: `Source ${i}` });
+    const handle = (n, port) => n.locator(kind === 'solid' ? `.solid-flow__handle.${port === 'out' ? 'source' : 'target'}` : port === 'out' ? '.output' : '.input');
+    const center = async locator => {
+      const rect = await locator.boundingBox();
+      assert.ok(rect);
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    };
+    const gesture = async (from, to) => {
+      await page.mouse.move(...from);
+      await page.mouse.down();
+      await page.mouse.move(...to, { steps: 12 });
+      await page.mouse.up();
+    };
+    await expect(canvas.locator(node)).toHaveCount(3);
+    await page.waitForTimeout(300);
+    const stableId = await source.getAttribute('data-id') ?? await source.getAttribute('data-node-id');
+    assert.equal(stableId, 'source-0');
+    await gesture(await center(handle(source, 'out')), [710, 490]);
+    await expect(canvas.locator(edge)).toHaveCount(0);
+    await gesture(await center(handle(source, 'out')), await center(handle(destination(2), 'in')));
+    await expect(canvas.locator(edge)).toHaveCount(0);
+    await gesture(await center(handle(source, 'out')), await center(handle(destination(1), 'in')));
+    await expect(status).toContainText('Connected');
+    await expect(canvas.locator(edge)).toHaveCount(1);
+    await button('Undo').press('Enter');
+    await expect(canvas.locator(edge)).toHaveCount(0);
+    await button('Connect ports').press('Enter');
+    await expect(status).toContainText('Connected');
+    await expect(canvas.locator(edge)).toHaveCount(1);
+    await button('Undo').press('Enter');
+    await expect(canvas.locator(edge)).toHaveCount(0);
+    await button('Redo').press('Enter');
+    await expect(canvas.locator(edge)).toHaveCount(1);
+    await source.click();
+    await expect(source).toHaveClass(/\bselected\b/);
+    await page.keyboard.press('Delete');
+    await expect(canvas.locator(node)).toHaveCount(2);
+    await expect(canvas.locator(edge)).toHaveCount(0);
+    await button('Undo').press('Enter');
+    await expect(canvas.locator(edge)).toHaveCount(1);
+    assert.equal(await source.getAttribute('data-id') ?? await source.getAttribute('data-node-id'), stableId);
+    await page.getByLabel('Target').selectOption('source-2');
+    await button('Connect ports').press('Enter');
+    await expect(status).toContainText('Connection rejected');
+    await button('Create node').press('Enter');
+    await expect(canvas.locator(node)).toHaveCount(4);
+    const start = await center(source);
+    await gesture(start, [start[0] + 36, start[1] + 22]);
+    await expect(status).toContainText('Moved');
+    assert.ok(Math.abs((await center(source))[0] - start[0]) > 10);
+    await button('Undo').click();
+    await expect.poll(async () => Math.abs((await center(source))[0] - start[0])).toBeLessThan(3);
+    const origin = await canvas.boundingBox();
+    assert.ok(origin);
+    const pan = [origin.x + 650, origin.y + 360];
+    await gesture(pan, [pan[0] + 50, pan[1] + 30]);
+    await expect.poll(async () => Math.abs((await center(source))[0] - start[0])).toBeGreaterThan(10);
+    const preZoom = await source.boundingBox();
+    assert.ok(preZoom);
+    await page.mouse.move(...pan);
+    if (kind === 'draw') await page.keyboard.down('Control');
+    await page.mouse.wheel(0, kind === 'draw' ? -100 : 100);
+    if (kind === 'draw') await page.keyboard.up('Control');
+    await expect.poll(async () => Math.abs((await source.boundingBox()).width - preZoom.width)).toBeGreaterThan(1);
+    await button('Unmount canvas').click();
+    await expect(canvas).toHaveCount(0);
+    await button('Mount canvas').click();
+    await expect(canvas.locator(node)).toHaveCount(4);
+    await expect(canvas.locator(edge)).toHaveCount(1);
+    assert.deepEqual(errors, []);
+    results[kind] = { passed: true, browser: browser.version(), stableId, errors };
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  writeFileSync('command-results.json', JSON.stringify(results, null, 2) + '\n');
+}
+console.log(results);
