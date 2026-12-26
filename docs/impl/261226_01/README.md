@@ -1,0 +1,16 @@
+# Stage 0 / Set 261226_01 — Visual workbench
+
+**Prerequisite:** None; approved candidate plan.
+
+**Gate:** Actual browser interactions with labeled demo numerical results; approve visual path.
+
+Use the [candidate specification](../../initial_specs/attainmesh-spec-v0.4.md) and [revised common prompt](../COMMON-PROMPT-261226.md). Read this README and relevant original acceptance anchors; accept each increment before the next. An increment may not claim the stage gate passed until all required increments and tests have passed. Record evidence in this folder’s STATUS.md using the common prompt.
+
+## Ordered increments
+
+1. [Agree visual workbench, minimal contracts and dependency plan](01-visual-contracts-tooling.md)
+2. [Build the responsive application shell and navigation](02-visual-shell.md)
+3. [Build the novice import/mapping and Play journey](03-quick-journey.md)
+4. [Build visual table and typed graph workbench surfaces](04-workbench-views.md)
+5. [Build interactive stochastic generator configuration](05-generator-studio.md)
+6. [Build independent policy and advanced results views; visual stage gate](06-policy-results-visual-gate.md)
