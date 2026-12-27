@@ -2,7 +2,7 @@
 
 Prompt 01 is implemented and independently verified as recorded below. Formal historical Set 01 and shell acceptance remain open.
 
-Prompt 02 is pending and was not started. Record the browser acceptance results for both prompts here before starting Set 07.
+Prompt 02 is implemented and independently verified as recorded below. Set 07 has not started.
 
 The [isolated RevoGrid prototype](prototype-revogrid/README.md) passed its build, adapter type check, and five Chromium browser cases with RevoGrid 4.28.3 and SolidJS 2.0.6. The checks cover navigation, range selection, in-cell editing, clipboard round trips, atomic paste rejection, and revision switching. This evidence supports the adapter choice. It does not satisfy either integrated application gate.
 
@@ -17,7 +17,7 @@ CodeGraph reports 35 indexed files and traces TableEditor and Graph to the share
 
 ## Prompt 01 evidence and completion ledger
 
-**Status at the implementation handoff** — Stacked workspace implemented. The independent review below records the corrections and current evidence. [Prompt 02](02-spreadsheet-table-editor.md) remains pending.
+**Status at the implementation handoff** — Stacked workspace implemented. The independent review below records its corrections. See [Prompt 02 review](#prompt-02-independent-review) for the integrated spreadsheet evidence.
 
 - Table and Graph now open the same lazy-loaded workspace. A breadcrumb above the editors follows the active source-to-tip path while a separate selected revision can inspect an ancestor without losing later segments. The upper canvas displays table lineage nodes and dependency curves, including sibling branches; selecting a node or breadcrumb updates the materialized table below. Edits use Set 04's shared command path and select the newly created revision. Table selection is retained per table, and Quick, CSV import/mapping, fixture results and program inspection remain available.
 - Both editors open expanded with a 270 px upper pane and 440 px lower pane at desktop widths. Each pane has minimize, maximize and restore controls. Minimizing the sole expanded pane opens its counterpart. Selecting a node while the table editor is minimized opens it. Sorting by key is presentation-only. Multi-row paste is blocked while sorted to avoid writing to the wrong underlying rows.
@@ -34,4 +34,35 @@ CodeGraph reports 35 indexed files and traces TableEditor and Graph to the share
 
 ### Remaining limitations
 
-The lower pane uses the existing HTML table and textarea editor. The RevoGrid adapter and its spreadsheet interaction gate belong to Prompt 02. The canvas scrolls horizontally and supports the current single-parent table lineage. Pane sizes are fixed. Workspace and revision selection are in memory, and the fixture service remains the browser run path. OS clipboard behavior, broader accessibility, and large-lineage performance remain unverified.
+At the end of Prompt 01 the lower pane used the HTML table and textarea editor. The canvas scrolls horizontally and supports the current single-parent table lineage. Pane sizes are fixed. Workspace and revision selection are in memory, and the fixture service remains the browser run path.
+
+## Prompt 02 implementation plan
+
+- [x] Add exact RevoGrid 4.28.3 with root Yarn and preserve the isolated prototype. Port its lazy loader and disposable grid projection into the existing lower-pane table editor while retaining CSV and row/column controls.
+- [x] Route cell edits and raw clipboard rectangles through the shared typed transaction, map grid coordinates to stable row/column identities, and guard asynchronous events and revision changes. Preserve focus after successful edits; clear edit/range state on navigation.
+- [x] Verify keyboard and mouse navigation/selection, edit/cancel, clipboard copy/paste and atomic rejection against the real workspace and lineage; retain CSV, shell and fixture regressions and inspect network behavior.
+- [x] Run Yarn typecheck, relevant unit and browser suites, production build and bundle measurement; record actual results, clipboard limitations and remaining gates here. Stop before Set 07.
+
+CodeGraph reports 41 indexed files and traces the lower pane through TableEditor and EditableTable to the shared commitTableCommand. The worktree was clean at entry. The user explicitly requested this prompt following Prompt 01's independent verification; formal historical acceptance remains open. Inspected the supplied workbench reference and the standalone RevoGrid adapter and browser tests. The reference guides the existing stacked canvas and lower data pane; the integrated grid must satisfy its own browser gate.
+
+## Prompt 02 evidence and completion ledger
+
+**Status at the implementation handoff** — RevoGrid integration implemented. The independent review below records corrections and current verification. Formal historical Set 01 and shell acceptance remain open. Set 07 has not started.
+
+- Added exactly `@revolist/revogrid@4.28.3` to root `package.json` and Yarn lock; the isolated prototype is unchanged. The production build's license report includes RevoGrid's MIT notice. The loader is lazy behind the spreadsheet component: the browser shell test confirms Quick and an empty workspace do not request grid chunks, and the CSV/workspace regression records only the local preview origin for HTTP requests.
+- The lower pane now projects the selected table into RevoGrid with row and column headers. The existing typed table commands remain authoritative: `beforeedit` and raw `beforepaste` cancel widget writes and submit one range transaction. Copy encodes tabs, quotes, newlines and empty text for the existing parser. Grid coordinates resolve via selected row and column identities, and multi-row paste is rejected while presentation sorting is active. Cut, clearing and autofill write paths are canceled. Revision/table changes clear focus and pending edits; delayed paste and editor events check their originating revision. An active cell remains selected after successful edits.
+- `yarn typecheck` passed, `yarn test` passed 28/28, and `yarn build` passed (86 modules). `yarn install --frozen-lockfile --offline --non-interactive` reported the existing root installation up to date. `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser` passed 12/12 on Chrome 159.0.8154.113. The integrated grid cases cover large-grid arrow/Tab navigation and scrolling, drag and Shift+Arrow selection, double-click/F2/typing, commit/cancel/no-op, clipboard shortcuts and quoted range round trips, leading-zero keys, invalid and out-of-bounds atomic rejection, preview switching and a controlled delayed-paste race. The existing CSV, fixture, lineage, shell and pane-geometry cases also passed. Browser clipboard permissions were granted in the headless test context. Initial regressions exposed focus scrolling and rejected-editor cleanup races; these were fixed and the full suite passed. After a final stale-editor guard adjustment, the affected spreadsheet, table and lineage subset passed 6/6.
+- `yarn measure:bundle` on the production build measured cold Quick JS **26,790 gzip bytes** and all distinct JS **139,300 gzip bytes**, using per-file gzip level 9. Both are below the 100 KiB cold and 250 KiB full-JS budgets. Compared with the independently reviewed Prompt 01 baseline (25,183 and 31,001 bytes), cold and distinct JS increased by 1,607 and 108,299 bytes. These integrated figures differ from the isolated prototype's 126,444-byte comparison. No frame-rate, long-session or large-table memory benchmark was run.
+
+### Prompt 02 independent review
+
+- Verified the pinned RevoGrid 4.28.3 loader, the MIT notice in the production license report, and the existing Yarn frozen offline install. The isolated prototype remains independent. The browser regression checks that Quick and an empty workspace skip the spreadsheet chunks. The CSV flow observes only the preview origin for HTTP requests.
+- The adapter still cancels widget writes and commits through the typed table command. It closes the in-cell editor on Enter and checks the projected row and column when a save arrives. Using a multiline editor for text preserves line breaks, and recommitting unchanged empty or missing cells leaves the revision unchanged. Copy adds the record delimiter needed to preserve a terminal null in a single-column selection.
+- Focus returns to the same row and column identities after a commit, including when editing the key moves that row under sorting. Tab exits to the next row control, and Shift+Tab returns to the preceding column controls. A graph selection clears the pending cell edit and restores the chosen revision's values.
+- The browser assertions verify real clipboard shortcuts in headless Chrome, exact copied text, multiline text editing, sparse-cell no-ops, terminal nulls, successive edits, focus after reordering, and unchanged lineage on rejected input. The controlled stale-paste race and other test instrumentation are confined to browser tests. Existing CSV round-trip, stacked-pane, lineage, and fixture assertions still exercise the integrated application.
+- `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser tests/browser/spreadsheet.spec.ts tests/browser/table.spec.ts tests/browser/table-graph.spec.ts tests/browser/workspace.spec.ts tests/browser/shell.spec.ts tests/browser/fixture.spec.ts` passed 13/13 on Chrome 159.0.8154.113. This review ran the affected browser specs. Model and service unit suites were outside the UI-only change.
+- `yarn typecheck` and `yarn build` passed (86 modules). `yarn measure:bundle` measured **26,791 gzip bytes** cold Quick and **139,884 gzip bytes** across distinct JS chunks, below the 100 KiB and 250 KiB budgets. The increases from the reviewed Prompt 01 baseline are 1,608 and 108,883 gzip bytes. These are application bundle measurements. Frame rate, long-session behavior, and large-table memory remain unmeasured.
+
+### Remaining limitations
+
+Clipboard tests exercise Chrome's real browser clipboard API with granted permissions in a headless test context; host-to-application clipboard interoperability and permission behavior in other browsers were not tested. Screen-reader and touch behavior, broader browser compatibility, and large-table responsiveness/memory remain open. Row/column controls are separate from grid cells, and sorted multi-row paste is deliberately blocked. The application still uses the labeled fixture run service; real simulation and later release gates remain outside this stage.

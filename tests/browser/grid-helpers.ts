@@ -1,0 +1,10 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+export const cell = (grid: Locator, x: number, y: number) => grid.getByRole('gridcell').and(grid.locator(`[data-rgcol="${x}"][data-rgrow="${y}"]`));
+export async function editCell(grid: Locator, x: number, y: number, text: string) {
+  await cell(grid, x, y).dblclick(); const editor = grid.locator('revogr-edit :is(input, textarea)'); await editor.fill(text); await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+}
+export async function pasteCells(page: Page, grid: Locator, x: number, y: number, text: string) {
+  await cell(grid, x, y).click(); await page.evaluate(value => navigator.clipboard.writeText(value), text);
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+V`);
+}

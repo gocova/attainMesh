@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_05 · Prompt 02
+
+**Status** — Executed and independently verified. [Set 07](impl/261227_07/README.md) has not started.
+
+**Source** — [Prompt 02, edit table views with spreadsheet interactions](impl/261227_05/02-spreadsheet-table-editor.md).
+
+- Integrated lazy-loaded RevoGrid 4.28.3 in the shared lower pane. Cell edits and clipboard ranges use the typed table command and preserve the workspace's revision semantics. CSV, row and column management, and fixture behavior carry forward.
+- The review fixed multiline editing, trailing null clipboard cells, no-op blank edits, and editor focus after commits. Tests verify the same row stays active after a sorted key edit and that switching revisions discards uncommitted text.
+- Typecheck, build, and 13 affected browser cases passed. Cold Quick JS was 26,791 gzip bytes and all distinct JS was 139,884 gzip bytes. The browser gate used headless Chrome with clipboard permissions. Host clipboard interoperability and large-table performance remain open.
+
+**Evidence** — [Independent review](impl/261227_05/STATUS.md#prompt-02-independent-review).
+
 ## v0.5 · Set 261227_05 · Prompt 01
 
-**Status** — Executed and independently verified. [Prompt 02 and its RevoGrid browser gate](impl/261227_05/02-spreadsheet-table-editor.md) remain pending.
+**Status** — Executed and independently verified. The stacked workspace carries forward into Prompt 02.
 
 **Source** — [Prompt 01, edit and navigate table views in one workspace](impl/261227_05/01-table-node-workspace.md).
 

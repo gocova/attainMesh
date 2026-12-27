@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { cell } from './grid-helpers';
 
 test('navigation preserves the sample and selection while panels collapse', async ({ page }) => {
   const paths: string[] = [];
@@ -8,9 +9,11 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   await expect(page.getByRole('complementary')).toHaveCount(0);
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(false);
   expect(paths.some(path => /table-workspace-.*\.js/.test(path))).toBe(false);
+  expect(paths.some(path => /spreadsheet-|revo-grid|revogr-/.test(path))).toBe(false);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect(page.getByText('No tables yet. Import a CSV or load the sample in Quick.')).toBeVisible();
   expect(paths.some(path => /table-workspace-.*\.js/.test(path))).toBe(true);
+  expect(paths.some(path => /spreadsheet-|revo-grid|revogr-/.test(path))).toBe(false);
   await page.getByRole('button', { name: 'Quick', exact: true }).click();
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Project tree', exact: true }).click();
@@ -25,7 +28,7 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect(page.getByText(/No materialized table output is available/)).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Quota row 1' })).toHaveCount(0);
+  await expect(page.locator('revo-grid')).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Quota source');
   await page.getByRole('button', { name: 'Graph', exact: true }).click();
   await expect(node).toHaveAttribute('aria-pressed', 'true');
@@ -45,7 +48,7 @@ test('narrow viewport keeps navigation and panels usable', async ({ page }) => {
   await page.getByRole('button', { name: 'Project tree', exact: true }).click();
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Source ID row 2' })).toHaveValue('002');
-  await expect(page.getByRole('textbox', { name: 'Quota row 2' })).toHaveValue('750');
+  await expect(cell(page.locator('revo-grid'), 0, 1)).toHaveText('002');
+  await expect(cell(page.locator('revo-grid'), 1, 1)).toHaveText('750');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

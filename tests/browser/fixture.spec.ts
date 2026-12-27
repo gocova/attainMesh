@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { cell, editCell } from './grid-helpers';
 
 test('fixture remains local and labeled', async ({ page, baseURL }) => {
   const requests: { url: URL; method: string; body: string | null }[] = [];
@@ -30,14 +31,12 @@ test('a rejected table edit retains the result and a committed edit invalidates 
   await page.getByRole('button', { name: 'Sort by key' }).click();
   await expect(result).toContainText('Illustrative fixture result');
   await page.getByRole('button', { name: 'Sort by key' }).click();
-  const quota = page.getByRole('textbox', { name: 'Quota row 1' });
-  await quota.fill('bad');
-  await quota.press('Tab');
-  await expect(quota).toHaveValue('500');
+  const grid = page.locator('revo-grid');
+  await editCell(grid, 1, 0, 'bad');
+  await expect(cell(grid, 1, 0)).toHaveText('500');
   await expect(result).toContainText('Illustrative fixture result');
-  await quota.fill('501');
-  await quota.press('Tab');
-  await expect(quota).toHaveValue('501');
+  await editCell(grid, 1, 0, '501');
+  await expect(cell(grid, 1, 0)).toHaveText('501');
   await expect(result).toContainText('No results yet');
   await page.getByRole('button', { name: 'Quick', exact: true }).click();
   await page.getByRole('button', { name: 'Show fixture result' }).click();

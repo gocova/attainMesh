@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@dschz/solid-flow": "1.0.4",
+    "@revolist/revogrid": "4.28.3",
     "@solidjs/web": "2.0.6",
     "solid-js": "2.0.6"
   },

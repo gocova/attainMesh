@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
+import type {} from '@revolist/revogrid/loader';
+import { cell, editCell, pasteCells } from './grid-helpers';
 
-test('stacked workspace keeps path, revisions and pane controls in sync', async ({ page }) => {
+test('stacked workspace keeps path, revisions and pane controls in sync', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/'); await page.getByRole('button', { name: 'Table', exact: true }).click();
   await page.getByLabel('Import CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n001,100\n002,200\n') });
@@ -15,33 +18,34 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
     expect(c.height).toBeGreaterThan(b.height);
   }
   await expectStackedLayout();
-  await expect(page.getByLabel('ID row 1')).toHaveValue('001'); await expect(page.getByLabel('Quota row 2')).toHaveValue('200');
+  const sheet = page.locator('revo-grid');
+  await expect(cell(sheet, 0, 0)).toHaveText('001'); await expect(cell(sheet, 1, 1)).toHaveText('200');
   const editor = page.getByRole('region', { name: 'Node editor' });
-  await page.getByLabel('Quota row 1').evaluate(el => { const d = new DataTransfer(); d.setData('text/plain', '10\n20'); el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d })); });
+  await pasteCells(page, sheet, 1, 0, '10\n20');
   const range = editor.getByRole('button', { name: /Edit: range revision 2 Input: revision 1/ });
   await expect(range).toHaveAttribute('aria-pressed', 'true');
   await expect(path.getByRole('button')).toHaveCount(2);
   await expect(path.getByRole('button', { name: 'Edit: range' })).toHaveAttribute('aria-current', 'step');
-  await expect(page.getByLabel('Quota row 1')).toHaveValue('10');
-  await expect(page.getByLabel('Quota row 2')).toHaveValue('20');
+  await expect(cell(sheet, 1, 0)).toHaveText('10');
+  await expect(cell(sheet, 1, 1)).toHaveText('20');
   await page.getByLabel('New column name').fill('Note'); await page.getByRole('button', { name: 'Add column' }).click();
   await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
   await expect(path.getByRole('button', { name: 'Edit: add-column' })).toHaveAttribute('aria-current', 'step');
   await expect(editor.getByRole('button', { name: /Edit: add-column revision 3 Input: revision 2/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByLabel('Rename Note')).toBeVisible();
-  await page.getByLabel('Quota row 1').fill('bad'); await page.getByLabel('Quota row 1').blur();
+  await expect(sheet.getByRole('columnheader', { name: 'Note' })).toBeVisible();
+  await editCell(sheet, 1, 0, 'bad');
   await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('finite');
   await page.getByRole('button', { name: 'Sort by key' }).click(); await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
-  await editor.getByRole('button', { name: /^Source revision/ }).click(); await expect(page.getByLabel('Quota row 1')).toHaveValue('100');
+  await editor.getByRole('button', { name: /^Source revision/ }).click(); await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(3); await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
-  await path.getByRole('button', { name: 'Edit: range' }).click(); await expect(page.getByLabel('Quota row 1')).toHaveValue('10');
+  await path.getByRole('button', { name: 'Edit: range' }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Graph', exact: true }).click(); await expect(page.getByLabel('Quota row 1')).toHaveValue('10');
-  await editor.getByRole('button', { name: /^Source revision/ }).click(); await page.getByLabel('Quota row 1').fill('33'); await page.getByLabel('Quota row 1').blur();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
+  await editor.getByRole('button', { name: /^Source revision/ }).click(); await editCell(sheet, 1, 0, '33');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveCount(2); await expect(path.getByRole('button')).toHaveCount(2);
-  await expect(page.getByLabel('Quota row 1')).toHaveValue('33');
+  await expect(cell(sheet, 1, 0)).toHaveText('33');
   await expect(editor.getByRole('button', { name: /Edit: range revision 4 Input: revision 1/ })).toHaveAttribute('aria-pressed', 'true');
-  await editor.getByRole('button', { name: /Edit: add-column/ }).click(); await expect(page.getByLabel('Quota row 1')).toHaveValue('10'); await expect(page.getByLabel('Rename Note')).toBeVisible();
+  await editor.getByRole('button', { name: /Edit: add-column/ }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10'); await expect(sheet.getByRole('columnheader', { name: 'Note' })).toBeVisible();
   async function expectPanes(nodeOpen: boolean, tableOpen: boolean) {
     await expect(path).toBeVisible();
     await expect(editor.getByRole('heading', { name: 'Node editor' })).toBeVisible();
@@ -60,10 +64,11 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await page.getByRole('button', { name: 'Restore table editor' }).click(); await expectPanes(true, true);
   await expectStackedLayout();
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
-  await expect(page.getByLabel('Quota row 1')).toHaveValue('100');
+  await expect(cell(sheet, 1, 0)).toHaveText('100');
 });
 
-test('preserves CSV mappings across pane changes and restores each table selection', async ({ page }) => {
+test('preserves CSV mappings across pane changes and restores each table selection', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Graph', exact: true }).click();
@@ -73,7 +78,7 @@ test('preserves CSV mappings across pane changes and restores each table selecti
   await nodeEditor.getByRole('button', { name: /Quota source/ }).click();
   await expect(path.getByText('Quota source')).toHaveAttribute('aria-current', 'step');
   await expect(tableEditor.getByText(/No materialized table output/)).toBeVisible();
-  await expect(tableEditor.getByLabel('Quota row 1')).toHaveCount(0);
+  await expect(tableEditor.locator('revo-grid')).toHaveCount(0);
   await tableEditor.getByLabel('Import CSV').setInputFiles({
     name: 'reversed.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n002,200\n001,100\n'),
   });
@@ -87,33 +92,36 @@ test('preserves CSV mappings across pane changes and restores each table selecti
   await expect(tableEditor.getByLabel('Type for Quota')).toHaveValue('money');
   await tableEditor.getByRole('button', { name: 'Import mapped table' }).click();
   await expect(tableEditor.getByRole('region', { name: 'reversed' })).toBeVisible();
-  await expect(tableEditor.getByLabel('ID row 1')).toHaveValue('002');
+  const sheet = tableEditor.locator('revo-grid');
+  await expect(cell(sheet, 0, 0)).toHaveText('002');
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
 
   await tableEditor.getByRole('button', { name: 'Sort by key' }).click();
-  await expect(tableEditor.getByLabel('ID row 1')).toHaveValue('001');
-  await expect(tableEditor.getByLabel('Quota row 1')).toHaveValue('100');
+  await expect(cell(sheet, 0, 0)).toHaveText('001');
+  await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(1);
-  const firstQuota = tableEditor.getByLabel('Quota row 1');
-  await firstQuota.evaluate(element => {
-    const data = new DataTransfer();
-    data.setData('text/plain', '10\n20');
-    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
-  });
+  await pasteCells(page, sheet, 1, 0, '10\n20');
   await expect(tableEditor.getByRole('status', { name: 'Table updates' })).toContainText('Turn off sorting');
-  await expect(firstQuota).toHaveValue('100');
+  await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(1);
-  await firstQuota.fill('101'); await firstQuota.blur();
+  await editCell(sheet, 1, 0, '101');
+  await expect(cell(sheet, 1, 0)).toHaveText('101');
+  await editCell(sheet, 0, 0, '009');
+  await expect(cell(sheet, 0, 0)).toHaveText('002');
+  await expect(cell(sheet, 0, 1)).toHaveText('009');
+  await expect.poll(() => sheet.evaluate(async element =>
+    (await (element as HTMLElementTagNameMap['revo-grid']).getFocused())?.cell,
+  )).toMatchObject({ x: 0, y: 1 });
   await tableEditor.getByRole('button', { name: 'Sort by key' }).click();
-  await expect(tableEditor.getByLabel('Quota row 1')).toHaveValue('200');
-  await expect(tableEditor.getByLabel('Quota row 2')).toHaveValue('101');
+  await expect(cell(sheet, 1, 0)).toHaveText('200');
+  await expect(cell(sheet, 1, 1)).toHaveText('101');
   await path.getByRole('button', { name: 'Source' }).click();
 
   await nodeEditor.getByRole('button', { name: 'Maximize node editor' }).click();
   await path.getByLabel('Active table').selectOption({ label: 'Sample sources' });
-  await expect(tableEditor.getByLabel('Quota row 1')).toHaveValue('500');
+  await expect(cell(sheet, 1, 0)).toHaveText('500');
   await path.getByLabel('Active table').selectOption({ label: 'reversed' });
-  await expect(tableEditor.getByLabel('Quota row 2')).toHaveValue('100');
+  await expect(cell(sheet, 1, 1)).toHaveText('100');
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
-  await expect(path.getByRole('button', { name: 'Edit: range' })).toBeVisible();
+  await expect(path.getByRole('button', { name: 'Edit: range' })).toHaveCount(2);
 });

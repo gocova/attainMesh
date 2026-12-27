@@ -1,12 +1,13 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createMemo, createSignal, For, lazy, onCleanup, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, ProjectId, Revision, RowKey, TableId, ValueType } from '../model/project.ts';
 import {
-  exportCsv, importCsv, parseClipboardRange, parseCsv, replaceTable,
+  exportCsv, importCsv, parseCsv, replaceTable,
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
 import { getTableRevision, tableChildren } from '../model/table-graph.ts';
 
 type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; selected: Readonly<Partial<Record<TableId, string>>>; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand) => InputTable };
+const Spreadsheet = lazy(() => import('./spreadsheet.tsx'));
 const id = () => crypto.randomUUID();
 const types: readonly ValueType[] = ['text', 'money', 'ratio', 'boolean'];
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
@@ -22,82 +23,63 @@ function download(table: InputTable) {
 
 function EditableTable(props: {
   table: InputTable;
+  revision: string;
   edit: (action: TableCommand) => InputTable | undefined;
   report: (message: string) => void;
 }) {
   const [sortKeys, setSortKeys] = createSignal(false);
   const [newKey, setNewKey] = createSignal('');
   const [newColumn, setNewColumn] = createSignal('');
+  const [removeRow, setRemoveRow] = createSignal('');
+  let columnManagement: HTMLDetailsElement | undefined;
+  let newRowInput: HTMLInputElement | undefined;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
   const rows = createMemo(() => new Map(props.table.rows.map(row => [row.key, row])));
   const columnIds = () => props.table.columns.map(column => column.id);
-  const rowIndices = createMemo(() => new Map(props.table.rows.map((row, index) => [row.key, index])));
-  const rowIds = () => {
+  const rowIds = createMemo(() => {
     const ids = props.table.rows.map(row => row.key);
     const keyText = (id: RowKey) => String(rows().get(id)?.cells[props.table.keyColumn] ?? '');
     return sortKeys() ? ids.sort((a, b) => keyText(a).localeCompare(keyText(b))) : ids;
-  };
+  });
+  const selectedRow = () => rows().has(removeRow() as RowKey) ? removeRow() as RowKey : undefined;
 
-  function paste(event: ClipboardEvent, row: number, column: number) {
-    const text = event.clipboardData?.getData('text/plain');
-    if (!text) return;
-    event.preventDefault();
-    try {
-      const values = parseClipboardRange(text);
-      if (sortKeys() && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
-      props.edit({ kind: 'range', row, column, values });
-    } catch (error) {
-      props.report(errorMessage(error, 'Could not read the pasted range.'));
+  function beforeGrid() {
+    if (columnManagement?.open) {
+      const controls = columnManagement.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)');
+      if (controls.length) return controls[controls.length - 1];
     }
+    return columnManagement?.querySelector('summary') ?? undefined;
   }
 
   return <section class="editable-table" aria-label={props.table.label}>
     <div class="table-toolbar"><h2>{props.table.label}</h2><button onClick={() => download(props.table)}>Export CSV</button></div>
     <p class="muted">Key: {columns().get(props.table.keyColumn)?.label}. Paste a rectangular tab-separated range into a cell.</p>
     <button aria-pressed={sortKeys() ? 'true' : 'false'} onClick={() => setSortKeys(!sortKeys())}>Sort by key</button>
-    <div class="table-scroll"><table>
-      <caption>{props.table.label}</caption>
-      <thead><tr><For each={columnIds()}>{columnId => {
-        const column = () => columns().get(columnId)!;
-        const currency = () => {
-          const current = column();
-          return current.type === 'money' ? current.currency : undefined;
-        };
-        const isKey = () => columnId === props.table.keyColumn;
-        return <th scope="col">
-          <label>Column name <input aria-label={`Rename ${column().label}`} value={column().label} onChange={event => {
-            const result = props.edit({ kind: 'rename-column', id: columnId, label: event.currentTarget.value });
-            event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.label ?? column().label;
-          }} /></label>
-          <label>Type <select aria-label={`Change type ${column().label}`} value={column().type} disabled={isKey()} onChange={event => {
-            const result = props.edit({ kind: 'change-type', id: columnId, type: event.currentTarget.value as ValueType });
-            event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.type ?? column().type;
-          }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
-          <Show when={currency()}><span>{currency()}</span></Show>
-          <Show when={!isKey()}><button aria-label={`Remove column ${column().label}`} onClick={() => props.edit({ kind: 'remove-column', id: columnId })}>Remove column</button></Show>
-        </th>;
-      }}</For><th scope="col">Row</th></tr></thead>
-      <tbody><For each={rowIds()}>{(rowId, rowIndex) => <tr>
-        <For each={columnIds()}>{(columnId, columnIndex) => {
-          const value = () => String(rows().get(rowId)?.cells[columnId] ?? '');
-          return <td><textarea rows={1} aria-label={`${columns().get(columnId)?.label} row ${rowIndex() + 1}`}
-            value={value()} onChange={event => {
-              const raw = event.currentTarget.value;
-              const row = rowIndices().get(rowId);
-              if (row === undefined) return;
-              const result = props.edit({ kind: 'range', row, column: columnIndex(), values: [[raw === '' ? null : raw]] });
-              event.currentTarget.value = result ? String(result.rows.find(row => row.key === rowId)?.cells[columnId] ?? '') : value();
-            }} onPaste={event => {
-              const row = rowIndices().get(rowId);
-              if (row !== undefined) paste(event, row, columnIndex());
-            }} /></td>;
-        }}</For>
-        <td><button aria-label={`Remove row ${rowIndex() + 1}`} onClick={() => props.edit({ kind: 'remove-row', rowId })}>Remove</button></td>
-      </tr>}</For></tbody>
-    </table></div>
+    <details class="column-management" ref={columnManagement}><summary>Manage columns</summary><div class="column-controls"><For each={columnIds()}>{columnId => {
+      const column = () => columns().get(columnId)!;
+      const currency = () => { const current = column(); return current.type === 'money' ? current.currency : undefined; };
+      return <div class="column-control">
+        <label>Column name <input aria-label={`Rename ${column().label}`} value={column().label} onChange={event => {
+          const result = props.edit({ kind: 'rename-column', id: columnId, label: event.currentTarget.value });
+          event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.label ?? column().label;
+        }} /></label>
+        <label>Type <select aria-label={`Change type ${column().label}`} value={column().type} disabled={columnId === props.table.keyColumn} onChange={event => {
+          const result = props.edit({ kind: 'change-type', id: columnId, type: event.currentTarget.value as ValueType });
+          event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.type ?? column().type;
+        }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
+        <Show when={currency()}><span>{currency()}</span></Show>
+        <Show when={columnId !== props.table.keyColumn}><button aria-label={`Remove column ${column().label}`} onClick={() => props.edit({ kind: 'remove-column', id: columnId })}>Remove column</button></Show>
+      </div>;
+    }}</For></div></details>
+    <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sorted={sortKeys()} edit={props.edit} report={props.report} before={beforeGrid} after={() => newRowInput} />
     <div class="table-toolbar">
-      <label>New row key <input value={newKey()} onInput={event => setNewKey(event.currentTarget.value)} /></label>
+      <label>New row key <input ref={newRowInput} value={newKey()} onInput={event => setNewKey(event.currentTarget.value)} /></label>
       <button onClick={() => { if (props.edit({ kind: 'add-row', key: newKey(), rowId: id() as RowKey })) setNewKey(''); }}>Add row</button>
+      <label>Remove row <select aria-label="Row to remove" value={selectedRow() ?? ''} onChange={event => setRemoveRow(event.currentTarget.value)}><option value="">Select a row</option><For each={props.table.rows}>{row => <option value={row.key}>{String(row.cells[props.table.keyColumn] ?? row.key)}</option>}</For></select></label>
+      <button disabled={!selectedRow()} onClick={() => {
+        const rowId = selectedRow();
+        if (rowId && props.edit({ kind: 'remove-row', rowId })) setRemoveRow('');
+      }}>Remove selected row</button>
       <label>New column name <input value={newColumn()} onInput={event => setNewColumn(event.currentTarget.value)} /></label>
       <button onClick={() => { if (props.edit({ kind: 'add-column', id: id() as ColumnId, label: newColumn(), type: 'text' })) setNewColumn(''); }}>Add column</button>
     </div>
@@ -205,7 +187,7 @@ export default function TableEditor(props: Props) {
               <span>Historical preview. Current results use the latest committed revision.</span>
             </Show>
           </div>
-          <EditableTable table={selectedTable()} edit={action => edit(tableId, action)} report={setMessage} />
+          <EditableTable table={selectedTable()} revision={selectedRevision()?.id ?? ''} edit={action => edit(tableId, action)} report={setMessage} />
         </>;
       }}
     </For>

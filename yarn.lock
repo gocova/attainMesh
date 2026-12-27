@@ -85,6 +85,11 @@
   dependencies:
     playwright "1.66.1"
 
+"@revolist/revogrid@4.28.3":
+  version "4.28.3"
+  resolved "https://registry.yarnpkg.com/@revolist/revogrid/-/revogrid-4.28.3.tgz#c2516b9c4142b9c6b855a9ba75a3dbae800dd7bf"
+  integrity sha512-nyJQiqRsuqC9Rs44yG6HO4SUvdwp4AQTTH6hXVFTV4hU1oErl4WY0e+9VrXzRY7LxDRqm7ouadepeX2bWTlQMg==
+
 "@rolldown/binding-android-arm-eabi@1.6.0":
   version "1.6.0"
   resolved "https://registry.yarnpkg.com/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.6.0.tgz#ae90ee17719549df802568cda95a63ef470f2445"
