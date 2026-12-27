@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_04 · Prompt 01
+
+**Status** — Executed and independently verified. Formal Set 01 and historical shell acceptance remain open. [Set 04 Prompt 02](impl/261227_04/02-logical-graph.md) is pending.
+
+**Source** — [Prompt 01, import, edit, and export a table](impl/261227_04/01-table-editing.md).
+
+- Added local CSV preview, typed key and currency mapping, clipboard and cell edits, row and column commands, and CSV export. Quick displays the mapping from the shared draft. The review fixed focus loss on edit, preserved quoted clipboard fields, and guarded imported edits against accidental sample replacement.
+- Five targeted model tests and six affected browser cases passed, along with typecheck and build. Cold Quick JavaScript measured 18,722 gzip bytes, and all distinct JS measured 24,450 gzip bytes. The browser check confirmed that the Table chunk loads on demand.
+- CSV reimport requires reapplying the mapping. OS clipboard permissions, large-table performance, and the logical revision and graph workflows remain open.
+
+**Evidence** — [Completion ledger](impl/261227_04/STATUS.md#prompt-01-evidence-and-completion-ledger) and [independent review](impl/261227_04/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_01 · Prompt 02
 
-**Status** — Executed and independently verified. Set 01 acceptance is pending before Set 04 table editing.
+**Status** — Executed and independently verified. Formal Set 01 acceptance remains open.
 
 **Source** — [Prompt 02, execute a minimal typed DAG](impl/261227_01/02-columnar-core.md) and the [operator lifecycle](impl/OPERATOR-LIFECYCLE-261227.md).
 

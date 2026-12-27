@@ -19,3 +19,24 @@ test('fixture remains local and labeled', async ({ page, baseURL }) => {
     expect(request.body).toBeNull();
   }
 });
+
+test('a rejected table edit retains the result and a committed edit invalidates it', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'Show fixture result' }).click();
+  const result = page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('status');
+  await expect(result).toContainText('Illustrative fixture result');
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const quota = page.getByRole('textbox', { name: 'Quota row 1' });
+  await quota.fill('bad');
+  await quota.press('Tab');
+  await expect(quota).toHaveValue('500');
+  await expect(result).toContainText('Illustrative fixture result');
+  await quota.fill('501');
+  await quota.press('Tab');
+  await expect(quota).toHaveValue('501');
+  await expect(result).toContainText('No results yet');
+  await page.getByRole('button', { name: 'Quick', exact: true }).click();
+  await page.getByRole('button', { name: 'Show fixture result' }).click();
+  await expect(result).toContainText('Only the unchanged synthetic sample has a fixture result.');
+});

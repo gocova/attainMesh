@@ -8,8 +8,10 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   await expect(page.getByRole('complementary')).toHaveCount(0);
   expect(paths.some(path => /graph-.*\.js/.test(path))).toBe(false);
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(false);
+  expect(paths.some(path => /table-.*\.js/.test(path))).toBe(false);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await expect(page.getByText('No project loaded. Return to Quick to load the sample.')).toBeVisible();
+  await expect(page.getByText('No tables yet. Import a CSV or load the sample in Quick.')).toBeVisible();
+  expect(paths.some(path => /table-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Quick', exact: true }).click();
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Project tree', exact: true }).click();
@@ -23,7 +25,8 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Quota source');
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await expect(page.getByRole('row', { name: '001 500' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Source ID row 1' })).toHaveValue('001');
+  await expect(page.getByRole('textbox', { name: 'Quota row 1' })).toHaveValue('500');
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Quota source');
   await page.getByRole('button', { name: 'Graph', exact: true }).click();
   await expect(node).toHaveAttribute('aria-pressed', 'true');
@@ -44,6 +47,7 @@ test('narrow viewport keeps navigation and panels usable', async ({ page }) => {
   await page.getByRole('button', { name: 'Project tree', exact: true }).click();
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await expect(page.getByRole('row', { name: '002 750' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Source ID row 2' })).toHaveValue('002');
+  await expect(page.getByRole('textbox', { name: 'Quota row 2' })).toHaveValue('750');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

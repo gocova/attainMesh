@@ -7,6 +7,7 @@ import './style.css';
 
 const Graph = lazy(() => import('./graph.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
+const TableEditor = lazy(() => import('./table.tsx'));
 type Mode = 'Quick' | 'Table' | 'Graph';
 
 function App() {
@@ -23,12 +24,20 @@ function App() {
   let nextJob = 0;
 
   function load() {
+    const sample = createSampleDraft();
+    const current = draft();
+    if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision) &&
+        !window.confirm('Replace the current project and its edits with the synthetic sample?')) return;
+    setSelected(undefined);
+    commitDraft(sample);
+  }
+
+  function commitDraft(next: Draft) {
     controller?.abort();
     active = undefined;
     setRunning(false);
     setResponse(undefined);
-    setSelected(undefined);
-    setDraft(createSampleDraft());
+    setDraft(next);
   }
 
   async function run() {
@@ -105,19 +114,13 @@ function App() {
           <Show when={draft()}><section class="card quick-details"><div><p class="eyebrow">PROJECT LOADED</p>
             <h2>{draft()!.project.label}</h2><p class="muted">Explore the source table or inspect the program graph.</p></div>
             <button onClick={() => setMode('Table')}>View table →</button><button onClick={() => setMode('Graph')}>View graph →</button>
+            {draft()!.project.tables.map(table => <p>Table: {table.label} · key {table.columns.find(column => column.id === table.keyColumn)?.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={mode() === 'Table'}>
-          <section class="card"><p class="eyebrow">INPUT DATA</p><h1>Tables</h1>
-            <Show when={draft()} fallback={<p class="muted">No project loaded. Return to Quick to load the sample.</p>}>{loaded =>
-              loaded().project.tables.map(table => <div class="table-scroll"><table><caption>{table.label}</caption>
-                <thead><tr>{table.columns.map(column => <th scope="col">{column.label}</th>)}</tr></thead>
-                <tbody>{table.rows.map(row => <tr>{table.columns.map(column => <td>{String(row.cells[column.id] ?? '')}</td>)}</tr>)}</tbody>
-              </table></div>)
-            }</Show>
-          </section>
+          <TableEditor draft={draft()} commit={commitDraft} />
         </Show>
         <Show when={mode() === 'Graph'}>
           <Show when={draft()} fallback={<section class="card"><h1>Graph</h1><p class="muted">No project loaded. Return to Quick to load the sample.</p></section>}>{loaded =>
