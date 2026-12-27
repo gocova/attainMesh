@@ -1,6 +1,6 @@
 # Set 05 · Table and node workspace
 
-Build the combined workspace after Set 04 establishes revisioned table commands and the shared DAG. Then make the table editor a spreadsheet-style grid. Complete both browser acceptance gates before starting Set 07.
+Build the stacked breadcrumb, node canvas, and materialized spreadsheet workspace after Set 04 establishes revisioned table commands and the shared DAG. Then integrate RevoGrid in the taller lower pane using the [isolated prototype](prototype-revogrid/README.md) as a reference. Complete both application browser acceptance gates before starting Set 07.
 
 Read the [roadmap](../README-261227.md) and [common prompt](../COMMON-PROMPT-261227.md). Record acceptance evidence in [STATUS.md](STATUS.md).
 

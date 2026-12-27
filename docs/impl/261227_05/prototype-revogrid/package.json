@@ -1,0 +1,21 @@
+{
+  "name": "attainmesh-revogrid-probe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4185 --strictPort",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4185 --strictPort",
+    "test": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@revolist/revogrid": "4.28.3",
+    "@solidjs/web": "2.0.6",
+    "solid-js": "2.0.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@solidjs/vite-plugin": "3.0.1",
+    "vite": "8.4.6"
+  }
+}
