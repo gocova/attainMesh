@@ -2,6 +2,18 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_06 · Prompt 01
+
+**Status** — Executed and independently verified in headless Chrome. Prompt 02 remains pending.
+
+**Source** — [Prompt 01, simplify workspace navigation, import, and results](impl/261227_06/01-workspace-shell.md).
+
+- Replaced the mode bar with Home, Quick shortcuts, and a project tree. The rail toggles preserve grid selection and pane layout. The review fixed program entry from a table-only layout, added an active item indicator in the tree, and verified keyboard access to both rails on a narrow viewport.
+- The shared local CSV dialog commits only on **Import table**, and the header exports the selected revision. The review kept the table selector available during lazy grid loading and verified modal focus, stale reads, typed CSV round trips, and fixture invalidation after a committed edit. Results and diagnostics expand below the editors.
+- All 16 affected browser cases passed, along with typecheck and build. Cold JavaScript measured 28,974 gzip bytes and all distinct JavaScript measured 142,742 gzip bytes. Quick and the empty workspace still skip RevoGrid. Screen-reader, touch, other browsers, host clipboard, and large-table performance remain open, along with historical acceptance gates.
+
+**Evidence** — [Independent review](impl/261227_06/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_05 · Prompt 02
 
 **Status** — Executed and independently verified. [Set 07](impl/261227_07/README.md) has not started.

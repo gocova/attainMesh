@@ -5,9 +5,10 @@ import { cell, editCell, pasteCells } from './grid-helpers';
 test('stacked workspace keeps path, revisions and pane controls in sync', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/'); await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await page.getByLabel('Import CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n001,100\n002,200\n') });
-  await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import mapped table' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n001,100\n002,200\n') });
+  await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import table' }).click();
   const path = page.getByRole('navigation', { name: 'Current path' });
   const canvas = page.locator('#workspace-node-body'), grid = page.locator('#workspace-table-body');
   async function expectStackedLayout() {
@@ -40,7 +41,7 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await expect(path.getByRole('button')).toHaveCount(3); await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
   await path.getByRole('button', { name: 'Edit: range' }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Graph', exact: true }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
+  await expect(cell(sheet, 1, 0)).toHaveText('10');
   await editor.getByRole('button', { name: /^Source revision/ }).click(); await editCell(sheet, 1, 0, '33');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveCount(2); await expect(path.getByRole('button')).toHaveCount(2);
   await expect(cell(sheet, 1, 0)).toHaveText('33');
@@ -67,11 +68,11 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await expect(cell(sheet, 1, 0)).toHaveText('100');
 });
 
-test('preserves CSV mappings across pane changes and restores each table selection', async ({ page, context }) => {
+test('imports from program selection and restores each table selection', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
-  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await page.getByRole('button', { name: 'View graph' }).click();
   const nodeEditor = page.getByRole('region', { name: 'Node editor' });
   const tableEditor = page.getByRole('region', { name: 'Table editor' });
   const path = page.getByRole('navigation', { name: 'Current path' });
@@ -79,18 +80,13 @@ test('preserves CSV mappings across pane changes and restores each table selecti
   await expect(path.getByText('Quota source')).toHaveAttribute('aria-current', 'step');
   await expect(tableEditor.getByText(/No materialized table output/)).toBeVisible();
   await expect(tableEditor.locator('revo-grid')).toHaveCount(0);
-  await tableEditor.getByLabel('Import CSV').setInputFiles({
+  await tableEditor.getByRole('button', { name: 'Import CSV' }).click();
+  await tableEditor.getByLabel('Choose CSV').setInputFiles({
     name: 'reversed.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n002,200\n001,100\n'),
   });
   await tableEditor.getByLabel('Type for Quota').selectOption('money');
-  await nodeEditor.getByRole('button', { name: 'Maximize node editor' }).click();
-  await expect(tableEditor.getByRole('heading', { name: 'Table editor' })).toBeVisible();
-  await expect(nodeEditor.getByRole('heading', { name: 'Node editor' })).toBeVisible();
-  await expect(path).toBeVisible();
-  await expect(tableEditor.getByLabel('Type for Quota')).toBeHidden();
-  await tableEditor.getByRole('button', { name: 'Restore table editor' }).click();
   await expect(tableEditor.getByLabel('Type for Quota')).toHaveValue('money');
-  await tableEditor.getByRole('button', { name: 'Import mapped table' }).click();
+  await tableEditor.getByRole('button', { name: 'Import table' }).click();
   await expect(tableEditor.getByRole('region', { name: 'reversed' })).toBeVisible();
   const sheet = tableEditor.locator('revo-grid');
   await expect(cell(sheet, 0, 0)).toHaveText('002');

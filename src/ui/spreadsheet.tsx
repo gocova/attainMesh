@@ -68,6 +68,18 @@ export default function Spreadsheet(props: Props) {
   let restoreCell: { row: RowKey; column: ColumnId; x: number; y: number } | undefined;
   let editing: { version: number; revision: string; table: InputTable; row: RowKey; column: ColumnId; index: number; model: unknown } | undefined;
   let pendingClear: Promise<void> | undefined;
+  let panelToggle = false;
+  let resetPanelToggle: ReturnType<typeof setTimeout> | undefined;
+  // RevoGrid clears selection on mouseup and touchend outside the grid.
+  // Keep the range when the release is on a rail button, while allowing DOM focus to move.
+  function preservePanelSelection(event: Event) {
+    panelToggle = event.target instanceof Element && !!event.target.closest('.panel-rail button');
+    clearTimeout(resetPanelToggle);
+    if (panelToggle) resetPanelToggle = setTimeout(() => { panelToggle = false; }, 0);
+  }
+  document.addEventListener('mouseup', preservePanelSelection, true);
+  document.addEventListener('touchend', preservePanelSelection, true);
+  grid.addEventListener('beforefocuslost', event => { if (panelToggle) event.preventDefault(); });
   function fail(error: unknown) { props.report(error instanceof Error ? error.message : 'Edit failed.'); }
   function commit(rowId: RowKey, columnId: ColumnId, values: (string | null)[][], initialVersion: number) {
     if (disposed || initialVersion !== version) throw new Error('The selected revision changed; try again.');
@@ -195,6 +207,13 @@ export default function Spreadsheet(props: Props) {
       }
     }
   });
-  onCleanup(() => { disposed = true; version++; grid.remove(); });
+  onCleanup(() => {
+    disposed = true;
+    version++;
+    document.removeEventListener('mouseup', preservePanelSelection, true);
+    document.removeEventListener('touchend', preservePanelSelection, true);
+    clearTimeout(resetPanelToggle);
+    grid.remove();
+  });
   return <div class="spreadsheet-grid" ref={host => host.append(grid)} />;
 }

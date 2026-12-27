@@ -9,6 +9,7 @@ test('fixture remains local and labeled', async ({ page, baseURL }) => {
   await load.focus();
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Show fixture result' }).click();
+  await page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('button', { name: 'Expand' }).click();
   await expect(page.getByRole('status')).toContainText('Illustrative fixture result');
   await expect(page.getByRole('status')).toContainText('No simulation ran');
   await load.click();
@@ -25,9 +26,10 @@ test('a rejected table edit retains the result and a committed edit invalidates 
   await page.goto('/');
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Show fixture result' }).click();
+  await page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('button', { name: 'Expand' }).click();
   const result = page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('status');
   await expect(result).toContainText('Illustrative fixture result');
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
   await page.getByRole('button', { name: 'Sort by key' }).click();
   await expect(result).toContainText('Illustrative fixture result');
   await page.getByRole('button', { name: 'Sort by key' }).click();
@@ -38,7 +40,7 @@ test('a rejected table edit retains the result and a committed edit invalidates 
   await editCell(grid, 1, 0, '501');
   await expect(cell(grid, 1, 0)).toHaveText('501');
   await expect(result).toContainText('No results yet');
-  await page.getByRole('button', { name: 'Quick', exact: true }).click();
+  await page.getByRole('link', { name: /attainMesh/ }).click();
   await page.getByRole('button', { name: 'Show fixture result' }).click();
   await expect(result).toContainText('Only the unchanged synthetic sample has a fixture result.');
 });

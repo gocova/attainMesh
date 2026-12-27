@@ -1,7 +1,8 @@
 import { createMemo, For, Show } from 'solid-js';
 import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
-import TableEditor from './table.tsx';
+import { getTableRevision } from '../model/table-graph.ts';
+import TableEditor, { download } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
 
@@ -21,13 +22,18 @@ type Props = {
 };
 
 export default function TableWorkspace(props: Props) {
+  let openImport: ((trigger: HTMLElement) => void) | undefined;
+  let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
   const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
   const nodeOffsets = createMemo(() => new Map(tableNodes().map((node, index) => [node.output, index])));
   const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
   const selectedProgram = () => programs().find(node => node.id === props.selected);
   const head = () => props.activeTable ? graph()?.heads[props.activeTable] : undefined;
-  const selectedRevision = () => props.activeTable ? props.tableSelection[props.activeTable] ?? head() : undefined;
+  const materialized = createMemo(() => props.draft && props.activeTable
+    ? getTableRevision(props.draft, props.activeTable, props.tableSelection[props.activeTable]) ?? getTableRevision(props.draft, props.activeTable)
+    : undefined);
+  const selectedRevision = () => materialized()?.id;
   const path = createMemo(() => {
     const revisions = new Map(graph()?.revisions.filter(revision => revision.tableId === props.activeTable).map(revision => [revision.id, revision]));
     const tip = props.activeTable ? props.pathTips[props.activeTable] ?? head() : undefined;
@@ -54,7 +60,7 @@ export default function TableWorkspace(props: Props) {
     <nav class="workspace-path" aria-label="Current path">
       <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
       <Show when={props.draft?.project.tables.length} fallback={<span>Tables</span>}>
-        <label>Table <select aria-label="Active table" value={props.activeTable ?? ''} onChange={event => props.selectTable(event.currentTarget.value as TableId)}>
+        <label>Table <select ref={tableSelector} aria-label="Active table" value={props.activeTable ?? ''} onChange={event => props.selectTable(event.currentTarget.value as TableId)}>
           <For each={props.draft?.project.tables ?? []}>{table => <option value={table.id}>{table.label}</option>}</For>
         </select></label>
       </Show>
@@ -107,6 +113,14 @@ export default function TableWorkspace(props: Props) {
       </section>
       <section class="workspace-pane sheet-pane" aria-label="Table editor">
         <header class="workspace-pane-header"><h2>Table editor</h2><div class="pane-actions">
+          <span class="tooltip"><button aria-label="Import CSV" aria-describedby="import-tooltip" onClick={event => {
+            if (!tableVisible()) props.setLayout('both');
+            openImport?.(event.currentTarget);
+          }}>⇧</button><span role="tooltip" id="import-tooltip">Import CSV</span></span>
+          <button disabled={!materialized() || !!selectedProgram()} onClick={() => {
+            const table = materialized()?.table;
+            if (table && !selectedProgram()) download(table);
+          }}>Export CSV</button>
           <button aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}>
             {tableVisible() ? 'Minimize table editor' : 'Restore table editor'}
           </button>
@@ -120,8 +134,12 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft} commit={props.commit}
-            selected={props.tableSelection} selectRevision={props.selectRevision} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
+          <TableEditor registerImport={open => { openImport = open; }} focusTable={() => {
+            if (!tableSelector?.isConnected) return false;
+            tableSelector.focus();
+            return true;
+          }} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft} commit={props.commit}
+            revision={materialized()} selectRevision={props.selectRevision} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
         </div>
       </section>
     </div>

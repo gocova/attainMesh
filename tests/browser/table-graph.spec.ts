@@ -4,14 +4,13 @@ import { cell, editCell, pasteCells } from './grid-helpers';
 test('table and graph share revisions, support branching and preserve navigation state', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/'); await page.getByRole('button', { name: 'Load synthetic sample' }).click();
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
   const grid = page.locator('revo-grid');
   await pasteCells(page, grid, 1, 0, '10\n20');
   await expect(cell(grid, 1, 1)).toHaveText('20');
   await page.getByLabel('New column name').fill('Notes'); await page.getByRole('button', { name: 'Add column' }).click();
   await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(grid.getByRole('columnheader', { name: 'Notes' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Redo revision' }).click(); await expect(grid.getByRole('columnheader', { name: 'Notes' })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Graph', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: range/ })).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: add-column/ })).toHaveCount(1);
   await page.getByRole('navigation', { name: 'Current path' }).getByRole('button', { name: 'Edit: range' }).click();
@@ -25,11 +24,9 @@ test('table and graph share revisions, support branching and preserve navigation
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: range/ })).toHaveCount(1);
   await editCell(grid, 1, 0, '33');
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: range/ })).toHaveCount(2);
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect(cell(grid, 1, 0)).toHaveText('33');
   await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(cell(grid, 1, 0)).toHaveText('500');
   await expect(page.getByRole('button', { name: 'Redo revision' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Graph', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: add-column/ })).toHaveCount(1);
   await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: add-column/ }).click();
   await expect(cell(grid, 1, 0)).toHaveText('10');

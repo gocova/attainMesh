@@ -6,10 +6,11 @@ type Grid = HTMLElementTagNameMap['revo-grid'];
 const focus = (grid: Locator) => grid.evaluate(async element => (await (element as Grid).getFocused())?.cell ?? null);
 const range = (grid: Locator) => grid.evaluate(async element => { const r = await (element as Grid).getSelectedRange(); return r && [r.x, r.y, r.x1, r.y1]; });
 async function setup(page: Page) {
-  await page.goto('/'); await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
   const rows = Array.from({ length: 30 }, (_, i) => `${String(i + 1).padStart(3, '0')},${(i + 1) * 10},`);
-  await page.getByLabel('Import CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(`ID,Quota,Note\n${rows.join('\n')}\n`) });
-  await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import mapped table' }).click();
+  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(`ID,Quota,Note\n${rows.join('\n')}\n`) });
+  await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import table' }).click();
   const grid = page.locator('revo-grid'); await expect(grid.getByRole('gridcell').first()).toBeVisible(); return grid;
 }
 test('grid navigation, scroll, range and clipboard preserve lineage', async ({ page, context }) => {

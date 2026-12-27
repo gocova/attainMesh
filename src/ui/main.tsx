@@ -1,6 +1,6 @@
 import { render } from '@solidjs/web';
 import { createSignal, lazy, Show } from 'solid-js';
-import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
+import type { Draft, InputTable, NodeId, Program, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, sampleRequest } from '../services/fixture.ts';
 import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import type { TableCommand } from '../model/table.ts';
@@ -10,19 +10,17 @@ import './style.css';
 
 const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
-type Mode = 'Quick' | 'Table' | 'Graph';
-
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
   const [activeTable, setActiveTable] = createSignal<TableId>();
   const [layout, setLayout] = createSignal<WorkspaceLayout>('both');
   const [pathTips, setPathTips] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [tableSelection, setTableSelection] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
-  const [mode, setMode] = createSignal<Mode>('Quick');
+  const [quick, setQuick] = createSignal(true);
   const [selected, setSelected] = createSignal<NodeId>();
   const [treeOpen, setTreeOpen] = createSignal(false);
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
-  const [resultsOpen, setResultsOpen] = createSignal(true);
+  const [resultsOpen, setResultsOpen] = createSignal(false);
   const [response, setResponse] = createSignal<RunResponse>();
   const [running, setRunning] = createSignal(false);
   let active: ReturnType<typeof sampleRequest> | undefined;
@@ -62,7 +60,23 @@ function App() {
 
   function selectProgram(node: NodeId) {
     setSelected(node);
-    setLayout(current => current === 'node' ? 'both' : current);
+    setLayout('both');
+  }
+
+  function openTable(table = activeTable()) {
+    selectTable(table);
+    setQuick(false);
+  }
+
+  function openProgram(program: Program) {
+    const node = program.nodes.find(node => node.id === selected()) ?? program.nodes[0];
+    if (node) selectProgram(node.id);
+    else {
+      setSelected(undefined);
+      setLayout('both');
+    }
+    setInspectorOpen(true);
+    setQuick(false);
   }
 
   function showRevision(table: TableId, revision: string) {
@@ -132,39 +146,39 @@ function App() {
   const selectedNode = () => draft()?.project.programs.flatMap(program => program.nodes).find(node => node.id === selected());
 
   return <div class="app">
-    <header class="topbar"><a class="brand" href="#quick"><span class="logo">A</span> attainMesh</a>
+    <header class="topbar"><a class="brand" href="#quick" onClick={() => setQuick(true)}><span class="logo">A</span> attainMesh</a>
       <span class="top-project">{draft()?.project.label ?? 'No project loaded'}</span>
       <span class="local-badge">Local workspace</span>
     </header>
-    <nav class="modebar" aria-label="Workspace views">
-      {(['Quick', 'Table', 'Graph'] as const).map(item =>
-        <button aria-current={mode() === item ? 'page' : undefined} onClick={() => setMode(item)}>{item}</button>)}
-      <span class="spacer" />
-      <button aria-expanded={treeOpen() ? "true" : "false"} aria-controls="project-tree" onClick={() => setTreeOpen(!treeOpen())}>Project tree</button>
-      <button aria-expanded={inspectorOpen() ? "true" : "false"} aria-controls="inspector" onClick={() => setInspectorOpen(!inspectorOpen())}>Inspector</button>
-    </nav>
     <div class="workspace">
+      <div class="panel-rail"><button aria-label={treeOpen() ? 'Collapse project tree' : 'Expand project tree'} aria-expanded={treeOpen() ? 'true' : 'false'} aria-controls="project-tree" onClick={() => setTreeOpen(!treeOpen())}><span aria-hidden="true">{treeOpen() ? '‹' : '›'}</span></button></div>
+      <div class="panel-rail inspector-rail"><button aria-label={inspectorOpen() ? 'Collapse inspector' : 'Expand inspector'} aria-expanded={inspectorOpen() ? 'true' : 'false'} aria-controls="inspector" onClick={() => setInspectorOpen(!inspectorOpen())}><span aria-hidden="true">{inspectorOpen() ? '›' : '‹'}</span></button></div>
       <Show when={treeOpen()}><aside id="project-tree" class="side-panel tree" aria-label="Project tree">
-        <div class="panel-title"><strong>Project</strong><button aria-label="Close project tree" onClick={() => setTreeOpen(false)}>×</button></div>
+        <div class="panel-title"><strong>Project</strong></div>
         <Show when={draft()} fallback={<p class="muted">Load a sample to browse its assets.</p>}>{loaded => <>
           <p class="tree-heading">DATA TABLES</p>
-          {loaded().project.tables.map(table => <button class="tree-item" onClick={() => { selectTable(table.id); setMode('Table'); }}>{table.label}</button>)}
+          {loaded().project.tables.map(table => <button class="tree-item"
+            aria-current={!quick() && !selected() && activeTable() === table.id ? 'true' : undefined}
+            onClick={() => openTable(table.id)}>{table.label}</button>)}
           <p class="tree-heading">GENERATORS</p><p class="empty">No generators</p>
           <p class="tree-heading">PROGRAMS</p>
-          {loaded().project.programs.map(program => <button class="tree-item" onClick={() => setMode('Graph')}>{program.kind} program</button>)}
+          {loaded().project.programs.map(program => <button class="tree-item"
+            aria-current={!quick() && program.nodes.some(node => node.id === selected()) ? 'true' : undefined}
+            onClick={() => openProgram(program)}>{program.kind} program</button>)}
           <p class="tree-heading">SCENARIOS</p>{loaded().project.scenarios.map(scenario => <p class="empty">{scenario.label}</p>)}
           <p class="tree-heading">POLICIES</p><p class="empty">No policies</p>
           <p class="tree-heading">SNAPSHOTS &amp; RESULTS</p><p class="empty">No snapshots</p>
         </>}</Show>
       </aside></Show>
       <main class="content">
-        <Show when={mode() === 'Quick'}><div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> {mode()}</div></Show>
-        <Show when={mode() === 'Quick'}>
+        <Show when={quick()}>
+          <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
           <section class="intro">
             <div><p class="eyebrow">YOUR WORKSPACE</p><h1>Start with a sample</h1>
               <p class="muted">Explore a small synthetic project before building your own model.</p></div>
             <span class="fixture-badge">Synthetic data</span>
           </section>
+          <Show when={!draft()}><p><button onClick={() => openTable()}>Open table workspace →</button></p></Show>
           <section class="card sample-card">
             <div class="sample-icon">▦</div><div><h2>Synthetic sample</h2>
               <p class="muted">A local example with source data and a commercial program.</p></div>
@@ -172,13 +186,16 @@ function App() {
           </section>
           <Show when={draft()}><section class="card quick-details"><div><p class="eyebrow">PROJECT LOADED</p>
             <h2>{draft()!.project.label}</h2><p class="muted">Explore the source table or inspect the program graph.</p></div>
-            <button onClick={() => { selectTable(activeTable()); setMode('Table'); }}>View table →</button><button onClick={() => setMode('Graph')}>View graph →</button>
+            <button onClick={() => openTable()}>View table →</button>
+            <Show when={draft()!.project.programs[0]}>{program =>
+              <button onClick={() => openProgram(draft()!.project.programs.find(item => item.nodes.some(node => node.id === selected())) ?? program())}>View graph →</button>
+            }</Show>
             {draft()!.project.tables.map(table => <p>Table: {table.label} · key {table.columns.find(column => column.id === table.keyColumn)?.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
-        <Show when={mode() !== 'Quick'}>
+        <Show when={!quick()}>
           <TableWorkspace draft={draft()} commit={commitDraft} selected={selected()} selectProgram={selectProgram}
             activeTable={activeTable()} selectTable={selectTable} tableSelection={tableSelection()} pathTips={pathTips()}
             layout={layout()} setLayout={setLayout}
@@ -186,15 +203,15 @@ function App() {
         </Show>
         <section class="results card" aria-label="Results and diagnostics">
           <div class="panel-title"><div><p class="eyebrow">OUTPUT</p><h2>Results &amp; diagnostics</h2></div>
-            <button aria-expanded={resultsOpen() ? "true" : "false"} aria-controls="results-content" onClick={() => setResultsOpen(!resultsOpen())}>{resultsOpen() ? 'Collapse' : 'Expand'}</button></div>
-          <Show when={resultsOpen()}><div id="results-content"><p role="status">{status()}</p>
+            <span class="results-status" aria-live={resultsOpen() ? 'off' : 'polite'}>{running() ? 'Run active' : response()?.status === 'completed' ? 'Result available' : response() || (draft()?.diagnostics.length ?? 0) ? 'Diagnostics available' : 'No results'}</span><button aria-expanded={resultsOpen() ? "true" : "false"} aria-controls="results-content" onClick={() => setResultsOpen(!resultsOpen())}>{resultsOpen() ? 'Collapse' : 'Expand'}</button></div>
+          <div id="results-content" hidden={!resultsOpen()}><p role="status">{status()}</p>
             <Show when={(draft()?.diagnostics.length ?? 0) > 0} fallback={<p class="muted">No diagnostics to display.</p>}>
               {draft()!.diagnostics.map(diagnostic => <p>{diagnostic.severity}: {diagnostic.message}</p>)}
             </Show>
-          </div></Show>
+          </div>
         </section>
       </main>
-      <Show when={inspectorOpen()}><Inspector node={selectedNode()} close={() => setInspectorOpen(false)} /></Show>
+      <Show when={inspectorOpen()}><Inspector node={selectedNode()} /></Show>
     </div>
   </div>;
 }
