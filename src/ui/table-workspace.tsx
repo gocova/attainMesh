@@ -1,0 +1,129 @@
+import { createMemo, For, Show } from 'solid-js';
+import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
+import type { TableCommand } from '../model/table.ts';
+import TableEditor from './table.tsx';
+
+export type WorkspaceLayout = 'both' | 'node' | 'table';
+
+type Props = {
+  draft?: Draft;
+  commit: (draft: Draft) => void;
+  selected?: NodeId;
+  selectProgram: (id: NodeId) => void;
+  activeTable?: TableId;
+  selectTable: (id: TableId) => void;
+  tableSelection: Readonly<Partial<Record<TableId, string>>>;
+  pathTips: Readonly<Partial<Record<TableId, string>>>;
+  selectRevision: (table: TableId, revision: string) => void;
+  editTable: (table: TableId, action: TableCommand) => InputTable;
+  layout: WorkspaceLayout;
+  setLayout: (layout: WorkspaceLayout) => void;
+};
+
+export default function TableWorkspace(props: Props) {
+  const graph = () => props.draft?.project.tableGraph;
+  const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
+  const nodeOffsets = createMemo(() => new Map(tableNodes().map((node, index) => [node.output, index])));
+  const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
+  const selectedProgram = () => programs().find(node => node.id === props.selected);
+  const head = () => props.activeTable ? graph()?.heads[props.activeTable] : undefined;
+  const selectedRevision = () => props.activeTable ? props.tableSelection[props.activeTable] ?? head() : undefined;
+  const path = createMemo(() => {
+    const revisions = new Map(graph()?.revisions.filter(revision => revision.tableId === props.activeTable).map(revision => [revision.id, revision]));
+    const tip = props.activeTable ? props.pathTips[props.activeTable] ?? head() : undefined;
+    const ancestry = [];
+    const seen = new Set<string>();
+    let revision = tip ? revisions.get(tip) : undefined;
+    while (revision && !seen.has(revision.id)) {
+      seen.add(revision.id);
+      ancestry.push(revision.id);
+      revision = revision.parent ? revisions.get(revision.parent) : undefined;
+    }
+    return ancestry.reverse();
+  });
+
+  const label = (operation: string) => operation === 'source' ? 'Source' : `Edit: ${operation}`;
+  const select = (revision: string) => {
+    if (props.activeTable) props.selectRevision(props.activeTable, revision);
+  };
+  const nodeVisible = () => props.layout !== 'table';
+  const tableVisible = () => props.layout !== 'node';
+  const width = () => Math.max(420, tableNodes().length * 220 + 40);
+
+  return <section class="table-workspace" aria-label="Table workspace">
+    <nav class="workspace-path" aria-label="Current path">
+      <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
+      <Show when={props.draft?.project.tables.length} fallback={<span>Tables</span>}>
+        <label>Table <select aria-label="Active table" value={props.activeTable ?? ''} onChange={event => props.selectTable(event.currentTarget.value as TableId)}>
+          <For each={props.draft?.project.tables ?? []}>{table => <option value={table.id}>{table.label}</option>}</For>
+        </select></label>
+      </Show>
+      <Show when={selectedProgram()} fallback={<For each={path()}>{revision => {
+        const operation = () => tableNodes()[nodeOffsets().get(revision) ?? -1]?.operation ?? 'unknown';
+        return <><span aria-hidden="true">/</span><button aria-current={selectedRevision() === revision ? 'step' : undefined}
+          onClick={() => select(revision)}>{label(operation())}</button></>;
+      }}</For>}>{node => <><span aria-hidden="true">/</span><span aria-current="step">{node().label}</span></>}</Show>
+    </nav>
+    <div class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
+      <section class="workspace-pane node-pane" aria-label="Node editor">
+        <header class="workspace-pane-header"><h2>Node editor</h2><div class="pane-actions">
+          <button aria-controls="workspace-node-body" aria-expanded={nodeVisible() ? "true" : "false"} onClick={() => props.setLayout(nodeVisible() ? 'table' : 'both')}>
+            {nodeVisible() ? 'Minimize node editor' : 'Restore node editor'}
+          </button>
+          <Show when={nodeVisible()}>
+            <button onClick={() => props.setLayout(props.layout === 'node' ? 'both' : 'node')}>
+              {props.layout === 'node' ? 'Restore node editor' : 'Maximize node editor'}
+            </button>
+          </Show>
+        </div></header>
+        <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
+          <div class="program-nodes"><For each={programs()}>{node =>
+            <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"} onClick={() => props.selectProgram(node.id)}>
+              <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
+            </button>
+          }</For></div>
+          <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
+            <div class="lineage-scroll"><div class="lineage-canvas" style={{ width: `${width()}px` }}>
+              <svg aria-hidden="true" width={width()} height="155" viewBox={`0 0 ${width()} 155`}>
+                <For each={tableNodes()}>{(node, index) => {
+                  const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
+                  return <Show when={parent() !== undefined}>
+                    <path d={`M ${parent()! * 220 + 200} 95 C ${parent()! * 220 + 210} 5, ${index() * 220 + 10} 5, ${index() * 220 + 20} 95`}
+                      fill="none" stroke="#126d72" stroke-width="2" />
+                  </Show>;
+                }}</For>
+              </svg>
+              <For each={tableNodes()}>{(node, index) => {
+                const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
+                return <button class="graph-node lineage-node" style={{ left: `${index() * 220 + 20}px` }}
+                  aria-pressed={!selectedProgram() && selectedRevision() === node.output ? "true" : "false"} onClick={() => select(node.output)}>
+                  <strong>{label(node.operation)} revision {index() + 1}</strong>
+                  <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
+                </button>;
+              }}</For>
+            </div></div>
+          </Show>
+        </div>
+      </section>
+      <section class="workspace-pane sheet-pane" aria-label="Table editor">
+        <header class="workspace-pane-header"><h2>Table editor</h2><div class="pane-actions">
+          <button aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}>
+            {tableVisible() ? 'Minimize table editor' : 'Restore table editor'}
+          </button>
+          <Show when={tableVisible()}>
+            <button onClick={() => props.setLayout(props.layout === 'table' ? 'both' : 'table')}>
+              {props.layout === 'table' ? 'Restore table editor' : 'Maximize table editor'}
+            </button>
+          </Show>
+        </div></header>
+        <div id="workspace-table-body" class="table-editor-body" hidden={!tableVisible()}>
+          <Show when={selectedProgram()}>
+            <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
+          </Show>
+          <TableEditor activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft} commit={props.commit}
+            selected={props.tableSelection} selectRevision={props.selectRevision} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
+        </div>
+      </section>
+    </div>
+  </section>;
+}

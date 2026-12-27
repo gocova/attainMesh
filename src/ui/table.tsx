@@ -6,7 +6,7 @@ import {
 } from '../model/table.ts';
 import { getTableRevision, tableChildren } from '../model/table-graph.ts';
 
-type Props = { draft: Draft | undefined; commit: (draft: Draft) => void; selected: Readonly<Partial<Record<TableId, string>>>; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand) => InputTable };
+type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; selected: Readonly<Partial<Record<TableId, string>>>; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand) => InputTable };
 const id = () => crypto.randomUUID();
 const types: readonly ValueType[] = ['text', 'money', 'ratio', 'boolean'];
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
@@ -20,24 +20,32 @@ function download(table: InputTable) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function EditableTable(props: {
+function EditableTable(props: {
   table: InputTable;
   edit: (action: TableCommand) => InputTable | undefined;
   report: (message: string) => void;
 }) {
+  const [sortKeys, setSortKeys] = createSignal(false);
   const [newKey, setNewKey] = createSignal('');
   const [newColumn, setNewColumn] = createSignal('');
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
   const rows = createMemo(() => new Map(props.table.rows.map(row => [row.key, row])));
   const columnIds = () => props.table.columns.map(column => column.id);
-  const rowIds = () => props.table.rows.map(row => row.key);
+  const rowIndices = createMemo(() => new Map(props.table.rows.map((row, index) => [row.key, index])));
+  const rowIds = () => {
+    const ids = props.table.rows.map(row => row.key);
+    const keyText = (id: RowKey) => String(rows().get(id)?.cells[props.table.keyColumn] ?? '');
+    return sortKeys() ? ids.sort((a, b) => keyText(a).localeCompare(keyText(b))) : ids;
+  };
 
   function paste(event: ClipboardEvent, row: number, column: number) {
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return;
     event.preventDefault();
     try {
-      props.edit({ kind: 'range', row, column, values: parseClipboardRange(text) });
+      const values = parseClipboardRange(text);
+      if (sortKeys() && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
+      props.edit({ kind: 'range', row, column, values });
     } catch (error) {
       props.report(errorMessage(error, 'Could not read the pasted range.'));
     }
@@ -46,6 +54,7 @@ export function EditableTable(props: {
   return <section class="editable-table" aria-label={props.table.label}>
     <div class="table-toolbar"><h2>{props.table.label}</h2><button onClick={() => download(props.table)}>Export CSV</button></div>
     <p class="muted">Key: {columns().get(props.table.keyColumn)?.label}. Paste a rectangular tab-separated range into a cell.</p>
+    <button aria-pressed={sortKeys() ? 'true' : 'false'} onClick={() => setSortKeys(!sortKeys())}>Sort by key</button>
     <div class="table-scroll"><table>
       <caption>{props.table.label}</caption>
       <thead><tr><For each={columnIds()}>{columnId => {
@@ -74,9 +83,14 @@ export function EditableTable(props: {
           return <td><textarea rows={1} aria-label={`${columns().get(columnId)?.label} row ${rowIndex() + 1}`}
             value={value()} onChange={event => {
               const raw = event.currentTarget.value;
-              const result = props.edit({ kind: 'range', row: rowIndex(), column: columnIndex(), values: [[raw === '' ? null : raw]] });
-              event.currentTarget.value = result ? String(result.rows[rowIndex()].cells[columnId] ?? '') : value();
-            }} onPaste={event => paste(event, rowIndex(), columnIndex())} /></td>;
+              const row = rowIndices().get(rowId);
+              if (row === undefined) return;
+              const result = props.edit({ kind: 'range', row, column: columnIndex(), values: [[raw === '' ? null : raw]] });
+              event.currentTarget.value = result ? String(result.rows.find(row => row.key === rowId)?.cells[columnId] ?? '') : value();
+            }} onPaste={event => {
+              const row = rowIndices().get(rowId);
+              if (row !== undefined) paste(event, row, columnIndex());
+            }} /></td>;
         }}</For>
         <td><button aria-label={`Remove row ${rowIndex() + 1}`} onClick={() => props.edit({ kind: 'remove-row', rowId })}>Remove</button></td>
       </tr>}</For></tbody>
@@ -176,7 +190,9 @@ export default function TableEditor(props: Props) {
       </tbody></table></div>
       <button class="primary" onClick={importTable}>Import mapped table</button>
     </div>}</Show>
-    <For each={props.draft?.project.tables.map(table => table.id)} fallback={<p class="muted">No tables yet. Import a CSV or load the sample in Quick.</p>}>
+    <For each={props.draft?.project.tables.filter(table => table.id === props.activeTable).map(table => table.id)} fallback={
+      <Show when={!props.outputUnavailable}><p class="muted">No tables yet. Import a CSV or load the sample in Quick.</p></Show>
+    }>
       {tableId => {
         const selectedRevision = () => getTableRevision(props.draft!, tableId, props.selected[tableId]);
         const selectedTable = () => selectedRevision()?.table ?? props.draft!.project.tables.find(table => table.id === tableId)!;
@@ -185,7 +201,9 @@ export default function TableEditor(props: Props) {
           <div class="table-toolbar" aria-label="Revision navigation">
             <button disabled={!selectedRevision()?.parent} onClick={() => props.selectRevision(tableId, selectedRevision()!.parent!)}>Undo revision</button>
             <button disabled={children().length !== 1} onClick={() => props.selectRevision(tableId, children()[0].id)}>Redo revision</button>
-            <span>Viewing {selectedRevision()?.id ?? 'source'}{selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId] ? ' (historical preview; current results use the latest committed revision)' : ''}</span>
+            <Show when={selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId]}>
+              <span>Historical preview. Current results use the latest committed revision.</span>
+            </Show>
           </div>
           <EditableTable table={selectedTable()} edit={action => edit(tableId, action)} report={setMessage} />
         </>;

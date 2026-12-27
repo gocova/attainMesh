@@ -27,6 +27,9 @@ test('a rejected table edit retains the result and a committed edit invalidates 
   const result = page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('status');
   await expect(result).toContainText('Illustrative fixture result');
   await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: 'Sort by key' }).click();
+  await expect(result).toContainText('Illustrative fixture result');
+  await page.getByRole('button', { name: 'Sort by key' }).click();
   const quota = page.getByRole('textbox', { name: 'Quota row 1' });
   await quota.fill('bad');
   await quota.press('Tab');

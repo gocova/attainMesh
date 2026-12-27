@@ -1,7 +1,37 @@
 # Set 05 status
 
-Prompt 01 is pending. Start after the Set 04 shared DAG gate passes.
+Prompt 01 is implemented and independently verified as recorded below. Formal historical Set 01 and shell acceptance remain open.
 
-Prompt 02 is pending. Start after Prompt 01 passes. Record the browser acceptance results for both prompts here before starting Set 07.
+Prompt 02 is pending and was not started. Record the browser acceptance results for both prompts here before starting Set 07.
 
 The [isolated RevoGrid prototype](prototype-revogrid/README.md) passed its build, adapter type check, and five Chromium browser cases with RevoGrid 4.28.3 and SolidJS 2.0.6. The checks cover navigation, range selection, in-cell editing, clipboard round trips, atomic paste rejection, and revision switching. This evidence supports the adapter choice. It does not satisfy either integrated application gate.
+
+## Prompt 01 implementation plan
+
+- [x] Reuse Set 04's revision graph, table command path and existing table editor. Introduce shared table/revision selection and a separate active path tip; derive breadcrumb ancestry while preserving sibling branches and execution identity during navigation.
+- [x] Route Table and Graph table authoring into one stacked workspace with a top breadcrumb, connected lineage canvas and selected materialized table below; preserve import/mapping, Quick and program inspection, and show unavailable output for program-only nodes.
+- [x] Implement pane minimize/maximize/restore invariants and expand the lower pane on table-node selection. Maintain a larger lower pane on entry and keep selection and panes as presentation state.
+- [x] Add focused browser coverage for import, lineage, edits and branches, presentation-only actions, pane geometry and controls. Run relevant Yarn checks and bundle measurement; record results and limitations here, then stop before Prompt 02.
+
+CodeGraph reports 35 indexed files and traces TableEditor and Graph to the shared draft and revision commands. The working tree was clean on entry. The Set 04 ledger records its shared-DAG implementation as verified while formal historical acceptance remains open; the user explicitly directed this increment. Inspected the supplied light workbench reference: top context, central node canvas and lower data pane guide the stacked workspace. RevoGrid integration is reserved for Prompt 02.
+
+## Prompt 01 evidence and completion ledger
+
+**Status at the implementation handoff** — Stacked workspace implemented. The independent review below records the corrections and current evidence. [Prompt 02](02-spreadsheet-table-editor.md) remains pending.
+
+- Table and Graph now open the same lazy-loaded workspace. A breadcrumb above the editors follows the active source-to-tip path while a separate selected revision can inspect an ancestor without losing later segments. The upper canvas displays table lineage nodes and dependency curves, including sibling branches; selecting a node or breadcrumb updates the materialized table below. Edits use Set 04's shared command path and select the newly created revision. Table selection is retained per table, and Quick, CSV import/mapping, fixture results and program inspection remain available.
+- Both editors open expanded with a 270 px upper pane and 440 px lower pane at desktop widths. Each pane has minimize, maximize and restore controls. Minimizing the sole expanded pane opens its counterpart. Selecting a node while the table editor is minimized opens it. Sorting by key is presentation-only. Multi-row paste is blocked while sorted to avoid writing to the wrong underlying rows.
+- `yarn typecheck` and `yarn build` passed (62 modules). `yarn test` passed 28/28. `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser` passed 8/8 on Chrome 159.0.8154.113. The new imported-table browser case checks rendered pane bounds and larger lower pane, range and add-column nodes and links, breadcrumb and canvas selection, ancestor navigation, branch retention, mode persistence, rejected edits, presentation sorting, and all pane control states. Existing shell coverage verifies the unavailable program output, and fixture coverage confirms sorting and rejected edits retain the result while a committed edit invalidates it. The initial run exposed selectors that matched both new breadcrumb and node buttons; selectors were scoped and the final suite passed.
+- `yarn measure:bundle` measured cold JS 67,639 raw / 25,074 gzip bytes and all distinct JS 83,555 raw / 30,802 gzip bytes; the lazy workspace chunk is 15,028 raw / 5,231 gzip bytes and CSS is 6,429 raw / 2,044 gzip bytes. Compared with the reviewed Set 04 baseline, cold and distinct JS grew by 424 and 1,028 gzip bytes respectively. Per-file gzip level 9. No frame-rate, large-lineage or memory benchmark was run.
+
+### Prompt 01 independent review
+
+- Checked the stacked arrangement against the workbench reference and Prompt 01. Table and Graph retain a single workspace. The breadcrumb keeps the active tip separate from a selected ancestor, and an edit immediately selects the new branch output using the committed revision. The canvas shows revision numbers and input links in readable labels, with the selected revision marked in both surfaces. The retired standalone Graph view and its styles were removed.
+- Pane controls now hide the bodies while keeping them mounted, preserving pending CSV mappings. A program selection names the program node in the breadcrumb and disables revision editing while allowing CSV import. Importing a table selects its new source. The table picker opens the lower pane and restores each table's last revision.
+- Strengthened browser assertions for the geometry on entry and after restore, retained pane headers after every transition, actual input-to-output links, and exact materialized rows. An unsorted fixture proves that presentation sorting changes display order without advancing lineage, that an edit reaches the intended stable row, and that a multi-row sorted paste leaves the revision untouched. Clipboard simulation is confined to tests. The shell now tests the actual lazy workspace chunk, and legacy assertions still check CSV, fixture results, and inspection.
+- `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser tests/browser/workspace.spec.ts tests/browser/table-graph.spec.ts tests/browser/table.spec.ts tests/browser/shell.spec.ts tests/browser/fixture.spec.ts` passed 9/9 on Chrome 159.0.8154.113. The first review run caught a stale branch selection after commit. The corrected run verified that the new output remains selected across Table and Graph. Model and service units were outside this UI-only review.
+- `yarn typecheck` and `yarn build` passed (62 modules). `yarn measure:bundle` measured 67,902 raw / 25,183 gzip bytes for cold Quick JS and 84,028 raw / 31,001 gzip bytes across distinct JS chunks. The lazy workspace chunk is 15,238 raw / 5,322 gzip bytes. Compared with the reviewed Set 04 baseline, cold and distinct JS grew by 533 and 1,227 gzip bytes. Quick does not fetch the workspace chunk until Table or Graph opens.
+
+### Remaining limitations
+
+The lower pane uses the existing HTML table and textarea editor. The RevoGrid adapter and its spreadsheet interaction gate belong to Prompt 02. The canvas scrolls horizontally and supports the current single-parent table lineage. Pane sizes are fixed. Workspace and revision selection are in memory, and the fixture service remains the browser run path. OS clipboard behavior, broader accessibility, and large-lineage performance remain unverified.

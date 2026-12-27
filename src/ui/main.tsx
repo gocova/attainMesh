@@ -4,16 +4,19 @@ import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, sampleRequest } from '../services/fixture.ts';
 import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import type { TableCommand } from '../model/table.ts';
+import type { WorkspaceLayout } from './table-workspace.tsx';
 import { acceptsResponse, type JobId, type RunResponse } from '../services/run.ts';
 import './style.css';
 
-const Graph = lazy(() => import('./graph.tsx'));
+const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
-const TableEditor = lazy(() => import('./table.tsx'));
 type Mode = 'Quick' | 'Table' | 'Graph';
 
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
+  const [activeTable, setActiveTable] = createSignal<TableId>();
+  const [layout, setLayout] = createSignal<WorkspaceLayout>('both');
+  const [pathTips, setPathTips] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [tableSelection, setTableSelection] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [mode, setMode] = createSignal<Mode>('Quick');
   const [selected, setSelected] = createSignal<NodeId>();
@@ -32,7 +35,8 @@ function App() {
     if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision) &&
         !window.confirm('Replace the current project and its edits with the synthetic sample?')) return;
     setSelected(undefined);
-    setTableSelection({});
+    setTableSelection({}); setPathTips({}); setActiveTable(undefined);
+    setLayout('both');
     commitDraft(sample);
   }
 
@@ -41,11 +45,45 @@ function App() {
     active = undefined;
     setRunning(false);
     setResponse(undefined);
-    setDraft(seedTableGraph(next, () => crypto.randomUUID()));
+    const seeded = seedTableGraph(next, () => crypto.randomUUID());
+    const previous = draft()?.project.tables ?? [];
+    const added = seeded.project.tables.find(table => !previous.some(old => old.id === table.id));
+    if (added || !seeded.project.tables.some(table => table.id === activeTable())) {
+      selectTable((added ?? seeded.project.tables[0])?.id);
+    }
+    setDraft(seeded);
+  }
+
+  function selectTable(table: TableId | undefined) {
+    setActiveTable(table);
+    setSelected(undefined);
+    setLayout(current => current === 'node' ? 'both' : current);
+  }
+
+  function selectProgram(node: NodeId) {
+    setSelected(node);
+    setLayout(current => current === 'node' ? 'both' : current);
+  }
+
+  function showRevision(table: TableId, revision: string) {
+    selectTable(table);
+    setTableSelection(current => ({ ...current, [table]: revision }));
   }
 
   function selectRevision(table: TableId, revision: string) {
-    setTableSelection(current => ({ ...current, [table]: revision }));
+    const graph = draft()?.project.tableGraph;
+    const revisions = new Map(graph?.revisions.filter(item => item.tableId === table).map(item => [item.id, item]));
+    if (!revisions.has(revision)) return;
+    let cursor = revisions.get(pathTips()[table] ?? graph?.heads[table] ?? '');
+    let onPath = false;
+    const visited = new Set<string>();
+    while (cursor && !visited.has(cursor.id)) {
+      visited.add(cursor.id);
+      if (cursor.id === revision) { onPath = true; break; }
+      cursor = cursor.parent ? revisions.get(cursor.parent) : undefined;
+    }
+    if (!onPath) setPathTips(current => ({ ...current, [table]: revision }));
+    showRevision(table, revision);
   }
   function editTable(table: TableId, action: TableCommand): InputTable {
     const current = draft();
@@ -53,11 +91,12 @@ function App() {
     const input = getTableRevision(current, table, tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID());
-    if (next !== current) {
-      commitDraft(next);
-      selectRevision(table, next.project.tableGraph!.heads[table]!);
-    }
-    return next === current ? input.table : getTableRevision(next, table)!.table;
+    if (next === current) return input.table;
+    const output = getTableRevision(next, table)!;
+    commitDraft(next);
+    setPathTips(current => ({ ...current, [table]: output.id }));
+    showRevision(table, output.id);
+    return output.table;
   }
 
   async function run() {
@@ -109,7 +148,7 @@ function App() {
         <div class="panel-title"><strong>Project</strong><button aria-label="Close project tree" onClick={() => setTreeOpen(false)}>×</button></div>
         <Show when={draft()} fallback={<p class="muted">Load a sample to browse its assets.</p>}>{loaded => <>
           <p class="tree-heading">DATA TABLES</p>
-          {loaded().project.tables.map(table => <button class="tree-item" onClick={() => setMode('Table')}>{table.label}</button>)}
+          {loaded().project.tables.map(table => <button class="tree-item" onClick={() => { selectTable(table.id); setMode('Table'); }}>{table.label}</button>)}
           <p class="tree-heading">GENERATORS</p><p class="empty">No generators</p>
           <p class="tree-heading">PROGRAMS</p>
           {loaded().project.programs.map(program => <button class="tree-item" onClick={() => setMode('Graph')}>{program.kind} program</button>)}
@@ -119,7 +158,7 @@ function App() {
         </>}</Show>
       </aside></Show>
       <main class="content">
-        <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> {mode()}</div>
+        <Show when={mode() === 'Quick'}><div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> {mode()}</div></Show>
         <Show when={mode() === 'Quick'}>
           <section class="intro">
             <div><p class="eyebrow">YOUR WORKSPACE</p><h1>Start with a sample</h1>
@@ -133,21 +172,17 @@ function App() {
           </section>
           <Show when={draft()}><section class="card quick-details"><div><p class="eyebrow">PROJECT LOADED</p>
             <h2>{draft()!.project.label}</h2><p class="muted">Explore the source table or inspect the program graph.</p></div>
-            <button onClick={() => setMode('Table')}>View table →</button><button onClick={() => setMode('Graph')}>View graph →</button>
+            <button onClick={() => { selectTable(activeTable()); setMode('Table'); }}>View table →</button><button onClick={() => setMode('Graph')}>View graph →</button>
             {draft()!.project.tables.map(table => <p>Table: {table.label} · key {table.columns.find(column => column.id === table.keyColumn)?.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
-        <Show when={mode() === 'Table'}>
-          <TableEditor draft={draft()} commit={commitDraft} selected={tableSelection()} selectRevision={selectRevision} editTable={editTable} />
-        </Show>
-        <Show when={mode() === 'Graph'}>
-          <Show when={draft()} fallback={<section class="card"><h1>Graph</h1><p class="muted">No project loaded. Return to Quick to load the sample.</p></section>}>{loaded =>
-            <>
-              <Graph draft={loaded()} selected={selected()} select={setSelected} tableSelection={tableSelection()} selectRevision={selectRevision} editTable={editTable} />
-            </>
-          }</Show>
+        <Show when={mode() !== 'Quick'}>
+          <TableWorkspace draft={draft()} commit={commitDraft} selected={selected()} selectProgram={selectProgram}
+            activeTable={activeTable()} selectTable={selectTable} tableSelection={tableSelection()} pathTips={pathTips()}
+            layout={layout()} setLayout={setLayout}
+            selectRevision={selectRevision} editTable={editTable} />
         </Show>
         <section class="results card" aria-label="Results and diagnostics">
           <div class="panel-title"><div><p class="eyebrow">OUTPUT</p><h2>Results &amp; diagnostics</h2></div>

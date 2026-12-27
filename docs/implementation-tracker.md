@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_05 · Prompt 01
+
+**Status** — Executed and independently verified. [Prompt 02 and its RevoGrid browser gate](impl/261227_05/02-spreadsheet-table-editor.md) remain pending.
+
+**Source** — [Prompt 01, edit and navigate table views in one workspace](impl/261227_05/01-table-node-workspace.md).
+
+- Table and Graph share one workspace with a breadcrumb, connected lineage canvas, and taller materialized table pane. Revision selection preserves ancestor paths and sibling branches. Commits select their new output, and presentation actions leave execution identity intact.
+- The review preserved CSV mapping through pane controls and kept import available when a program node has no table output. Table switching restores the selected revision, and sorted edits resolve the underlying row by identity.
+- Nine affected browser cases passed. Typecheck and build passed. Cold Quick JS measured 25,183 gzip bytes and all distinct JS measured 31,001. The shell test verified that entering Table loads the lazy workspace chunk.
+
+**Evidence** — [Independent review](impl/261227_05/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_04 · Prompt 02
 
-**Status** — Executed and independently verified. [Set 05](impl/261227_05/README.md) remains pending.
+**Status** — Executed and independently verified. The shared revisions carry forward into Set 05.
 
 **Source** — [Prompt 02, represent table edits in the shared DAG](impl/261227_04/02-logical-graph.md) and the [operator lifecycle](impl/OPERATOR-LIFECYCLE-261227.md#set-04-table-operators).
 

@@ -6,12 +6,11 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Quick', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('complementary')).toHaveCount(0);
-  expect(paths.some(path => /graph-.*\.js/.test(path))).toBe(false);
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(false);
-  expect(paths.some(path => /table-.*\.js/.test(path))).toBe(false);
+  expect(paths.some(path => /table-workspace-.*\.js/.test(path))).toBe(false);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
   await expect(page.getByText('No tables yet. Import a CSV or load the sample in Quick.')).toBeVisible();
-  expect(paths.some(path => /table-.*\.js/.test(path))).toBe(true);
+  expect(paths.some(path => /table-workspace-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Quick', exact: true }).click();
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Project tree', exact: true }).click();
@@ -25,19 +24,18 @@ test('navigation preserves the sample and selection while panels collapse', asyn
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Quota source');
   expect(paths.some(path => /inspector-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Source ID row 1' })).toHaveValue('001');
-  await expect(page.getByRole('textbox', { name: 'Quota row 1' })).toHaveValue('500');
+  await expect(page.getByText(/No materialized table output is available/)).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Quota row 1' })).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: 'Inspector' })).toContainText('Quota source');
   await page.getByRole('button', { name: 'Graph', exact: true }).click();
   await expect(node).toHaveAttribute('aria-pressed', 'true');
-  expect(paths.some(path => /graph-.*\.js/.test(path))).toBe(true);
   await page.getByRole('button', { name: 'Close project tree' }).click();
   await page.getByRole('button', { name: 'Close inspector' }).click();
   await expect(page.getByRole('complementary')).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse' }).click();
   await expect(page.getByRole('button', { name: 'Expand' })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Expand' }).click();
-  await expect(page.getByRole('status')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('status')).toBeVisible();
 });
 
 test('narrow viewport keeps navigation and panels usable', async ({ page }) => {
