@@ -1,0 +1,10 @@
+emp_id,role,quota
+brd01,bdm,80
+brp01,pam,70
+brp02,pam,70
+brp03,pam,30
+brs01,soleng,42.5
+brs02,soleng,42.5
+brs03,soleng,42.5
+brs04,soleng,42.5
+brl01,lead,170

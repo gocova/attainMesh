@@ -6,7 +6,7 @@ Generate reproducible draws and configure distributions.
 
 ## Prerequisites and reuse
 
-The registry, canonical project, and world-aware arithmetic are available. Reuse existing asset IDs, authoring commands, and generator locations in the shell.
+[Set 05](../261227_05/README.md) accepted. The registry, canonical project, and world-aware arithmetic are available. Reuse existing asset IDs, authoring commands, and generator locations in the shell.
 
 ## Scope
 

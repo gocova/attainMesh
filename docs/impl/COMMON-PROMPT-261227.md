@@ -12,6 +12,8 @@ Use Yarn Classic for root development and verification. The observed root versio
 
 Use a single canonical project and DAG across Quick, Table, and Graph. Preserve stable identities and distinguish presentation state from data edits. Extend the [operator lifecycle](OPERATOR-LIFECYCLE-261227.md) and registry for transformations. Preserve explicit null, alignment, units, ownership, and precision rules. Keep the same kernels for previews, stochastic batches, and policy execution. Keep fixture results labeled and use them only for visual regression until real execution is wired through the service.
 
+From Set 05 onward, keep the breadcrumb, node editor, and table editor together in one workspace for table views. Use the same selected node and revision across all three surfaces. Preserve the default layout and panel behavior defined in the [workspace prompt](261227_05/01-table-node-workspace.md) when extending authoring and inspection.
+
 Use independent hand calculations or analytical expectations for numeric and statistical tests. Preserve the carried-forward v0.4 deterministic, Quick, sparse-column, provider, and generic commercial fixtures identified in the migration matrix. Verify negative cases, cancellation and stale results, replay, and privacy where applicable. Keep commercial formulas user-configurable. Measure actual performance and bundle size before proposing exceptions.
 
 ## Handoff

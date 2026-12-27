@@ -6,3 +6,5 @@ Read the [roadmap](../README-261227.md) and [common prompt](../COMMON-PROMPT-261
 
 1. [Import, edit, and export a table](01-table-editing.md)
 2. [Represent table edits in the shared DAG](02-logical-graph.md)
+
+After Prompt 02 passes, continue to [Set 05](../261227_05/README.md) for the combined breadcrumb, node editor, and table editor.

@@ -6,7 +6,7 @@ Author the synthetic commercial model in the UI.
 
 ## Prerequisites and reuse
 
-Commercial kernels and deterministic goldens pass. Reuse the Table/Graph commands, operator registry, and world inspector.
+Commercial kernels and deterministic goldens pass. Reuse the [table and node workspace](../261227_05/01-table-node-workspace.md), Table/Graph commands, operator registry, and world inspector.
 
 ## Scope
 
