@@ -1,4 +1,8 @@
-# AttainMesh v0.3 — Implementation prompt sets
+# AttainMesh implementation prompt sets
+
+Start with the [v0.5 candidate roadmap](README-261227.md). The [v0.4 plan](README-261226.md) and the v0.3 playbook below are historical. See the [implementation tracker](../implementation-tracker.md) for executed work.
+
+## AttainMesh v0.3 — Implementation prompt sets
 
 This is an implementation playbook, not a replacement specification. The authoritative design is the repository's [AttainMesh v0.3 specification](../initial_specs/attainmesh-spec-v0.3.md). Follow its requirements and approved decisions. No application or kernel code is delivered by this playbook.
 

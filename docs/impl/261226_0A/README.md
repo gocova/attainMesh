@@ -1,5 +1,7 @@
 # Stage 3 / Set 261226_0A — Data resolver and binding
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 07 accepted.
 
 **Gate:** Real CSV/JSON, mappings, joins, stable manifests and imported golden.

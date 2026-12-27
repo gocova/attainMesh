@@ -1,5 +1,7 @@
 # Stage 1 / Set 261226_04 — Canonical interactive authoring
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 01 accepted.
 
 **Gate:** Real shared project, graph/table commands and sparse lookup round-trip; browser tests and visual lightweight baseline regression; fixture numerical service only.

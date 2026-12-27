@@ -1,5 +1,7 @@
 # Stage 0 / Set 261226_01 — Visual workbench
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** None; approved candidate plan.
 
 **Gate:** Actual SolidJS browser interactions with labeled demo numerical results; approve graph choice, measured frontend bundle/interaction baseline and visual path.

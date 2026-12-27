@@ -2,6 +2,10 @@
 
 This tracks executed prompts for the [AttainMesh v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 migration
+
+The [v0.5 roadmap](impl/README-261227.md) carries the two increments below into its baseline. The new implementation sequence starts with [baseline verification](impl/261227_01/01-migration-baseline.md). See the [migration matrix](impl/migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md) for prompt dispositions and acceptance carryovers.
+
 ## Stage 0 · Set 261226_01 · Increment 01
 
 **Status** — Implemented and passed focused validation. Increment 01 was accepted by the user. Stage 0 remains open.

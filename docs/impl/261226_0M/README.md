@@ -1,5 +1,7 @@
 # Stage 7 / Set 261226_0M — Mandatory product extensions
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 0J accepted.
 
 **Gate:** Real headless Gaussian, branch/router, sparse/group/MAX, generic model and Quick numerical gates.

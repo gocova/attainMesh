@@ -1,5 +1,7 @@
 # Stage 2 / Set 261226_07 — Kernel contracts and deterministic VM
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 04 accepted.
 
 **Gate:** Confirm one TypeScript-like WASM-first target (AssemblyScript preferred); pass original deterministic ABI/VM/commercial golden on selected runtime.

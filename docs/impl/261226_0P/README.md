@@ -1,5 +1,7 @@
 # Stage 8 / Set 261226_0P — Real end-to-end integration and release
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 0M accepted.
 
 **Gate:** Real worker + accepted authoring UI, full browser gates, lightweight bundle/interaction regression, privacy and original numerical benchmark.

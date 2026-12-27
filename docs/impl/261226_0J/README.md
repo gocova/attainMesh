@@ -1,5 +1,7 @@
 # Stage 6 / Set 261226_0J — Runner, reporting, replay and API
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 0G accepted.
 
 **Gate:** Original benchmark and exact reports/pairing, actual usable kernel, no real UI numerical gate yet.

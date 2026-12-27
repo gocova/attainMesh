@@ -1,0 +1,32 @@
+# Operator lifecycle for the v0.5 columnar engine
+
+The [v0.5 specification](../initial_specs/attainmesh-spec-v0.5.md) requires a single typed operator registry. Introduce it in [Set 01, Prompt 02](261227_01/02-columnar-core.md). The names below are conceptual. Adapt the types to the existing project model and diagnostics.
+
+```ts
+interface Operator<Params> {
+  readonly id: string;
+  infer(inputs: readonly TableSchema[], params: Params, context: InferenceContext): InferenceResult;
+  validate(inputs: readonly TableSchema[], params: Params, context: ValidationContext): ValidationResult;
+  execute(inputs: readonly TableView[], params: Params, context: ExecutionContext): ExecutionResult;
+}
+```
+
+| Function | Contract |
+|---|---|
+| `infer` | Describe output columns, types, units, grain, axis roles, world dependence, row-set semantics, inherited/generated/replaced columns, and upstream dependencies. Return unresolved information for incomplete configuration. Use schema and configuration only. |
+| `validate` | Verify required inputs and parameters, types, references, grain, broadcasting, and supported operations. Report stable diagnostic codes, severity, location, and actionable messages. A separate bounded preflight may inspect explicit input data for checks such as duplicate join keys. Distinguish pending checks from success, and block execution when a required check fails or remains unresolved. |
+| `execute` | Resolve prepared typed views and relation indices, obtain writable destinations from the memory interface, and execute for the requested world or batch. Return descriptors and buffer references whose metadata matches the inferred schema. Reuse unchanged immutable references and release temporary ownership when consumers finish. |
+
+Inference and validation are deterministic and side-effect-free for the same inputs and context. Authoring may call them repeatedly. The planner checks the DAG, propagates schemas, blocks execution on errors, prepares runtime inputs and performs required data preflight, then invokes the same kernels for single-world previews and multi-world execution. An execution failure or cancellation cannot publish an incomplete result. Backend replacement preserves registry IDs, persisted graph definitions, inference, and validation.
+
+## First worked example
+
+Given Float64 quota `[N]` and attainment `[S,N]`, infer Float64 revenue `[S,N]` at the shared entity grain. Validate numeric types, units and identity alignment, including a negative case with equal row counts and mismatched entity keys. Execute world-major multiplication using the original quota buffer and an engine-provided destination. Expose the resulting schema to a dependent node before computing values.
+
+## Acceptance
+
+- Every registered operator supplies all three functions and each is independently testable.
+- A partial edit can propagate known structure without executing arithmetic or allocating result buffers.
+- Invalid structure, incompatible alignment, and failed required preflight yield actionable diagnostics and block execution.
+- Actual results match inferred schema and independently calculated values. Two distinct worlds agree when run as individual previews or as one batch.
+- Later relational, stochastic, and policy prompts extend the same registry and verify buffer ownership, deterministic replay, and publication in their respective gates.

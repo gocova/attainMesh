@@ -1,5 +1,7 @@
 # Stage 5 / Set 261226_0G — Core stochastic layer
 
+> Historical v0.4 stage. See the [v0.5 roadmap](../README-261227.md) and [migration matrix](../migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md#v04-prompt-crosswalk) for the forward sequence and prompt dispositions.
+
 **Prerequisite:** Set 0D accepted.
 
 **Gate:** Original fixed/lognormal addressed randomness and diagnostics.
