@@ -2,7 +2,7 @@
 
 ## Current state
 
-Increment 01 is implemented and has passed focused validation. The user approved the exact stack and Solid Flow 1.0.4. Increment acceptance remains open. See the [implementation tracker](../../implementation-tracker.md) and [focused validation](#focused-validation). The next ordered prompt is `02-visual-shell.md` after acceptance. The dated preflight and intermediate comparison observations below describe earlier states.
+Increment 01 was accepted by the user. Increment 02 is implemented and verified, awaiting acceptance. Stage 0 remains open; do not start increment 03 without direction.
 
 ## Inventory and visual reference
 
@@ -33,7 +33,8 @@ Increment 01 is implemented and has passed focused validation. The user approved
 - [x] Verify the production scaffold and fixture service after implementation.
 - [x] Measure the comparison build, headed drag frame distribution and retained JS heap.
 - [ ] Measure the production Quick and workbench baseline as their increments deliver them.
-- [ ] Obtain increment acceptance; stage visual gate remains open until all six increments and their tests pass.
+- [x] Obtain increment 01 acceptance from the user.
+- [ ] Obtain increment 02 acceptance; stage visual gate remains open until all six increments and their tests pass.
 
 ## Verification, performance and blockers
 
@@ -153,3 +154,16 @@ The review compared the scaffold, locked packages, prototype source, tests and r
 | `npm ls --all` and saved prototype measurement review | Root lock has 94 dependencies, including 25 runtime entries and no Drawflow. Rebuilt prototype chunk sizes and recalculated frame percentiles and heap medians match the recorded tables. |
 
 Validation used Node 26.7.0 and npm 12.0.2 on macOS arm64. The headed timings were reviewed from saved samples. The short sampling window can include idle frames, and the larger sample has cyclic links for rendering stress. Treat it as a candidate comparison. Integrated Quick and MVP budgets, graph and router frame targets, native keyboard graph behavior and broader accessibility remain future gate work. See the [graph comparison reproduction commands](prototype-solid2/README.md) and the [scaffold guide](scaffold-contracts.md).
+
+## Increment 02 plan
+
+Increment 01 was accepted by the user. Build the responsive shell around the existing fixture draft and a shared view state with Quick as default, optional project tree and inspector, breadcrumbs and collapsible results/diagnostics. Project tree groups expose current tables and programs and honest empty states for other assets. Keep selection across mode changes, use a lazy Graph module and preserve the existing fixture service. Use native accessible controls, responsive CSS and local assets. Verify keyboard navigation, panel toggles, selection and fixture persistence, viewport behavior, and cold-request separation using the existing Playwright harness. Record actual build, tests and bundle evidence before stopping at increment 02.
+
+## Increment 02 evidence
+
+The user accepted increment 01 and authorized increment 02. Inspected the HTML concept source and the generated light and dark workbench reference images. The shell uses the light reference's local workspace, left hierarchy, central workspace, inspector and bottom diagnostics direction.
+
+- Added Quick/Table/Graph navigation, sample draft in shared in-memory state, project hierarchy, selectable graph node, inspector, breadcrumbs, and collapsible results/diagnostics. Panels start closed for the novice view and can be resized on desktop. Narrow layouts stack panels. Empty project and empty asset states are explicit. The fixture service and its labeled result remain in use.
+- `npm run typecheck` and `npm run build` passed. `npm test` passed all seven Node tests. `CHROME_BIN=<local Chromium> npm run test:browser` passed three browser tests on Chromium 151.0.7922.34, including keyboard selection, in-memory project/selection persistence across modes, collapsible panes, 375×812 layout and local fixture requests. Browser requests prove the Graph and Inspector chunks are absent on cold Quick and fetched after opening each surface.
+- `npm run measure:bundle` reported cold JS 41,969 raw / 16,388 gzip bytes; all distinct JS 43,621 raw / 17,366 gzip bytes. Graph JS is 779 raw / 483 gzip bytes and inspector JS 873 raw / 495 gzip bytes. CSS is 3,753 raw / 1,410 gzip bytes, HTML 404 raw / 276 gzip bytes. Gzip level 9 per file. No worker or WASM is present. This shell baseline is below the 100 KiB cold target; the complete MVP budget remains open.
+- The graph is a selectable presentation of the fixture nodes, not the full editable graph canvas. The table is read-only. Generator, policy, snapshot and results hierarchy entries show existing data or empty states, with authoring and richer views left to their ordered increments. No graph/router frame-rate measurement was made for this shell. Increment 02 acceptance and the overall visual stage gate remain open.

@@ -4,7 +4,7 @@ This tracks executed prompts for the [AttainMesh v0.4 implementation plan](impl/
 
 ## Stage 0 · Set 261226_01 · Increment 01
 
-**Status** — Implemented and passed focused validation. Increment acceptance is pending. Stage 0 remains open.
+**Status** — Implemented and passed focused validation. Increment 01 was accepted by the user. Stage 0 remains open.
 
 **Source** — [Prompt 01, visual contracts and tooling](impl/261226_01/01-visual-contracts-tooling.md) and the [v0.4 common prompt](impl/COMMON-PROMPT-261226.md).
 
@@ -15,4 +15,13 @@ This tracks executed prompts for the [AttainMesh v0.4 implementation plan](impl/
 
 **Evidence** — [Stage ledger](impl/261226_01/STATUS.md#focused-validation), [scaffold contracts and commands](impl/261226_01/scaffold-contracts.md), and [graph comparison reproduction](impl/261226_01/prototype-solid2/README.md).
 
-**Next after acceptance** — [Prompt 02, responsive application shell and navigation](impl/261226_01/02-visual-shell.md).
+**Next** — Increment 02 is implemented and awaits acceptance.
+
+
+## Stage 0 · Set 261226_01 · Increment 02
+
+**Status** — Implemented and verified, awaiting acceptance.
+
+The shell now provides Quick, Table and Graph navigation, a shared sample draft and node selection, collapsible project tree, inspector and results, and responsive layouts. The Graph and inspector modules load on demand. The fixture result remains labeled and local.
+
+Verification passed strict typecheck, production build, seven Node tests and three Chromium browser tests. Cold Quick JS measured 16,388 gzip bytes and all distinct current JS chunks 17,366 bytes. The graph is a selectable fixture projection; the actual editor and richer workbench surfaces remain later increments. See the [stage ledger](impl/261226_01/STATUS.md#increment-02-evidence).
