@@ -16,13 +16,14 @@ type Props = {
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   selectRevision: (table: TableId, revision: string) => void;
-  editTable: (table: TableId, action: TableCommand) => InputTable;
+  editTable: (table: TableId, action: TableCommand, filterRevision?: string) => InputTable;
   layout: WorkspaceLayout;
   setLayout: (layout: WorkspaceLayout) => void;
 };
 
 export default function TableWorkspace(props: Props) {
   let openImport: ((trigger: HTMLElement) => void) | undefined;
+  let editFilter: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
   const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
@@ -34,6 +35,7 @@ export default function TableWorkspace(props: Props) {
     ? getTableRevision(props.draft, props.activeTable, props.tableSelection[props.activeTable]) ?? getTableRevision(props.draft, props.activeTable)
     : undefined);
   const selectedRevision = () => materialized()?.id;
+  const selectedTableNode = () => tableNodes().find(node => node.output === selectedRevision());
   const path = createMemo(() => {
     const revisions = new Map(graph()?.revisions.filter(revision => revision.tableId === props.activeTable).map(revision => [revision.id, revision]));
     const tip = props.activeTable ? props.pathTips[props.activeTable] ?? head() : undefined;
@@ -88,6 +90,9 @@ export default function TableWorkspace(props: Props) {
               <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
             </button>
           }</For></div>
+          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'filter'}>
+            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editFilter?.(); }}>Edit selected filter</button>
+          </Show>
           <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
             <div class="lineage-scroll"><div class="lineage-canvas" style={{ width: `${width()}px` }}>
               <svg aria-hidden="true" width={width()} height="155" viewBox={`0 0 ${width()} 155`}>
@@ -134,7 +139,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerImport={open => { openImport = open; }} focusTable={() => {
+          <TableEditor registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
             if (!tableSelector?.isConnected) return false;
             tableSelector.focus();
             return true;

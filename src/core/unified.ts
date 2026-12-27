@@ -2,7 +2,7 @@ import type { Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../m
 import { applyTableCommand, describeTableCommand, sameColumn, type TableCommand } from '../model/table.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[] }
+export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[]; readonly dynamicRows?: boolean }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
 export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId } }
@@ -17,6 +17,12 @@ const error = (node: UnifiedNode, code: string, message: string): CoreDiagnostic
 export const schemaForTable = (table: InputTable): TableSchema => ({ kind: 'table', tableId: table.id, columns: table.columns, keyColumn: table.keyColumn, rows: table.rows.map(row => row.key) });
 function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind === 'column' && b.kind === 'column') return sameColumnSchema(a.column, b.column);
+  if (a.kind === 'table' && b.kind === 'table' && a.dynamicRows) {
+    const indexes = new Map(a.rows.map((row, index) => [row, index]));
+    let last = -1;
+    for (const row of b.rows) { const next = indexes.get(row); if (next === undefined || next <= last) return false; last = next; }
+    return a.tableId === b.tableId && a.keyColumn === b.keyColumn && a.columns.length === b.columns.length && a.columns.every((column, index) => sameColumn(column, b.columns[index]));
+  }
   return a.kind === 'table' && b.kind === 'table' && a.tableId === b.tableId && a.keyColumn === b.keyColumn &&
     a.columns.length === b.columns.length && a.columns.every((column, index) => sameColumn(column, b.columns[index])) &&
     a.rows.length === b.rows.length && a.rows.every((row, index) => row === b.rows[index]);
@@ -27,7 +33,7 @@ const tableSource: UnifiedOperator = {
   validate(node) { return node.inputs.length || !node.params?.source || !node.params.tableSchema ? [error(node, 'invalid-table-source', 'Table source requires a binding and schema and no inputs.')] : []; },
   prepare(node, schema, sources) {
     const value = sources.get(node.params!.source!);
-    if (!value || value.kind !== 'table' || !sameSchema(schemaForTable(value.table), schema)) throw new Error('Table source does not match its schema.');
+    if (!value || value.kind !== 'table' || !sameSchema(schema, schemaForTable(value.table))) throw new Error('Table source does not match its schema.');
     return value;
   },
   execute(_node, _inputs, _schema, prepared) {
@@ -97,7 +103,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['table.source', tableSource], ['table.column', projection],
-  ...(['range', 'add-row', 'remove-row', 'add-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
+  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'add-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
   const diagnostics: CoreDiagnostic[] = [], byId = new Map<NodeId, UnifiedNode>(), ordered: UnifiedNode[] = [];
@@ -127,6 +133,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
   if (plan.diagnostics.some(d => d.severity === 'error')) return { outputs: new Map(), diagnostics: plan.diagnostics };
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
+  const dynamic = new Set<NodeId>();
   let current: UnifiedNode | undefined;
   try {
     for (const node of plan.nodes) {
@@ -135,8 +142,20 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       if (op.prepare) prepared.set(node.id, op.prepare(node, plan.schemas.get(node.id)!, sources));
     }
     for (const node of plan.nodes) {
-      current = node; const expected = plan.schemas.get(node.id)!;
-      const result = plan.registry.get(node.operator)!.execute(node, node.inputs.map(id => outputs.get(id)!), expected, prepared.get(node.id));
+      current = node;
+      const operator = plan.registry.get(node.operator)!;
+      const inputValues = node.inputs.map(id => outputs.get(id)!);
+      let expected = plan.schemas.get(node.id);
+      if (node.inputs.some(id => dynamic.has(id))) {
+        const inputSchemas = inputValues.map(value => value.kind === 'table' ? schemaForTable(value.table) : { kind: 'column' as const, column: value.column.schema });
+        const runtimeErrors = operator.validate(node, inputSchemas).filter(item => item.severity === 'error');
+        if (runtimeErrors.length) throw new Error(runtimeErrors.map(item => item.message).join(' '));
+        expected = operator.infer(node, inputSchemas);
+        dynamic.add(node.id);
+      }
+      if (!expected) throw new Error('Runtime output schema is unresolved.');
+      if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
+      const result = operator.execute(node, inputValues, expected, prepared.get(node.id));
       const actual = result.kind === 'table' ? schemaForTable(result.table) : { kind: 'column' as const, column: result.column.schema };
       if (!sameSchema(expected, actual)) throw new Error('Output schema differs from inference.');
       outputs.set(node.id, result);

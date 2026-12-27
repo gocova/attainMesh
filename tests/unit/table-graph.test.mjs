@@ -57,3 +57,76 @@ test('a committed range retains its original parameters and replays its material
   assert.deepEqual(result.outputs.get(outputNode).table, selected.table);
   assert.deepEqual(selected.table.rows.map(row => row.cells.quota), [15, 30]);
 });
+
+test('typed add-row is atomic, copies command values, and replays', () => {
+  const start = seedTableGraph(createSampleDraft(), id), table = start.project.tables[0], root = getTableRevision(start, table.id);
+  const values = { quota: '25.5' };
+  const next = commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: 'row-3', values }, id);
+  values.quota = 'bad';
+  const output = getTableRevision(next, table.id);
+  assert.equal(output.table.rows.at(-1).cells.quota, 25.5);
+  assert.equal(output.table.rows.at(-1).cells[table.keyColumn], '003');
+  const lineage = compileTableLineage(next.project.tableGraph, table.id, output.id);
+  const result = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
+  assert.deepEqual(result.outputs.get(lineage.outputNode).table, output.table);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '001', rowId: 'other' }, id), /Duplicate/);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: 'other', values: { quota: 'bad' } }, id), /finite/);
+  assert.equal(start.project.tableGraph.nodes.length, 1);
+});
+
+test('select and filter replay, branch, retain identity and restrict row operations', () => {
+  const start = seedTableGraph(createSampleDraft(), id), table = start.project.tables[0], root = getTableRevision(start, table.id);
+  const order = [...table.columns.map(c => c.id)].reverse();
+  const selected = commitTableCommand(start, table.id, root.id, { kind: 'select', columns: order }, id);
+  const view = getTableRevision(selected, table.id);
+  assert.deepEqual(view.table.columns.map(c => c.id), order);
+  assert.equal(view.rowSet, root.rowSet); assert.equal(view.columns[0], root.columns[1]);
+  assert.throws(() => commitTableCommand(selected, table.id, view.id, { kind: 'add-row', key: '003', rowId: 'r3' }, id), /source lineage/);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'select', columns: [order[0], order[0]] }, id), /exactly once/);
+  assert.equal(commitTableCommand(start, table.id, root.id, { kind: 'select', columns: table.columns.map(c => c.id) }, id), start);
+  const filtered = commitTableCommand(selected, table.id, view.id, { kind: 'filter', column: 'quota', operator: 'gt', value: 600 }, id);
+  const filterView = getTableRevision(filtered, table.id);
+  assert.deepEqual(filterView.table.rows.map(row => row.cells[table.keyColumn]), ['002']);
+  const branch = commitTableCommand(filtered, table.id, view.id, { kind: 'filter', column: 'quota', operator: 'gte', value: 500 }, id);
+  const branchView = getTableRevision(branch, table.id);
+  assert.equal(branchView.table.rows.length, 2); assert.equal(tableChildren(branch.project.tableGraph, view.id).length, 2);
+  assert.throws(() => commitTableCommand(branch, table.id, filterView.id, { kind: 'remove-row', rowId: filterView.table.rows[0].key }, id), /source lineage/);
+  const lineage = compileTableLineage(branch.project.tableGraph, table.id, branchView.id, [{ id: 'projection', operator: 'table.column', inputs: [branchView.nodeId], params: { column: 'quota' } }]);
+  const output = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
+  assert.deepEqual(output.diagnostics, []); assert.deepEqual(output.outputs.get(lineage.outputNode).table, branchView.table);
+  assert.deepEqual([...output.outputs.get('projection').column.values], [500, 750]);
+});
+
+test('filter predicates preserve null, empty text, booleans and dynamic downstream row schemas', () => {
+  const sample = createSampleDraft(), source = sample.project.tables[0];
+  const table = { ...source, columns: [...source.columns, { id: 'text', label: 'Text', type: 'text' }, { id: 'flag', label: 'Flag', type: 'boolean' }], rows: [
+    { key: 'r1', cells: { [source.keyColumn]: '001', quota: 0, text: null, flag: true } },
+    { key: 'r2', cells: { [source.keyColumn]: '002', quota: -2, text: '', flag: false } },
+    { key: 'r3', cells: { [source.keyColumn]: '003', quota: 10, text: 'x', flag: true } },
+  ] };
+  const start = seedTableGraph({ ...sample, project: { ...sample.project, tables: [table] } }, id), root = getTableRevision(start, table.id);
+  const run = command => getTableRevision(commitTableCommand(start, table.id, root.id, command, id), table.id).table.rows.map(row => row.key);
+  assert.deepEqual(run({ kind: 'filter', column: 'text', operator: 'eq', value: '' }), ['r2']);
+  assert.deepEqual(run({ kind: 'filter', column: 'text', operator: 'is-null' }), ['r1']);
+  assert.deepEqual(run({ kind: 'filter', column: 'flag', operator: 'eq', value: true }), ['r1', 'r3']);
+  assert.deepEqual(run({ kind: 'filter', column: 'quota', operator: 'lt', value: -2 }), []);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'filter', column: 'quota', operator: 'eq', value: '0' }, id), /column type/);
+  const all = commitTableCommand(start, table.id, root.id, { kind: 'filter', column: 'quota', operator: 'gte', value: -2 }, id);
+  assert.notEqual(all, start);
+  const allView = getTableRevision(all, table.id);
+  assert.equal(commitTableCommand(all, table.id, allView.id, { kind: 'filter', column: 'quota', operator: 'gte', value: -2 }, id), all);
+  const narrowing = { kind: 'filter', column: 'quota', operator: 'gt', value: 0 };
+  const narrowed = commitTableCommand(all, table.id, allView.id, narrowing, id);
+  const narrowedView = getTableRevision(narrowed, table.id);
+  const replaceFilter = { replaceFilter: true };
+  assert.equal(commitTableCommand(narrowed, table.id, narrowedView.id, narrowing, id, replaceFilter), narrowed);
+  const replaced = commitTableCommand(narrowed, table.id, narrowedView.id, { kind: 'filter', column: 'quota', operator: 'gte', value: -2 }, id, replaceFilter);
+  assert.equal(getTableRevision(replaced, table.id).parent, allView.id);
+  assert.equal(tableChildren(replaced.project.tableGraph, allView.id).length, 2);
+  const { plan, sourceId, sourceTable, outputNode } = compileTableLineage(all.project.tableGraph, table.id, allView.id, [{ id: 'numeric', operator: 'table.column', inputs: [allView.nodeId], params: { column: 'quota' } }]);
+  const changed = { ...sourceTable, rows: sourceTable.rows.map((row, i) => i === 0 ? { ...row, cells: { ...row.cells, quota: -3 } } : row) };
+  const replay = executeUnified(plan, new Map([[sourceId, { kind: 'table', table: changed }]]));
+  assert.deepEqual(replay.diagnostics, []);
+  assert.deepEqual(replay.outputs.get(outputNode).table.rows.map(row => row.key), ['r2', 'r3']);
+  assert.deepEqual([...replay.outputs.get('numeric').column.values], [-2, 10]);
+});

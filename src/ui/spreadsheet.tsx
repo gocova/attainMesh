@@ -8,7 +8,13 @@ await defineCustomElements();
 
 type Grid = HTMLElementTagNameMap['revo-grid'];
 type Props = {
-  table: InputTable; revision: string; rows: readonly RowKey[]; sorted: boolean;
+  table: InputTable; revision: string; rows: readonly RowKey[];
+  sort?: { column: ColumnId; direction: 'ascending' | 'descending' };
+  sortColumn: (column: ColumnId) => void;
+  openMenu: (column: ColumnId) => void;
+  moveColumn: (column: ColumnId, target: number) => void;
+  filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
+  sourceEditable: boolean; removeRow: (row: RowKey) => void;
   edit: (command: TableCommand) => InputTable | undefined; report: (message: string) => void;
   before: () => HTMLElement | undefined; after: () => HTMLElement | undefined;
 };
@@ -60,14 +66,23 @@ function cellEditor(multiline: boolean): EditorCtrCallable {
 
 export default function Spreadsheet(props: Props) {
   const grid: Grid = document.createElement('revo-grid');
+  let displayedRows: readonly RowKey[] = [];
+  let rowKeys = new Map<RowKey, Cell | undefined>();
   grid.range = true; grid.useClipboard = true;
   grid.editors = { multiline: cellEditor(true), typed: cellEditor(false) };
-  grid.rowHeaders = { prop: '__row_number__', cellProperties: () => ({ role: 'rowheader' }) };
+  grid.rowHeaders = { prop: '__row_number__', size: 90, cellProperties: () => ({ role: 'rowheader' }), cellTemplate: (h, cell) => {
+    const row = displayedRows[cell.rowIndex];
+    const key = rowKeys.get(row);
+    return h('span', {}, [h('span', {}, String(cell.rowIndex + 1)), props.sourceEditable && row ? h('button', {
+      'aria-label': `Remove row ${String(key)}`, onClick: (event: Event) => { event.stopPropagation(); props.removeRow(row); },
+    }, '×') : null]);
+  } };
   grid.setAttribute('aria-label', 'Materialized table');
   let version = 0, previousRevision: string | undefined, previousRows: readonly RowKey[] | undefined, disposed = false;
   let restoreCell: { row: RowKey; column: ColumnId; x: number; y: number } | undefined;
   let editing: { version: number; revision: string; table: InputTable; row: RowKey; column: ColumnId; index: number; model: unknown } | undefined;
   let pendingClear: Promise<void> | undefined;
+  let dragged: { column: ColumnId; revision: string } | undefined;
   let panelToggle = false;
   let resetPanelToggle: ReturnType<typeof setTimeout> | undefined;
   // RevoGrid clears selection on mouseup and touchend outside the grid.
@@ -86,7 +101,7 @@ export default function Spreadsheet(props: Props) {
     const row = props.table.rows.findIndex(item => item.key === rowId);
     const column = props.table.columns.findIndex(item => item.id === columnId);
     if (row < 0 || column < 0) throw new Error('The selected cell is no longer available.');
-    if (props.sorted && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
+    if (props.sort && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
     const old = props.table;
     restoreCell = { row: rowId, column: columnId, x: column, y: props.rows.indexOf(rowId) };
     const result = props.edit({ kind: 'range', row, column, values });
@@ -182,7 +197,7 @@ export default function Spreadsheet(props: Props) {
   grid.addEventListener('beforekeydown', keyboard as EventListener);
   for (const event of ['beforerangeedit', 'beforecut', 'clearregion', 'beforeautofill']) grid.addEventListener(event, e => e.preventDefault());
   grid.addEventListener('focus', () => { if (!props.rows.length || !props.table.columns.length) return; const start = { x: 0, y: 0 }; void grid.setCellsFocus(start, start); void grid.scrollToRow(0); void grid.scrollToColumnIndex(0); });
-  createEffect(() => ({ table: props.table, revision: props.revision, rows: props.rows }), state => {
+  createEffect(() => ({ table: props.table, revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters }), state => {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows);
     const target = changed ? restoreCell : undefined;
     if (changed) {
@@ -193,10 +208,18 @@ export default function Spreadsheet(props: Props) {
     }
     previousRevision = state.revision;
     previousRows = state.rows;
-    grid.columns = state.table.columns.map(column => ({
+    grid.columns = state.table.columns.map((column, index) => ({
       prop: column.id, name: column.label, size: 150, editor: column.type === 'text' ? 'multiline' : 'typed',
+      columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
+      columnTemplate: h => h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (dragged?.revision === props.revision) props.moveColumn(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
+        h('span', { draggable: true, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),
+        h('button', { 'aria-label': `Sort ${column.label}`, 'aria-description': state.filters.filter(filter => filter.column === column.id).map(filter => `Filter ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('; ') || undefined, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${state.filters.filter(filter => filter.column === column.id).map(filter => ` • ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('')}`),
+        h('button', { 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu(column.id); } }, '⋮'),
+      ]),
     }));
     const byId = new Map(state.table.rows.map(row => [row.key, row]));
+    displayedRows = state.rows;
+    rowKeys = new Map(state.table.rows.map(row => [row.key, row.cells[state.table.keyColumn]]));
     grid.source = state.rows.map(id => ({ ...byId.get(id)?.cells }));
     if (target) {
       const y = state.rows.indexOf(target.row), x = state.table.columns.findIndex(column => column.id === target.column);

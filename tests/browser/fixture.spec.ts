@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
+import type { Page } from '@playwright/test';
+const gridSort = (page: Page) => page.getByRole('button', { name: 'Sort Source ID' });
 
 test('fixture remains local and labeled', async ({ page, baseURL }) => {
   const requests: { url: URL; method: string; body: string | null }[] = [];
@@ -30,9 +32,10 @@ test('a rejected table edit retains the result and a committed edit invalidates 
   const result = page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('status');
   await expect(result).toContainText('Illustrative fixture result');
   await page.getByRole('button', { name: 'View table' }).click();
-  await page.getByRole('button', { name: 'Sort by key' }).click();
+  await gridSort(page).click();
   await expect(result).toContainText('Illustrative fixture result');
-  await page.getByRole('button', { name: 'Sort by key' }).click();
+  await gridSort(page).click();
+  await gridSort(page).click();
   const grid = page.locator('revo-grid');
   await editCell(grid, 1, 0, 'bad');
   await expect(cell(grid, 1, 0)).toHaveText('500');

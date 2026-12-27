@@ -18,7 +18,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   const path = page.getByRole('navigation', { name: 'Current path' });
   await expect(page.getByRole('treegrid', { name: 'Materialized table' })).toBeVisible();
   await expect(grid.getByRole('columnheader', { name: 'Quota' })).toBeVisible();
-  await expect(grid.getByRole('rowheader', { name: '1', exact: true })).toBeVisible();
+  await expect(grid.getByRole('rowheader', { name: /^1\b/ }).first()).toBeVisible();
   await cell(grid, 0, 0).click(); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 1, y: 0 });
   await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await expect.poll(() => focus(grid)).toMatchObject({ x: 0, y: 1 });
   await page.keyboard.press('Shift+Tab'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 0 });
@@ -26,7 +26,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   await expect(cell(grid, 2, 10)).toBeInViewport();
   await page.keyboard.press(`${modifier}+ArrowDown`); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
-  await page.keyboard.press('Tab'); await expect(page.getByLabel('New row key')).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: '+ New row' })).toBeFocused();
   const columns = page.getByText('Manage columns', { exact: true });
   await columns.focus(); await page.keyboard.press('Tab');
   await expect.poll(() => focus(grid)).toMatchObject({ x: 0, y: 0 });

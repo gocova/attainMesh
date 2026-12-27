@@ -1,16 +1,58 @@
 # Set 06 status
 
-Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02–05 remain pending. Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
+Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02 and 03 are implemented and [independently reviewed](#prompts-02-and-03-independent-review). Prompts 04–05 remain pending. Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
 
 | Prompt | Implementation and acceptance |
 |---|---|
 | [01 · Workspace shell](01-workspace-shell.md) | Implemented and independently verified in headless Chrome |
-| [02 · Grid sorting and source rows](02-grid-sorting-and-rows.md) | Pending |
-| [03 · SELECT and FILTER](03-select-and-filter.md) | Pending |
+| [02 · Grid sorting and source rows](02-grid-sorting-and-rows.md) | Implemented and independently verified |
+| [03 · SELECT and FILTER](03-select-and-filter.md) | Implemented and independently verified |
 | [04 · Blank and calculated columns](04-add-columns.md) | Pending |
 | [05 · GROUP BY and integrated verification](05-group-by.md) | Pending |
 
 For each completed increment, record prerequisite results, reused components, decisions affecting contracts, commands and observed outputs, remaining gates, and the next prompt.
+
+## Prompts 02 and 03 implementation plan
+
+- [x] Prompt 02: Reuse the RevoGrid projection and stable row/column identities for typed, single-column presentation sorting, with nulls last and stable ties. Preserve sorted-edit focus and reject multi-row sorted paste; reset presentation state on navigation.
+- [x] Prompt 02: Extend the existing add-row command compatibly for typed initial values, enforce source-edit lineage at the shared command boundary, and replace detached row controls with an inline grid-adjacent draft and identity-based row-header removal. Verify replay, atomic validation, selection, sorting, and unchanged export/result identity.
+- [x] Verify Prompt 02 with targeted model and browser tests and record its results before proceeding to Prompt 03. The user has explicitly directed both increments; Prompt 01 is independently verified, while its carried-forward acceptance and accessibility limitations remain open.
+- [x] Prompt 03: Extend the shared typed command/operator registry for immutable SELECT permutations and typed FILTER predicates; preserve replay, source-row restrictions, no-op semantics, filter revision branching, and column/row identity.
+- [x] Prompt 03: Add distinct header sorting, drag/drop and keyboard column-menu actions, filter drafting and revision, and node/header condition display. Verify planner execution, branches, exports, rejected actions, and grid targeting with targeted model and browser tests.
+- [x] Run relevant Yarn checks, browser regressions, production build and bundle measurement; update this ledger and relevant active docs with observed results and remaining limitations, then stop before Prompt 04 without committing.
+
+Entry state: CodeGraph indexed 45 files and was synchronized; existing staged Prompt 01 and other documentation changes predate this work and must be preserved. The supplied workbench reference was inspected for Prompt 01. The user clarified that both Prompts 02 and 03 are in scope.
+
+## Prompt 02 implementation evidence
+
+Column header buttons cycle ascending, descending and revision order. Text compares by JavaScript string ordering, numeric and boolean values by their typed order, null/undefined stay last in either direction, and stable array sorting retains original order for ties. Sorting changes only the projection; editing resolves stable row/column identities, preserves sorting and focused cell on the committed output, and rejects sorted multi-row paste. A new row draft follows the grid, validates and commits optional typed values atomically, and row-header actions remove the identified row. The optional `add-row.values` field preserves key-only replay. A lineage check at `commitTableCommand` restricts row insertion/removal to source and direct-edit ancestry; its first transformation case is part of Prompt 03.
+
+`yarn typecheck`, `yarn test` (29/29), `yarn build` and `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1` (17/17) passed. The new browser case exercises text, numeric and boolean sorting, null and empty text, leading-zero IDs, stable ties, sorted key edits and single-row paste, rejected multi-row paste, row validation/cancellation/navigation, and row removal/undo. Model coverage verifies typed row replay, copying of command values, and atomic rejection. Existing fixture, export, spreadsheet and workspace regressions passed. `yarn measure:bundle` measured 29,230 gzip bytes cold JS and 143,466 bytes across distinct JS after the Prompt 02 build. No runtime or large-table memory benchmark was run. Screen-reader, touch, broader browser and host clipboard limitations from Prompt 01 remain open.
+
+## Prompt 03 completion ledger
+
+- `select` stores a copied, complete permutation of column IDs, validates it against the input schema and reuses the input row set and unchanged column versions. Same-position moves and invalid permutations do not publish. Header drag handles and a separate actions button offer drag/drop and Move left/right; a moved header regains focus. The drag remembers its originating revision and cancels if that revision changes. Grid edits and clipboard paste resolve reordered columns by stable identity.
+- `filter` stores a column ID, typed operator and optional typed value. Equality, inequality, ordered comparisons and explicit null checks retain input row order; null and empty text differ. The producing node exposes filter editing, which applies to its original input and publishes a sibling while preserving old branches. Header labels show inherited conditions; unchanged resubmission is a no-op, while a new predicate is published even when every current row matches. Source row insertion/removal is rejected at both SELECT and FILTER outputs and returns at a source-edit revision.
+- Because filtered row membership depends on values, the inferred table schema carries an ordered upper bound with `dynamicRows`. Execution validates and reinfers downstream schemas from actual inputs and checks that the result is an ordered subset. The model test replays a filter with changed source values and checks a downstream numeric projection against the actual retained IDs and values. This contract is also recorded in [Operator lifecycle](../OPERATOR-LIFECYCLE-261227.md#set-06-relational-table-operators).
+- `yarn typecheck`, `yarn test` (31/31) and `yarn build` passed. `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1` passed 19/19. Browser cases cover keyboard moves, real drag and same-position drops, header sort state, numeric/text/boolean/null filters, empty results, branch revision, export order under display sorting, invalid input, transformed-view row restrictions, and edits/paste after reordering. After the full run, drag-indicator cleanup and resetting sort when its column is removed were added; the affected grid specs passed 3/3 on the rebuilt application, including a multi-row paste after removal. Initial runs revealed a text-type validation error and outdated Prompt 02 selectors; both were corrected before the passing runs.
+- Final `yarn measure:bundle` measured **29,887 gzip bytes cold JS** and **145,697 gzip bytes across distinct JS**, within the 100 KiB and 250 KiB budgets. Against the reviewed Prompt 01 baseline (28,974 / 142,742), these increased by 913 / 2,955 bytes. No frame-rate, drag latency, large-table or long-session memory benchmark was run. Browser evidence uses headless Chrome and granted clipboard permissions; screen-reader, touch, host clipboard and other browsers remain unverified. The schema planner carries a conservative row upper bound before execution, and runtime revalidation is required for value-dependent row alignment. Historical Set 01 and shell acceptance and fixture-only execution remain open. Prompt 04 has not started; no commit was made.
+
+## Prompts 02 and 03 independent review
+
+- Prompt 02 uses a draft immediately below the grid viewport so uncommitted values stay outside the virtualized grid. Clearing an optional numeric or boolean value leaves it null. The source-row action looks up the stable displayed row ID without scanning the input table for each rendered header. The sorted removal test now removes a row whose displayed position differs from its source position, checks that the intended row disappeared, and verifies that undo recovers it. Column metadata edits preserve sorting when its column survives.
+- Prompt 03 now previews match counts using the same command evaluator as replay. Editing a filter previews against the original input and leaves the grid on the committed result until Apply. A stale draft is discarded on navigation. The model compares an edited predicate with the filter being revised, so a valid sibling can repeat an upstream condition. Submitting the original predicate again is a no-op. The keyboard column menu moves focus to its first available action and returns focus to the moved header.
+- The previous value-dependent planner change is needed for replay with changed source values. The review restricted runtime reinference to descendants of dynamic row schemas and retained planned schemas on static paths. Unit assertions verify identity and storage reuse through SELECT, changed-source FILTER replay, and the numeric projection's exact output. Browser assertions cover canceled and same-position drags, keyboard column moves, stale drafts, preview from the original input, filtered export order, and reordered clipboard coordinates.
+- No test-only code was found in the production diff. The column-action attribute is used by production focus restoration. Browser clipboard permissions, test data and delayed reads remain in the tests. RevoGrid 4.28.3 remains lazy, and the build retains its MIT notice.
+- The review ran `yarn typecheck`, `yarn build` (86 modules), and `git diff --check`. The affected unit files passed **24/24**. The unaffected standalone columnar suite was outside the review. The nine affected browser specs passed **19/19** in headless Chrome 159.0.8154.113 and covered workspace, grid, CSV, fixture and lineage behavior.
+
+```sh
+node --experimental-strip-types --test tests/unit/{table,table-graph,unified,fixture}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  yarn test:browser --workers=1 \
+  tests/browser/{grid-operations-06,grid-rows-06,fixture,shell,spreadsheet,table,table-graph,workspace,workspace-shell-06}.spec.ts
+```
+
+- `yarn measure:bundle` measured **30,025 gzip bytes cold JS** and **146,145 gzip bytes across distinct JS**, within the 100 KiB and 250 KiB budgets. Screen-reader, touch and other-browser behavior, host clipboard interoperability, and large-table performance and memory remain unverified. Browser execution remains fixture-only. Historical acceptance gates remain open, and Prompt 04 is pending.
 
 ## Prompt 01 implementation plan
 

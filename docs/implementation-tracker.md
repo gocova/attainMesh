@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_06 · Prompts 02–03
+
+**Status** — Executed and independently verified. Prompt 04 remains pending.
+
+**Sources** — [Grid sorting and source rows](impl/261227_06/02-grid-sorting-and-rows.md) and [SELECT and FILTER](impl/261227_06/03-select-and-filter.md).
+
+- Prompt 02 added typed, view-only header sorting and atomic source-row drafts. The review verified removal by stable row identity under sorting and kept sorting active across column edits when the sorted column survives.
+- Prompt 03 added replayable SELECT ordering and typed FILTER revisions. The review added original-input match previews, fixed sibling creation when a revised predicate matches an upstream condition, and verified keyboard focus, canceled drags, stale filter drafts, and CSV output.
+- Typecheck, production build, 24 affected unit tests and 19 affected headless Chrome cases passed. The final bundle measured 30,025 gzip bytes cold JS and 146,145 bytes across distinct JS. Screen-reader, touch and other-browser behavior, host clipboard, large-table performance and historical acceptance remain open.
+
+**Evidence** — [Independent review](impl/261227_06/STATUS.md#prompts-02-and-03-independent-review).
+
 ## v0.5 · Set 261227_06 · Prompt 01
 
-**Status** — Executed and independently verified in headless Chrome. Prompt 02 remains pending.
+**Status** — Executed and independently verified in headless Chrome.
 
 **Source** — [Prompt 01, simplify workspace navigation, import, and results](impl/261227_06/01-workspace-shell.md).
 

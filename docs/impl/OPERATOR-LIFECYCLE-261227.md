@@ -37,6 +37,12 @@ The mixed registry plans table sources, table commands, numeric-column projectio
 
 Project program edges connect declared ports. An executable node's operation identifies its registered operator, and an explicit table input binds to the selected revision. Authoring applies one command to an immutable materialized view and appends a linked output. A full execution can replay that lineage through the same registry. Numeric projection preserves ordered row identities and converts values into a Float64 view with explicit validity. See the [Set 04 review](261227_04/STATUS.md#prompt-02-independent-review).
 
+## Set 06 relational table operators
+
+`table.select` persists a complete ordered permutation of stable column IDs. It preserves row order and reuses unchanged column versions. `table.filter` persists a typed predicate and retains matching rows in input order. Null and empty text are distinct. Revising a filter compares against the predicate being edited and uses its parent as the input to a sibling revision. The same predicate evaluator powers the form's match count and execution.
+
+A filter's inferred row IDs are an ordered upper bound (`dynamicRows`) because membership depends on input values. Execution checks that the returned membership is an ordered subset and revalidates and reinfers downstream operators on that dependency path using actual input schemas. Static paths use their planned schemas. Replay can therefore produce a different subset when source values change. Schema-only planning can still reject operations whose upper-bound schemas fail validation. See the [Set 06 ledger](261227_06/STATUS.md#prompts-02-and-03-independent-review) for evidence and limitations.
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

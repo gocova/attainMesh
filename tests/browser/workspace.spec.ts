@@ -36,7 +36,7 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await expect(sheet.getByRole('columnheader', { name: 'Note' })).toBeVisible();
   await editCell(sheet, 1, 0, 'bad');
   await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('finite');
-  await page.getByRole('button', { name: 'Sort by key' }).click(); await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Sort ID' }).click(); await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
   await editor.getByRole('button', { name: /^Source revision/ }).click(); await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(3); await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
   await path.getByRole('button', { name: 'Edit: range' }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
@@ -92,7 +92,7 @@ test('imports from program selection and restores each table selection', async (
   await expect(cell(sheet, 0, 0)).toHaveText('002');
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
 
-  await tableEditor.getByRole('button', { name: 'Sort by key' }).click();
+  await tableEditor.getByRole('button', { name: 'Sort ID' }).click();
   await expect(cell(sheet, 0, 0)).toHaveText('001');
   await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(1);
@@ -108,7 +108,8 @@ test('imports from program selection and restores each table selection', async (
   await expect.poll(() => sheet.evaluate(async element =>
     (await (element as HTMLElementTagNameMap['revo-grid']).getFocused())?.cell,
   )).toMatchObject({ x: 0, y: 1 });
-  await tableEditor.getByRole('button', { name: 'Sort by key' }).click();
+  await tableEditor.getByRole('button', { name: 'Sort ID' }).click();
+  await tableEditor.getByRole('button', { name: 'Sort ID' }).click();
   await expect(cell(sheet, 1, 0)).toHaveText('200');
   await expect(cell(sheet, 1, 1)).toHaveText('101');
   await path.getByRole('button', { name: 'Source' }).click();

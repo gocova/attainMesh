@@ -99,12 +99,13 @@ function App() {
     if (!onPath) setPathTips(current => ({ ...current, [table]: revision }));
     showRevision(table, revision);
   }
-  function editTable(table: TableId, action: TableCommand): InputTable {
+  function editTable(table: TableId, action: TableCommand, filterRevision?: string): InputTable {
     const current = draft();
     if (!current) throw new Error('No project loaded.');
     const input = getTableRevision(current, table, tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID());
+    if (filterRevision !== undefined && filterRevision !== input.id) throw new Error('The selected revision changed; reopen the filter.');
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { replaceFilter: filterRevision !== undefined });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);

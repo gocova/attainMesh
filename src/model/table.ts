@@ -50,6 +50,9 @@ function convert(raw: string | null, type: ValueType): Cell {
   if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Number(value))) throw new Error(`Expected a finite ${type} number.`);
   return Number(value);
 }
+export function parseTypedValue(raw: string, type: ValueType): Exclude<Cell, null> {
+  return convert(raw, type) as Exclude<Cell, null>;
+}
 function column(id: ColumnId, mapping: Mapping): Column {
   if (mapping.type !== 'money') return { id, label: mapping.label, type: mapping.type };
   const currency = (mapping.currency ?? 'USD').trim().toUpperCase();
@@ -88,8 +91,10 @@ export function exportCsv(table: InputTable): string {
 }
 export type TableCommand =
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
-  | { kind: 'add-row'; key: string; rowId: RowKey }
+  | { kind: 'add-row'; key: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
   | { kind: 'remove-row'; rowId: RowKey }
+  | { kind: 'select'; columns: readonly ColumnId[] }
+  | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
   | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType }
   | { kind: 'rename-column'; id: ColumnId; label: string }
   | { kind: 'remove-column'; id: ColumnId }
@@ -118,10 +123,28 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'add-row') {
     if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
     if (!command.key.trim()) throw new Error('Every row requires a nonempty text key.');
+    for (const id of Object.keys(command.values ?? {})) {
+      if (!columns.some(c => c.id === id) || id === input.keyColumn) throw new Error('Invalid row value column.');
+    }
     rows = [...rows, command.rowId];
   } else if (command.kind === 'remove-row') {
     if (!rows.includes(command.rowId)) throw new Error('Row not found.');
     rows = rows.filter(id => id !== command.rowId);
+  } else if (command.kind === 'select') {
+    if (command.columns.length !== columns.length || new Set(command.columns).size !== columns.length || command.columns.some(id => !columns.some(col => col.id === id))) throw new Error('Column order must contain every column exactly once.');
+    if (command.columns.some((id, i) => id !== columns[i].id)) columns = command.columns.map(id => columns.find(col => col.id === id)!);
+  } else if (command.kind === 'filter') {
+    const col = columns.find(item => item.id === command.column);
+    if (!col) throw new Error('Filter column not found.');
+    if (!['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is-null', 'not-null'].includes(command.operator)) throw new Error('Invalid filter operator.');
+    if (command.operator === 'is-null' || command.operator === 'not-null') {
+      if (command.value !== undefined) throw new Error('Null checks take no value.');
+    } else {
+      const expected = col.type === 'money' || col.type === 'ratio' ? 'number' : col.type === 'text' ? 'string' : 'boolean';
+      if (typeof command.value !== expected || (typeof command.value === 'number' && !Number.isFinite(command.value))) throw new Error('Filter value does not match the column type.');
+      if (col.type === 'boolean' && command.operator !== 'eq' && command.operator !== 'ne') throw new Error('Boolean filters support equality only.');
+    }
+    return { ...input, dynamicRows: true };
   } else if (command.kind === 'add-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
     columns = [...columns, column(command.id, command)];
@@ -173,10 +196,36 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       });
       break;
     case 'add-row':
-      rows = [...rows, { key: command.rowId, cells: { [table.keyColumn]: command.key } }];
+      {
+        const cells: Partial<Record<ColumnId, Cell>> = { [table.keyColumn]: command.key };
+        for (const col of columns) {
+          const raw = command.values?.[col.id];
+          if (raw !== undefined) {
+            try { cells[col.id] = convert(raw, col.type); }
+            catch (error) { throw new Error(`${col.label}: ${error instanceof Error ? error.message : 'invalid value'}`); }
+          }
+        }
+        rows = [...rows, { key: command.rowId, cells }];
+      }
       break;
     case 'remove-row':
       rows = rows.filter(row => row.key !== command.rowId);
+      break;
+    case 'filter':
+      rows = rows.filter(row => {
+        const value = row.cells[command.column], target = command.value;
+        if (command.operator === 'is-null') return value == null;
+        if (command.operator === 'not-null') return value != null;
+        if (value == null || target === undefined) return false;
+        switch (command.operator) {
+          case 'eq': return value === target;
+          case 'ne': return value !== target;
+          case 'lt': return value < target;
+          case 'lte': return value <= target;
+          case 'gt': return value > target;
+          case 'gte': return value >= target;
+        }
+      });
       break;
     case 'remove-column':
       rows = rows.map(row => {

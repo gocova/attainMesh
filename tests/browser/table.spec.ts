@@ -19,11 +19,11 @@ test('import, edit, validate and round-trip a mapped roster', async ({ page, con
   await pasteCells(page, grid, 0, 0, '30\nbad'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Expected a finite money'); await expect(cell(grid, 0, 0)).toHaveText('10');
   await editCell(grid, 1, 1, '001'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Duplicate keys'); await expect(cell(grid, 1, 1)).toHaveText('002');
   await editCell(grid, 0, 0, '+005'); await expect(cell(grid, 0, 0)).toHaveText('5');
-  await table.getByLabel('New row key').fill('003'); await table.getByRole('button', { name: 'Add row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
+  await table.getByRole('button', { name: '+ New row' }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
   await table.getByLabel('New column name').fill('Extra'); await table.getByRole('button', { name: 'Add column' }).click();
   await table.getByText('Manage columns').click(); await table.getByLabel('Rename Extra').fill('Flag'); await table.getByLabel('Rename Extra').press('Tab'); await table.getByLabel('Change type Flag').selectOption('boolean');
   await editCell(grid, 3, 0, 'true'); await expect(cell(grid, 3, 0)).toHaveText('true');
-  await table.getByLabel('Row to remove').selectOption({ label: '003' }); await table.getByRole('button', { name: 'Remove selected row' }).click(); await expect(cell(grid, 1, 2)).toHaveCount(0);
+  await grid.getByRole('button', { name: 'Remove row 003' }).click(); await expect(cell(grid, 1, 2)).toHaveCount(0);
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export CSV' }).click(); const data = Buffer.concat(await (await (await downloading).createReadStream()).toArray());
   expect(data.toString()).toBe('"Quota","ID","Note","Flag"\r\n5,"001","line one\nline two",true\r\n20,"002","",\r\n');
   await table.getByRole('button', { name: 'Remove column Flag' }).click(); await expect(grid.getByRole('columnheader', { name: 'Flag' })).toHaveCount(0);
