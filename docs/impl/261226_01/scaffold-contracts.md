@@ -1,5 +1,7 @@
 # Increment 01 scaffold and contracts
 
+The commands below reproduce the historical v0.4 scaffold checkout. For the current root checkout, follow the [v0.5 Yarn baseline workflow](../261227_01/STATUS.md#current-root-workflow).
+
 Install the pinned lock with `npm ci` in a fresh checkout, then use `npm run dev` and open the loopback URL printed by Vite. Load the synthetic sample and choose **Show fixture result** to exercise the local service boundary. The native tooling sets a Node 22.12 floor. For a platform that uses the tooling's optional WASI fallback, use Node 22.13+ on the 22.x line or Node 23.5+. The verified environment used Node 26.7.0 and npm 12.0.2 on macOS arm64.
 
 - `src/model/project.ts` owns the framework-independent types. IDs are opaque by kind, table keys remain strings, and a column declares its value type and currency where needed. A project owns input tables, typed programs and scenario and policy references. Edges refer to stable node and port IDs within a program. Generator, curve, table and asset references are discriminated by kind. Diagnostics can point to a table cell or a program port. View positions and selection are separate from the draft and its semantic revision.

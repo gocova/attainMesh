@@ -1,10 +1,18 @@
 # Implementation tracker
 
-This tracks executed prompts for the [AttainMesh v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
+This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
-## v0.5 migration
+## v0.5 · Set 261227_01 · Prompt 01
 
-The [v0.5 roadmap](impl/README-261227.md) carries the two increments below into its baseline. The new implementation sequence starts with [baseline verification](impl/261227_01/01-migration-baseline.md). See the [migration matrix](impl/migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md) for prompt dispositions and acceptance carryovers.
+**Status** — Executed and verified. The v0.4 shell acceptance is still open, and [Prompt 02, columnar core](impl/261227_01/02-columnar-core.md), is pending.
+
+**Source** — [Prompt 01, verify the retained workbench](impl/261227_01/01-migration-baseline.md) and the [v0.5 common prompt](impl/COMMON-PROMPT-261227.md).
+
+- Reconciled root tooling on Yarn Classic. Removed the redundant npm lockfile, switched Playwright's preview command to Yarn, and directed current checkouts to the Yarn commands from the historical scaffold guide. The isolated prototype lockfiles were preserved.
+- The review reproduced a clean frozen install from cache, matched 94 package/version pairs across the lockfiles, and verified typecheck, the build, and all three browser cases using the changed preview. Bundle sizes matched the prior baseline at 16,388 gzip bytes for cold Quick JavaScript and 17,366 for all distinct JavaScript. A clean install from the registry remains unverified.
+- The retained workbench provides a read-only sample table, a selectable graph projection, and a labeled fixed result through the fixture service. The [migration matrix](impl/migrations/261227-world-aware-columnar/MIGRATION-MATRIX.md) records the acceptance gates that carry forward.
+
+**Evidence** — [Completion ledger](impl/261227_01/STATUS.md#increment-01-evidence-and-completion-ledger) and [independent review](impl/261227_01/STATUS.md#independent-review).
 
 ## Stage 0 · Set 261226_01 · Increment 01
 
