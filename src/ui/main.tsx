@@ -1,7 +1,9 @@
 import { render } from '@solidjs/web';
 import { createSignal, lazy, Show } from 'solid-js';
-import type { Draft, NodeId } from '../model/project.ts';
+import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, sampleRequest } from '../services/fixture.ts';
+import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
+import type { TableCommand } from '../model/table.ts';
 import { acceptsResponse, type JobId, type RunResponse } from '../services/run.ts';
 import './style.css';
 
@@ -12,6 +14,7 @@ type Mode = 'Quick' | 'Table' | 'Graph';
 
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
+  const [tableSelection, setTableSelection] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [mode, setMode] = createSignal<Mode>('Quick');
   const [selected, setSelected] = createSignal<NodeId>();
   const [treeOpen, setTreeOpen] = createSignal(false);
@@ -29,6 +32,7 @@ function App() {
     if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision) &&
         !window.confirm('Replace the current project and its edits with the synthetic sample?')) return;
     setSelected(undefined);
+    setTableSelection({});
     commitDraft(sample);
   }
 
@@ -37,7 +41,23 @@ function App() {
     active = undefined;
     setRunning(false);
     setResponse(undefined);
-    setDraft(next);
+    setDraft(seedTableGraph(next, () => crypto.randomUUID()));
+  }
+
+  function selectRevision(table: TableId, revision: string) {
+    setTableSelection(current => ({ ...current, [table]: revision }));
+  }
+  function editTable(table: TableId, action: TableCommand): InputTable {
+    const current = draft();
+    if (!current) throw new Error('No project loaded.');
+    const input = getTableRevision(current, table, tableSelection()[table]);
+    if (!input) throw new Error('Table revision not found.');
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID());
+    if (next !== current) {
+      commitDraft(next);
+      selectRevision(table, next.project.tableGraph!.heads[table]!);
+    }
+    return next === current ? input.table : getTableRevision(next, table)!.table;
   }
 
   async function run() {
@@ -120,12 +140,12 @@ function App() {
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={mode() === 'Table'}>
-          <TableEditor draft={draft()} commit={commitDraft} />
+          <TableEditor draft={draft()} commit={commitDraft} selected={tableSelection()} selectRevision={selectRevision} editTable={editTable} />
         </Show>
         <Show when={mode() === 'Graph'}>
           <Show when={draft()} fallback={<section class="card"><h1>Graph</h1><p class="muted">No project loaded. Return to Quick to load the sample.</p></section>}>{loaded =>
             <>
-              <Graph draft={loaded()} selected={selected()} select={setSelected} />
+              <Graph draft={loaded()} selected={selected()} select={setSelected} tableSelection={tableSelection()} selectRevision={selectRevision} editTable={editTable} />
             </>
           }</Show>
         </Show>

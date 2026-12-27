@@ -1,11 +1,12 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, ProjectId, Revision, RowKey, TableId, ValueType } from '../model/project.ts';
 import {
-  applyTableCommand, exportCsv, importCsv, parseClipboardRange, parseCsv, replaceTable,
+  exportCsv, importCsv, parseClipboardRange, parseCsv, replaceTable,
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
+import { getTableRevision, tableChildren } from '../model/table-graph.ts';
 
-type Props = { draft: Draft | undefined; commit: (draft: Draft) => void };
+type Props = { draft: Draft | undefined; commit: (draft: Draft) => void; selected: Readonly<Partial<Record<TableId, string>>>; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand) => InputTable };
 const id = () => crypto.randomUUID();
 const types: readonly ValueType[] = ['text', 'money', 'ratio', 'boolean'];
 const errorMessage = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
@@ -19,7 +20,7 @@ function download(table: InputTable) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function EditableTable(props: {
+export function EditableTable(props: {
   table: InputTable;
   edit: (action: TableCommand) => InputTable | undefined;
   report: (message: string) => void;
@@ -140,8 +141,7 @@ export default function TableEditor(props: Props) {
     const table = draft?.project.tables.find(item => item.id === tableId);
     if (!draft || !table) return;
     try {
-      const updated = applyTableCommand(table, action);
-      if (updated !== table) props.commit(replaceTable(draft, updated));
+      const updated = props.editTable(tableId, action);
       setMessage('Table updated.');
       return updated;
     } catch (error) {
@@ -177,8 +177,19 @@ export default function TableEditor(props: Props) {
       <button class="primary" onClick={importTable}>Import mapped table</button>
     </div>}</Show>
     <For each={props.draft?.project.tables.map(table => table.id)} fallback={<p class="muted">No tables yet. Import a CSV or load the sample in Quick.</p>}>
-      {tableId => <EditableTable table={props.draft!.project.tables.find(table => table.id === tableId)!}
-        edit={action => edit(tableId, action)} report={setMessage} />}
+      {tableId => {
+        const selectedRevision = () => getTableRevision(props.draft!, tableId, props.selected[tableId]);
+        const selectedTable = () => selectedRevision()?.table ?? props.draft!.project.tables.find(table => table.id === tableId)!;
+        const children = () => selectedRevision() && props.draft?.project.tableGraph ? tableChildren(props.draft.project.tableGraph, selectedRevision()!.id) : [];
+        return <>
+          <div class="table-toolbar" aria-label="Revision navigation">
+            <button disabled={!selectedRevision()?.parent} onClick={() => props.selectRevision(tableId, selectedRevision()!.parent!)}>Undo revision</button>
+            <button disabled={children().length !== 1} onClick={() => props.selectRevision(tableId, children()[0].id)}>Redo revision</button>
+            <span>Viewing {selectedRevision()?.id ?? 'source'}{selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId] ? ' (historical preview; current results use the latest committed revision)' : ''}</span>
+          </div>
+          <EditableTable table={selectedTable()} edit={action => edit(tableId, action)} report={setMessage} />
+        </>;
+      }}
     </For>
   </section>;
 }

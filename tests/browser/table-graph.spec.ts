@@ -1,0 +1,34 @@
+import { expect, test } from '@playwright/test';
+
+test('table and graph share revisions, support branching and preserve navigation state', async ({ page }) => {
+  await page.goto('/'); await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByLabel('Quota row 1').evaluate(el => { const data = new DataTransfer(); data.setData('text/plain', '10\n20'); el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })); });
+  await expect(page.getByLabel('Quota row 2')).toHaveValue('20');
+  await page.getByLabel('New column name').fill('Notes'); await page.getByRole('button', { name: 'Add column' }).click();
+  await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(page.getByLabel('Rename Notes')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redo revision' }).click(); await expect(page.getByLabel('Rename Notes')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Edit: range/ })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Edit: add-column/ })).toHaveCount(1);
+  await page.getByRole('button', { name: 'View input revision' }).click();
+  await expect(page.getByLabel('Rename Notes')).toHaveCount(0);
+  await expect(page.getByLabel('Quota row 1')).toHaveValue('10');
+  await page.getByRole('button', { name: /^Source/ }).click();
+  await expect(page.getByLabel('Quota row 1')).toHaveValue('500');
+  await page.getByLabel('Quota row 1').fill('bad'); await page.getByLabel('Quota row 1').blur();
+  await expect(page.getByRole('status', { name: 'Graph updates' })).toContainText('Expected a finite money');
+  await expect(page.getByLabel('Quota row 1')).toHaveValue('500');
+  await expect(page.getByRole('button', { name: /Edit: range/ })).toHaveCount(1);
+  await page.getByLabel('Quota row 1').fill('33'); await page.getByLabel('Quota row 1').blur();
+  await expect(page.getByRole('button', { name: /Edit: range/ })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await expect(page.getByLabel('Quota row 1')).toHaveValue('33');
+  await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(page.getByLabel('Quota row 1')).toHaveValue('500');
+  await expect(page.getByRole('button', { name: 'Redo revision' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Edit: add-column/ })).toHaveCount(1);
+  await page.getByRole('button', { name: /Edit: add-column/ }).click();
+  await expect(page.getByLabel('Quota row 1')).toHaveValue('10');
+  await expect(page.getByLabel('Rename Notes')).toHaveCount(1);
+});

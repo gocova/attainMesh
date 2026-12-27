@@ -109,7 +109,7 @@ const source: Operator = {
   prepare(node, schema, sources, worldId) {
     const input = sources.get(node.params!.source!);
     if (!input) throw new Error(`Missing source ${node.params!.source}.`);
-    if (!schemaEqual(input.schema, schema)) throw new Error('Source schema does not match its planned schema.');
+    if (!sameColumnSchema(input.schema, schema)) throw new Error('Source schema does not match its planned schema.');
     checkBufferShape(input);
     const selected = worldId === undefined ? input : worldView(input, worldId);
     checkBufferValues(selected);
@@ -242,7 +242,7 @@ export function planDag(nodes: readonly DagNode[], registry: ReadonlyMap<string,
   return { nodes: ordered, schemas, partialSchemas, diagnostics, registry: resolvedOperators };
 }
 
-function schemaEqual(a: ColumnSchema, b: ColumnSchema): boolean {
+export function sameColumnSchema(a: ColumnSchema, b: ColumnSchema): boolean {
   return a.type === b.type && a.storage === b.storage && a.unit === b.unit && a.nullable === b.nullable &&
     sameAxis(a.entity, b.entity) && sameAxis(a.world, b.world);
 }
@@ -265,7 +265,7 @@ function checkBufferValues(input: ColumnView): void {
   }
 }
 
-function allocate(schema: ColumnSchema): ColumnBuffers {
+export function allocateColumnBuffers(schema: ColumnSchema): ColumnBuffers {
   const length = size(schema);
   return { values: new Float64Array(length), validity: new Uint8Array(length) };
 }
@@ -298,8 +298,8 @@ export function executeDag(plan: Plan, sources: ReadonlyMap<string, ColumnView>,
       const schema = executionSchemas.get(node.id)!;
       const input = prepared.get(node.id);
       const op = plan.registry.get(node.operator)!;
-      const result = op.execute(node, node.inputs.map(id => columns.get(id)!), schema, { allocate, prepared: input });
-      if (!schemaEqual(result.schema, schema)) throw new Error('Output schema differs from inference.');
+      const result = op.execute(node, node.inputs.map(id => columns.get(id)!), schema, { allocate: allocateColumnBuffers, prepared: input });
+      if (!sameColumnSchema(result.schema, schema)) throw new Error('Output schema differs from inference.');
       if (result !== input) {
         checkBufferShape(result);
         checkBufferValues(result);

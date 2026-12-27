@@ -31,6 +31,12 @@ Operators can prepare source views before any kernel runs. Required validation e
 
 All node outputs are exposed at this stage. Published typed arrays are read-only by caller contract. Selective node execution, worker cancellation and releasing intermediate columns after their final consumer remain downstream work. See the [Set 01 evidence](261227_01/STATUS.md#increment-02-evidence-and-completion-ledger).
 
+## Set 04 table operators
+
+The mixed registry plans table sources, table commands, numeric-column projection, and the existing numeric operators as one dependency graph. Table command validation and inference share the editor's structural rules. Cell conversions and key uniqueness still depend on input values and are checked during the transactional command. Table and numeric sources prepare before kernels execute, and the engine publishes outputs only after successful execution.
+
+Project program edges connect declared ports. An executable node's operation identifies its registered operator, and an explicit table input binds to the selected revision. Authoring applies one command to an immutable materialized view and appends a linked output. A full execution can replay that lineage through the same registry. Numeric projection preserves ordered row identities and converts values into a Float64 view with explicit validity. See the [Set 04 review](261227_04/STATUS.md#prompt-02-independent-review).
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

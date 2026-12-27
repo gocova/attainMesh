@@ -64,3 +64,7 @@ caption { font-weight: 700; }
 .editable-table th { vertical-align: top; min-width: 160px; }
 .editable-table th button { font-size: 12px; padding: 4px; margin-top: 4px; }
 .mapping { background: #f2f8f7; padding: 16px; border-radius: 7px; }
+.lineage { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 8px; }
+.lineage-nodes { display: flex; gap: 10px; flex-wrap: wrap; }
+.lineage-nodes .graph-node { max-width: 250px; overflow-wrap: anywhere; }
+.lineage .editable-table { background: white; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }

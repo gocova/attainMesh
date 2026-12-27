@@ -94,8 +94,20 @@ export type TableCommand =
   | { kind: 'rename-column'; id: ColumnId; label: string }
   | { kind: 'remove-column'; id: ColumnId }
   | { kind: 'change-type'; id: ColumnId; type: ValueType };
-export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
-  let columns = [...table.columns], rows = [...table.rows];
+interface TableStructure {
+  readonly columns: readonly Column[];
+  readonly keyColumn: ColumnId;
+  readonly rows: readonly RowKey[];
+}
+
+export function sameColumn(a: Column, b: Column): boolean {
+  return a.id === b.id && a.label === b.label && a.type === b.type &&
+    (a.type !== 'money' || (b.type === 'money' && a.currency === b.currency));
+}
+
+/** Validate references and derive row and column metadata without touching values. */
+export function describeTableCommand<T extends TableStructure>(input: T, command: TableCommand): T {
+  let { columns, rows } = input;
   if (command.kind === 'range') {
     const width = command.values[0]?.length;
     if (!width || command.values.some(row => row.length !== width)) throw new Error('Enter a rectangular range.');
@@ -103,38 +115,89 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
         command.row + command.values.length > rows.length || command.column + width > columns.length) {
       throw new Error('The range extends beyond the table.');
     }
-    rows = rows.map((row, ri) => {
-      const values = command.values[ri - command.row]; if (!values) return row;
-      const cells = { ...row.cells };
-      values.forEach((value, ci) => { const col = columns[command.column + ci]; try { cells[col.id] = convert(value, col.type); } catch (e) { throw new Error(`Row ${ri + 1}, ${col.label}: ${e instanceof Error ? e.message : 'invalid value'}`); } });
-      return { ...row, cells };
-    });
   } else if (command.kind === 'add-row') {
-    if (rows.some(r => r.key === command.rowId)) throw new Error('Row identity already exists.');
-    rows.push({ key: command.rowId, cells: { [table.keyColumn]: command.key } });
+    if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
+    if (!command.key.trim()) throw new Error('Every row requires a nonempty text key.');
+    rows = [...rows, command.rowId];
   } else if (command.kind === 'remove-row') {
-    if (!rows.some(r => r.key === command.rowId)) throw new Error('Row not found.');
-    rows = rows.filter(r => r.key !== command.rowId);
+    if (!rows.includes(command.rowId)) throw new Error('Row not found.');
+    rows = rows.filter(id => id !== command.rowId);
   } else if (command.kind === 'add-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
-    columns.push(column(command.id, command));
+    columns = [...columns, column(command.id, command)];
   } else {
-    const found = columns.find(c => c.id === command.id); if (!found) throw new Error('Column not found.');
-    if (command.kind === 'rename-column') columns = columns.map(c => c.id === command.id ? { ...c, label: command.label } : c);
-    if (command.kind === 'remove-column') {
-      if (command.id === table.keyColumn) throw new Error('The key column cannot be removed.');
-      columns = columns.filter(c => c.id !== command.id);
-      rows = rows.map(row => { const cells = { ...row.cells }; delete cells[command.id]; return { ...row, cells }; });
-    }
-    if (command.kind === 'change-type') {
-      if (command.id === table.keyColumn && command.type !== 'text') throw new Error('The key column must remain text.');
-      if (found.type === command.type) return table;
-      rows = rows.map(row => ({ ...row, cells: { ...row.cells, [command.id]: row.cells[command.id] == null ? null : convert(String(row.cells[command.id]), command.type) } }));
-      columns = columns.map(c => c.id === command.id ? column(c.id, { label: c.label, type: command.type }) : c);
+    const found = columns.find(c => c.id === command.id);
+    if (!found) throw new Error('Column not found.');
+    switch (command.kind) {
+      case 'rename-column':
+        if (found.label !== command.label) columns = columns.map(c => c.id === command.id ? { ...c, label: command.label } : c);
+        break;
+      case 'remove-column':
+        if (command.id === input.keyColumn) throw new Error('The key column cannot be removed.');
+        columns = columns.filter(c => c.id !== command.id);
+        break;
+      case 'change-type':
+        if (command.id === input.keyColumn && command.type !== 'text') throw new Error('The key column must remain text.');
+        if (found.type !== command.type) {
+          columns = columns.map(c => c.id === command.id ? column(c.id, { label: c.label, type: command.type }) : c);
+        }
+        break;
     }
   }
-  if (columns.some(c => !c.label.trim()) || new Set(columns.map(c => c.label)).size !== columns.length) throw new Error('Column names must be nonempty and unique.');
-  const result = { ...table, columns, rows }; validate(result); return result;
+  if (columns.some(c => !c.label.trim()) || new Set(columns.map(c => c.label)).size !== columns.length) {
+    throw new Error('Column names must be nonempty and unique.');
+  }
+  return columns === input.columns && rows === input.rows ? input : { ...input, columns, rows };
+}
+
+export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
+  const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn };
+  const { columns } = describeTableCommand(input, command);
+  let rows = table.rows;
+  switch (command.kind) {
+    case 'range':
+      rows = rows.map((row, ri) => {
+        const values = command.values[ri - command.row];
+        if (!values) return row;
+        const cells = { ...row.cells };
+        values.forEach((value, ci) => {
+          const col = columns[command.column + ci];
+          try {
+            cells[col.id] = convert(value, col.type);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'invalid value';
+            throw new Error(`Row ${ri + 1}, ${col.label}: ${message}`);
+          }
+        });
+        return { ...row, cells };
+      });
+      break;
+    case 'add-row':
+      rows = [...rows, { key: command.rowId, cells: { [table.keyColumn]: command.key } }];
+      break;
+    case 'remove-row':
+      rows = rows.filter(row => row.key !== command.rowId);
+      break;
+    case 'remove-column':
+      rows = rows.map(row => {
+        const cells = { ...row.cells };
+        delete cells[command.id];
+        return { ...row, cells };
+      });
+      break;
+    case 'change-type':
+      if (columns !== table.columns) rows = rows.map(row => {
+        const value = row.cells[command.id];
+        return value === undefined ? row : {
+          ...row, cells: { ...row.cells, [command.id]: convert(value === null ? null : String(value), command.type) },
+        };
+      });
+      break;
+  }
+  if (columns === table.columns && rows === table.rows) return table;
+  const result = { ...table, columns, rows };
+  validate(result);
+  return result;
 }
 export function replaceTable(draft: Draft, table: InputTable): Draft {
   return { ...draft, revision: (draft.revision + 1) as Revision, project: { ...draft.project, tables: draft.project.tables.some(t => t.id === table.id) ? draft.project.tables.map(t => t.id === table.id ? table : t) : [...draft.project.tables, table] } };

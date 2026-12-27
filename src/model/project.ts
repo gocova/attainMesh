@@ -1,3 +1,6 @@
+import type { UnifiedNode } from '../core/unified.ts';
+import type { TableGraph } from './table-graph.ts';
+
 declare const idBrand: unique symbol;
 type Id<Kind extends string> = string & { readonly [idBrand]: Kind };
 
@@ -39,10 +42,15 @@ export type AssetRef =
 export interface Port {
   readonly id: PortId;
   readonly label: string;
-  readonly type: ValueType;
+  readonly type: ValueType | 'table';
   readonly direction: 'input' | 'output';
 }
 export interface Node {
+  /** The operation names the operator and program edges wire the remaining inputs. */
+  readonly execution?: {
+    readonly params?: UnifiedNode['params'];
+    readonly tableInput?: { readonly port: PortId; readonly table: TableId };
+  };
   readonly id: NodeId;
   readonly label: string;
   readonly operation: string;
@@ -65,6 +73,7 @@ export interface Program {
   readonly edges: readonly Edge[];
 }
 export interface Project {
+  readonly tableGraph?: TableGraph;
   readonly id: ProjectId;
   readonly label: string;
   readonly tables: readonly InputTable[];

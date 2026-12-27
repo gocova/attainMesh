@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_04 · Prompt 02
+
+**Status** — Executed and independently verified. [Set 05](impl/261227_05/README.md) remains pending.
+
+**Source** — [Prompt 02, represent table edits in the shared DAG](impl/261227_04/02-logical-graph.md) and the [operator lifecycle](impl/OPERATOR-LIFECYCLE-261227.md#set-04-table-operators).
+
+- Table and Graph share immutable revisions. Each data-changing command adds one linked node and output, shares untouched column versions on the same row set, and preserves descendants when branching. Graph can open a node's input revision.
+- The headless registry plans table commands, projection, and arithmetic together. Project edges and ports supply dependencies, and an explicit table port binds to the selected revision. Edits now use the selected materialized output while retaining replayable lineage.
+- The affected unit and browser checks passed 28/28 and 7/7. Typecheck and build passed. Cold Quick JS measured 24,650 gzip bytes and all distinct JS measured 29,774. Browser execution still uses the fixture service. Multi-table execution, persistence, and performance at scale remain open.
+
+**Evidence** — [Independent review](impl/261227_04/STATUS.md#prompt-02-independent-review).
+
 ## v0.5 · Set 261227_04 · Prompt 01
 
-**Status** — Executed and independently verified. Formal Set 01 and historical shell acceptance remain open. [Set 04 Prompt 02](impl/261227_04/02-logical-graph.md) is pending.
+**Status** — Executed and independently verified. Formal Set 01 and historical shell acceptance remain open.
 
 **Source** — [Prompt 01, import, edit, and export a table](impl/261227_04/01-table-editing.md).
 

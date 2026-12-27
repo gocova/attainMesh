@@ -1,0 +1,159 @@
+import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Project, Revision, RowKey, TableId } from './project.ts';
+import { sameColumn, type TableCommand } from './table.ts';
+import type { CoreDiagnostic } from '../core/columnar.ts';
+import { executeUnified, planUnified, schemaForTable, type UnifiedNode } from '../core/unified.ts';
+
+export interface RowSet { readonly keys: readonly RowKey[] }
+export interface ColumnVersion { readonly id: string; readonly column: Column; readonly values: readonly (Cell | undefined)[] }
+export interface TableRevision {
+  readonly id: string;
+  readonly tableId: TableId;
+  readonly nodeId: NodeId;
+  readonly parent?: string;
+  readonly rowSet: RowSet;
+  readonly columns: readonly ColumnVersion[];
+  readonly table: InputTable;
+}
+export interface TableNode {
+  readonly id: NodeId;
+  readonly tableId: TableId;
+  readonly input?: string;
+  readonly output: string;
+  readonly operation: 'source' | TableCommand['kind'];
+  readonly command?: TableCommand;
+}
+export interface TableGraph { readonly nodes: readonly TableNode[]; readonly revisions: readonly TableRevision[]; readonly heads: Readonly<Partial<Record<TableId, string>>> }
+const equalArray = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+function snapshot(table: InputTable, id: string, nodeId: NodeId, parent?: TableRevision): TableRevision {
+  const keys = table.rows.map(row => row.key);
+  const rowSet = parent && equalArray(parent.rowSet.keys, keys) ? parent.rowSet : { keys };
+  const columns = table.columns.map(column => {
+    const values = table.rows.map(row => row.cells[column.id]);
+    const previous = parent?.columns.find(entry => entry.column.id === column.id);
+    return previous && rowSet === parent?.rowSet && sameColumn(previous.column, column) && equalArray(previous.values, values)
+      ? previous : { id: `${id}:${column.id}`, column, values };
+  });
+  return { id, tableId: table.id, nodeId, parent: parent?.id, rowSet, columns, table };
+}
+export function seedTableGraph(draft: Draft, makeId: () => string): Draft {
+  let graph: TableGraph = draft.project.tableGraph ?? { nodes: [], revisions: [], heads: {} };
+  for (const table of draft.project.tables) {
+    if (graph.heads[table.id]) continue;
+    const revisionId = makeId(), nodeId = makeId() as NodeId;
+    const revision = snapshot(table, revisionId, nodeId);
+    graph = { nodes: [...graph.nodes, { id: nodeId, tableId: table.id, output: revisionId, operation: 'source' }], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [table.id]: revisionId } };
+  }
+  return graph === draft.project.tableGraph ? draft : { ...draft, project: { ...draft.project, tableGraph: graph } };
+}
+/** Compile the selected persisted lineage and downstream operators as one dependency plan. */
+function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: string) {
+  const input = graph.revisions.find(revision => revision.id === inputId && revision.tableId === tableId);
+  if (!input) throw new Error('Selected table revision does not exist.');
+  const chain: TableRevision[] = [];
+  const visited = new Set<string>();
+  let cursor: TableRevision | undefined = input;
+  while (cursor) {
+    if (visited.has(cursor.id)) throw new Error('Table lineage contains a cycle.');
+    visited.add(cursor.id); chain.unshift(cursor);
+    if (!cursor.parent) break;
+    const parentId: string = cursor.parent;
+    cursor = graph.revisions.find(revision => revision.id === parentId && revision.tableId === tableId);
+    if (!cursor) throw new Error('Table lineage has a missing input revision.');
+  }
+  const source = chain[0];
+  const nodes: UnifiedNode[] = chain.map((revision, index) => {
+    const node = graph.nodes.find(item => item.id === revision.nodeId && item.output === revision.id && item.tableId === tableId);
+    if (!node || (index === 0 ? (node.operation !== 'source' || node.input !== undefined || node.command !== undefined) : node.input !== chain[index - 1].id || !node.command || node.command.kind !== node.operation)) throw new Error('Invalid table lineage node.');
+    return index === 0
+      ? { id: node.id, operator: 'table.source', inputs: [], params: { source: source.id, tableSchema: schemaForTable(source.table) } }
+      : { id: node.id, operator: `table.${node.operation}`, inputs: [chain[index - 1].nodeId], params: { command: node.command } };
+  });
+  return { nodes, sourceId: source.id, sourceTable: source.table, outputNode: input.nodeId };
+}
+
+/** Compile persisted table operations and downstream operators as one dependency plan. */
+export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly UnifiedNode[] = []) {
+  const { nodes, ...lineage } = resolveTableLineage(graph, tableId, inputId);
+  return { ...lineage, plan: planUnified([...nodes, ...downstream]) };
+}
+
+/** Program edges supply inputs in declared port order. A table port binds to the selected view. */
+export function compileProjectExecution(project: Project, tableId: TableId, revisionId: string) {
+  if (!project.tableGraph) throw new Error('Project has no table lineage.');
+  const { nodes, ...lineage } = resolveTableLineage(project.tableGraph, tableId, revisionId);
+  const diagnostics: CoreDiagnostic[] = [];
+  const report = (node: NodeId, code: string, message: string) => {
+    diagnostics.push({ severity: 'error', code, message, node });
+  };
+  const downstream: UnifiedNode[] = [];
+  for (const program of project.programs) {
+    const byId = new Map(program.nodes.map(node => [node.id, node]));
+    for (const edge of program.edges) {
+      const source = byId.get(edge.from.node)?.ports.find(port => port.id === edge.from.port);
+      const target = byId.get(edge.to.node)?.ports.find(port => port.id === edge.to.port);
+      if (source?.direction !== 'output' || target?.direction !== 'input' || source.type !== target.type) {
+        report(edge.to.node, 'invalid-program-edge', `Edge ${edge.id} must connect compatible output and input ports in the same program.`);
+      }
+    }
+    for (const node of program.nodes) {
+      if (!node.execution) {
+        report(node.id, 'unsupported-program-node', `No executable binding for ${node.label} (${node.operation}).`);
+        continue;
+      }
+      const binding = node.execution.tableInput;
+      if (binding && (binding.table !== tableId || !node.ports.some(port =>
+        port.id === binding.port && port.direction === 'input' && port.type === 'table'))) {
+        report(node.id, 'invalid-table-binding', 'Bind a table input port to the selected table.');
+      }
+      const inputs: NodeId[] = [];
+      for (const port of node.ports) {
+        if (port.direction !== 'input') continue;
+        const incoming = program.edges.filter(edge => edge.to.node === node.id && edge.to.port === port.id);
+        const selectedTable = binding?.port === port.id;
+        if (incoming.length + Number(selectedTable) !== 1) {
+          report(node.id, 'invalid-input-binding', `Connect exactly one dependency to ${port.label}.`);
+        } else {
+          inputs.push(selectedTable ? lineage.outputNode : incoming[0].from.node);
+        }
+      }
+      downstream.push({ id: node.id, operator: node.operation, inputs, params: node.execution.params });
+    }
+  }
+  const plan = planUnified([...nodes, ...downstream]);
+  return { ...lineage, plan: { ...plan, diagnostics: [...diagnostics, ...plan.diagnostics] } };
+}
+export function commitTableCommand(draft: Draft, tableId: TableId, inputId: string, command: TableCommand, makeId: () => string): Draft {
+  const graph = draft.project.tableGraph;
+  const input = graph?.revisions.find(revision => revision.id === inputId && revision.tableId === tableId);
+  if (!graph || !input) throw new Error('Selected table revision does not exist.');
+  const revisionId = makeId(), nodeId = makeId() as NodeId;
+  if (graph.revisions.some(r => r.id === revisionId) || graph.nodes.some(n => n.id === nodeId) ||
+      draft.project.programs.some(program => program.nodes.some(node => node.id === nodeId))) {
+    throw new Error('Duplicate graph identity.');
+  }
+  // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
+  const stored: TableCommand = command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : { ...command };
+  const plan = planUnified([
+    { id: input.nodeId, operator: 'table.source', inputs: [], params: { source: input.id, tableSchema: schemaForTable(input.table) } },
+    { id: nodeId, operator: `table.${stored.kind}`, inputs: [input.nodeId], params: { command: stored } },
+  ]);
+  const result = executeUnified(plan, new Map([[input.id, { kind: 'table', table: input.table }]]));
+  const failure = result.diagnostics.find(entry => entry.severity === 'error');
+  if (failure) throw new Error(failure.message);
+  const output = result.outputs.get(nodeId);
+  if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
+  const table = output.table;
+  const revision = snapshot(table, revisionId, nodeId, input);
+  if (revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)) return draft;
+  const node: TableNode = { id: nodeId, tableId, input: inputId, output: revisionId, operation: stored.kind, command: stored };
+  return { ...draft, revision: (draft.revision + 1) as Revision,
+    project: { ...draft.project, tables: draft.project.tables.map(item => item.id === tableId ? table : item),
+      tableGraph: { nodes: [...graph.nodes, node], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [tableId]: revisionId } } } };
+}
+export function getTableRevision(draft: Draft, tableId: TableId, selected?: string): TableRevision | undefined {
+  const graph = draft.project.tableGraph;
+  return graph?.revisions.find(revision => revision.tableId === tableId && revision.id === (selected ?? graph.heads[tableId]));
+}
+export function tableChildren(graph: TableGraph, id: string): readonly TableRevision[] {
+  return graph.revisions.filter(revision => revision.parent === id);
+}

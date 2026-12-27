@@ -1,4 +1,4 @@
-import type { ColumnId, Draft, NodeId, PortId, ProgramId, Project, ProjectId, Revision, RowKey, ScenarioId, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, InputTable, NodeId, PortId, ProgramId, Project, ProjectId, Revision, RowKey, ScenarioId, TableId } from '../model/project.ts';
 import { hasDraftErrors, matchesDraft, type JobId, type RunIdentity, type RunRequest, type RunService } from './run.ts';
 
 const scenarioId = 'synthetic-base' as ScenarioId;
@@ -48,20 +48,40 @@ function withoutLabel<T extends { readonly label: string }>({ label, ...data }: 
   return data;
 }
 
+const tableContent = (table: InputTable) => ({ ...withoutLabel(table), columns: table.columns.map(withoutLabel) });
+
+function canonicalJson(content: unknown): string {
+  return JSON.stringify(content, (_, value: unknown) => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, (value as Record<string, unknown>)[key]]));
+  });
+}
+
 function fixtureSignature(project: Project): string {
+  const { tableGraph: _tableGraph, ...fixtureProject } = withoutLabel(project);
   const content = {
-    ...withoutLabel(project),
-    tables: project.tables.map(table => ({ ...withoutLabel(table), columns: table.columns.map(withoutLabel) })),
+    ...fixtureProject,
+    tables: project.tables.map(tableContent),
     scenarios: project.scenarios.map(withoutLabel),
     programs: project.programs.map(program => ({
       ...program,
       nodes: program.nodes.map(node => ({ ...withoutLabel(node), ports: node.ports.map(withoutLabel) })),
     })),
   };
-  return JSON.stringify(content, (_, value: unknown) => {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map(key => [key, (value as Record<string, unknown>)[key]]));
-  });
+  return canonicalJson(content);
+}
+
+function isSourceOnlyGraph(project: Project): boolean {
+  const graph = project.tableGraph;
+  if (!graph) return true;
+  return graph.nodes.length === project.tables.length && graph.revisions.length === project.tables.length &&
+    project.tables.every(table => {
+      const node = graph.nodes.find(item => item.tableId === table.id);
+      const revision = graph.revisions.find(item => item.tableId === table.id);
+      return node?.operation === 'source' && node.input === undefined && node.command === undefined && revision !== undefined &&
+        revision.parent === undefined && node.output === revision.id && revision.nodeId === node.id &&
+        graph.heads[table.id] === revision.id && canonicalJson(tableContent(revision.table)) === canonicalJson(tableContent(table));
+    });
 }
 
 const fixture = createSampleDraft();
@@ -87,7 +107,7 @@ export const fixtureService: RunService = {
         severity: 'error', code: 'revision-mismatch', message: 'The request does not match this draft.',
       }] };
     }
-    if (draft.revision !== fixture.revision || fixtureSignature(draft.project) !== suppliedProject ||
+    if (draft.revision !== fixture.revision || !isSourceOnlyGraph(draft.project) || fixtureSignature(draft.project) !== suppliedProject ||
         request.scenarioId !== scenarioId || request.policyIds.length !== 0 ||
         request.sources.kind !== 'all' || request.worlds.kind !== 'single' || request.worlds.id !== 'example-world') {
       return { ...identity, status: 'blocked', diagnostics: [{
