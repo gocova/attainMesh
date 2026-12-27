@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_01 · Prompt 02
+
+**Status** — Executed and independently verified. Set 01 acceptance is pending before Set 04 table editing.
+
+**Source** — [Prompt 02, execute a minimal typed DAG](impl/261227_01/02-columnar-core.md) and the [operator lifecycle](impl/OPERATOR-LIFECYCLE-261227.md).
+
+- Added source, addition, and multiplication to the headless DAG. The planner propagates partial schemas, validates ordered axis identities and units, and runs source preflight before kernels. World-major Float64 views use explicit validity, and invariant inputs share their buffers.
+- The review verified hand-calculated revenue and dependent totals across two worlds. Individual previews reuse the batch plan and match its slices. All seven focused core tests passed, along with typecheck and build. The browser entry still uses the fixture service, and its cold and distinct JS sizes remain 16,388 and 17,366 gzip bytes.
+- Project and run-service integration, worker execution, and buffer lifetime management remain downstream work. The review recorded the current numeric, preview, and ownership contracts in the [operator lifecycle notes](impl/OPERATOR-LIFECYCLE-261227.md#set-01-implementation).
+
+**Evidence** — [Completion ledger](impl/261227_01/STATUS.md#increment-02-evidence-and-completion-ledger) and [independent review](impl/261227_01/STATUS.md#prompt-02-independent-review).
+
 ## v0.5 · Set 261227_01 · Prompt 01
 
-**Status** — Executed and verified. The v0.4 shell acceptance is still open, and [Prompt 02, columnar core](impl/261227_01/02-columnar-core.md), is pending.
+**Status** — Executed and verified. The historical v0.4 shell acceptance is still open.
 
 **Source** — [Prompt 01, verify the retained workbench](impl/261227_01/01-migration-baseline.md) and the [v0.5 common prompt](impl/COMMON-PROMPT-261227.md).
 

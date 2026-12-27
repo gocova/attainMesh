@@ -23,6 +23,14 @@ Inference and validation are deterministic and side-effect-free for the same inp
 
 Given Float64 quota `[N]` and attainment `[S,N]`, infer Float64 revenue `[S,N]` at the shared entity grain. Validate numeric types, units and identity alignment, including a negative case with equal row counts and mismatched entity keys. Execute world-major multiplication using the original quota buffer and an engine-provided destination. Expose the resulting schema to a dependent node before computing values.
 
+## Set 01 implementation
+
+The core represents one numeric column per node with `type: 'number'` and `storage: 'float64'`. The unit and ordered entity and world axes describe the column's domain independently of storage. An absent axis broadcasts, while a present axis with zero keys describes an empty row set. Shared axes must match identity and key order. Addition requires identical units. Multiplication requires a dimensionless `ratio` operand and retains the other operand's unit. Nulls propagate independently of zero, and arithmetic rejects non-finite results.
+
+Operators can prepare source views before any kernel runs. Required validation errors and unresolved schemas block execution. Warnings accompany successful results. The engine checks the full source schema and buffer shape, then checks validity and finite values over the requested scope. A preview selects one world from the same plan and uses zero-copy source views. Invariant inputs continue to share the original arrays and arithmetic obtains writable destinations from the execution context.
+
+All node outputs are exposed at this stage. Published typed arrays are read-only by caller contract. Selective node execution, worker cancellation and releasing intermediate columns after their final consumer remain downstream work. See the [Set 01 evidence](261227_01/STATUS.md#increment-02-evidence-and-completion-ledger).
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

@@ -40,3 +40,29 @@ A clean scratch installation using `yarn install --frozen-lockfile --offline --n
 From a fresh root checkout with Yarn Classic 1.22.22, run `yarn install --frozen-lockfile` and `yarn dev` for local development. For an offline install, add `--offline --non-interactive --cache-folder <populated-cache-folder>` to the install command. The verified offline procedure requires the dependencies to be present in that cache.
 
 Run `yarn typecheck`, `yarn test`, and `yarn build` to reproduce the baseline checks. After building, run `yarn test:browser tests/browser/fixture.spec.ts tests/browser/shell.spec.ts` and `yarn measure:bundle`. Use `yarn playwright install chromium` to install the harness browser, or set `CHROME_BIN` to an existing Chromium executable. The preview uses loopback port 4180.
+
+## Increment 02 plan — minimal typed DAG
+
+- [x] Define independent column schemas, axis identities, validity and buffer ownership using existing diagnostic conventions; retain the fixture service and UI boundary.
+- [x] Implement a registry with source and arithmetic operators exposing pure inference, validation and execution; plan dependencies, propagate partial schemas and reject invalid graphs before materialization.
+- [x] Implement world-major Float64 execution with checked alignment, broadcast, explicit null and numeric rules, inherited quota reuse and produced buffers; use the same execution path for selected-world previews and batches.
+- [x] Add independent two-world arithmetic, schema, identity, invalid-graph, ownership and preview tests. Run focused and root Yarn checks, measure applicable performance, and record evidence and limitations here. Stop before the next stage.
+
+Prerequisite: Prompt 01 baseline verified; historical v0.4 increment 02 acceptance remains open. This increment is headless and does not alter the UI or fixture run boundary.
+
+## Increment 02 evidence and completion ledger
+
+**Status** — Implemented and independently verified against the two-world gate. Historical v0.4 shell acceptance remains open. [Set 04 table editing](../261227_04/01-table-editing.md) requires Set 01 acceptance and has not started.
+
+- The headless core uses existing `NodeId` and `Diagnostic` types. Its registry plans source, addition and multiplication from schema alone. It propagates known partial metadata and uses stable axis identities, world-major Float64 views, explicit validity, and inherited and produced ownership. The [operator lifecycle](../OPERATOR-LIFECYCLE-261227.md#set-01-implementation) records the numeric, alignment, ownership, and preview semantics.
+- Independent expectations use quota `[100, 200]` and attainment `[0.5, 1.5, 2, 0.25]`. World-major revenue is `[50, 300, 200, 50]`, and the dependent addition is `[150, 500, 300, 250]`. Individual previews agree with both outputs' batch slices, including their schemas and validity. Tests check original buffer identity for quota and for sliced world data.
+- The original implementation reported 11 unit and three browser passes before review. The browser entry still uses the fixture service. Current production bundle sizes describe that retained shell. Core execution throughput, browser responsiveness and memory still need measurement in the later integrated gate.
+- This increment returns all node outputs and relies on the caller keeping schema objects stable and shared typed arrays read-only. Project and run-service integration, selective node previews, worker execution, and releasing intermediates by lifetime remain downstream work.
+
+### Prompt 02 independent review
+
+- Corrected the lifecycle boundaries. Arithmetic validation now reports type, unit and axis errors when called directly. Source preflight runs before any kernel and checks the requested scope. The planner preserves warnings and rejects unresolved output schemas before execution. Arithmetic obtains destinations through the engine's buffer interface, and partial inference follows operator semantics.
+- Single-world execution now selects from the existing plan instead of requiring rewritten source schemas, and the plan carries the operators it resolved. Separating numeric type from storage and retaining empty entity axes makes schema metadata suitable for later table operations. Broadcast indexing uses strides and avoids per-cell temporary arrays.
+- Replaced a method-presence check with behavior checks and extended the original independent arithmetic assertions. Added regressions for warning handling, preflight ordering, empty row sets, valid zero versus null, and unknown or invalid worlds. Instrumentation is confined to the tests.
+- `codegraph sync` and `codegraph affected src/core/columnar.ts` identified `tests/unit/columnar.test.mjs` as the affected test file. `node --experimental-strip-types --test tests/unit/columnar.test.mjs` passed 7/7. The review did not rerun the fixture or browser suites because their entry points and dependencies were unchanged.
+- `yarn typecheck`, `yarn build` and `yarn measure:bundle` passed. Cold Quick JS remained 16,388 gzip bytes, and all distinct JS remained 17,366 gzip bytes.
