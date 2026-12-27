@@ -14,6 +14,8 @@ Use a single canonical project and DAG across Quick, Table, and Graph. Preserve 
 
 From Set 05 onward, keep the breadcrumb, node editor, and table editor together in one workspace for table views. Use the same selected node and revision across all three surfaces. Preserve the default layout and panel behavior defined in the [workspace prompt](261227_05/01-table-node-workspace.md) when extending authoring and inspection.
 
+From Set 06 onward, use the [workspace shell and navigation](261227_06/01-workspace-shell.md). Keep display sorting local to the grid and commit column order, filters, calculations, and grouping through the shared DAG.
+
 Use independent hand calculations or analytical expectations for numeric and statistical tests. Preserve the carried-forward v0.4 deterministic, Quick, sparse-column, provider, and generic commercial fixtures identified in the migration matrix. Verify negative cases, cancellation and stale results, replay, and privacy where applicable. Keep commercial formulas user-configurable. Measure actual performance and bundle size before proposing exceptions.
 
 ## Handoff
