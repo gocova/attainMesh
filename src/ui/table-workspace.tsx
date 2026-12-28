@@ -76,6 +76,12 @@ export default function TableWorkspace(props: Props) {
   const [offsets, setOffsets] = createSignal(new Map<string, Point>());
   const [pan, setPan] = createSignal(origin);
   const [dragging, setDragging] = createSignal(false);
+  const [split, setSplit] = createSignal(38);
+  let stack!: HTMLDivElement;
+  function resizeSplit(clientY: number) {
+    const bounds = stack.getBoundingClientRect();
+    setSplit(Math.max(15, Math.min(85, (clientY - bounds.top) / bounds.height * 100)));
+  }
   let viewport!: HTMLDivElement;
   let gesture: {
     pointer: number; target: HTMLElement; node?: string; start: Point; offset: Point; scroll: Point;
@@ -166,18 +172,13 @@ export default function TableWorkspace(props: Props) {
           onClick={() => select(revision)}><OperatorIcon operation={`table.${operation()}`} />{label(operation())}</button></>;
       }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step" class="operator-label"><OperatorIcon operation={selectedProgram()?.operation ?? props.pendingOperator?.operation ?? ''} />{label()}</span></>}</Show>
     </nav>
-    <div class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
+    <div ref={stack} style={{ "--node-share": `${split()}fr`, "--table-share": `${100 - split()}fr` }} class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
       <section class="workspace-pane node-pane" aria-label="Node editor">
-        <header class="workspace-pane-header"><h2>Node editor</h2><div class="pane-actions">
-          <button aria-controls="workspace-node-body" aria-expanded={nodeVisible() ? "true" : "false"} onClick={() => props.setLayout(nodeVisible() ? 'table' : 'both')}>
-            {nodeVisible() ? 'Minimize node editor' : 'Restore node editor'}
-          </button>
-          <Show when={nodeVisible()}>
-            <button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button>
-            <button onClick={() => props.setLayout(props.layout === 'node' ? 'both' : 'node')}>
-              {props.layout === 'node' ? 'Restore node editor' : 'Maximize node editor'}
-            </button>
-          </Show>
+        <header class="workspace-pane-header"><div class="pane-heading"><div class="window-controls">
+          <button class="window-control minimize" aria-label={nodeVisible() ? 'Minimize node editor' : 'Restore node editor'} aria-controls="workspace-node-body" aria-expanded={nodeVisible() ? "true" : "false"} onClick={() => props.setLayout(nodeVisible() ? 'table' : 'both')}><span aria-hidden="true">−</span></button>
+          <button class="window-control maximize" aria-label={props.layout === 'node' ? 'Restore node editor' : 'Maximize node editor'} disabled={!nodeVisible()} onClick={() => props.setLayout(props.layout === 'node' ? 'both' : 'node')}><svg aria-hidden="true" viewBox="0 0 10 10" class="window-expand-icon"><path d="M1 4V1h3L1 4Zm8 2v3H6l3-3Z" /></svg></button>
+        </div><h2>Node editor</h2></div><div class="pane-actions">
+          <Show when={nodeVisible()}><button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button></Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
@@ -240,8 +241,15 @@ export default function TableWorkspace(props: Props) {
           </div>
         </div>
       </section>
+      <div class="editor-divider" role="separator" aria-label="Resize editors" aria-orientation="horizontal" aria-valuemin="15" aria-valuemax="85" aria-valuenow={Math.round(split())} tabindex={props.layout === 'both' ? 0 : -1}
+        onPointerDown={event => { if (props.layout !== 'both' || event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); resizeSplit(event.clientY); }}
+        onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) resizeSplit(event.clientY); }}
+        onKeyDown={event => { if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); setSplit(value => Math.max(15, Math.min(85, value + (event.key === 'ArrowUp' ? -2 : 2)))); } }} />
       <section class="workspace-pane sheet-pane" aria-label="Table editor">
-        <header class="workspace-pane-header"><h2>Table editor</h2><div class="pane-actions">
+        <header class="workspace-pane-header"><div class="pane-heading"><div class="window-controls">
+          <button class="window-control minimize" aria-label={tableVisible() ? 'Minimize table editor' : 'Restore table editor'} aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}><span aria-hidden="true">−</span></button>
+          <button class="window-control maximize" aria-label={props.layout === 'table' ? 'Restore table editor' : 'Maximize table editor'} disabled={!tableVisible()} onClick={() => props.setLayout(props.layout === 'table' ? 'both' : 'table')}><svg aria-hidden="true" viewBox="0 0 10 10" class="window-expand-icon"><path d="M1 4V1h3L1 4Zm8 2v3H6l3-3Z" /></svg></button>
+        </div><h2>Table editor</h2></div><div class="pane-actions">
           <span class="tooltip"><button aria-label="Import CSV" aria-describedby="import-tooltip" onClick={event => {
             if (!tableVisible()) props.setLayout('both');
             openImport?.(event.currentTarget);
@@ -251,14 +259,6 @@ export default function TableWorkspace(props: Props) {
             if (table && !selectedProgram()) download(table);
           }}>Export CSV</button>
           <button disabled={!materialized() || !!selectedProgram()} onClick={() => { if (!tableVisible()) props.setLayout('both'); openGroup?.(); }}><OperatorIcon operation="table.group-by" />Group by</button>
-          <button aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}>
-            {tableVisible() ? 'Minimize table editor' : 'Restore table editor'}
-          </button>
-          <Show when={tableVisible()}>
-            <button onClick={() => props.setLayout(props.layout === 'table' ? 'both' : 'table')}>
-              {props.layout === 'table' ? 'Restore table editor' : 'Maximize table editor'}
-            </button>
-          </Show>
         </div></header>
         <div id="workspace-table-body" class="table-editor-body" hidden={!tableVisible()}>
           <Show when={selectedProgram()}>

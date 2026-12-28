@@ -122,3 +122,32 @@ test('imports from program selection and restores each table selection', async (
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
   await expect(path.getByRole('button', { name: 'Edit: range' })).toHaveCount(2);
 });
+
+test('editors fill the viewport and the divider resizes them', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open table workspace' }).click();
+  const node = page.getByRole('region', { name: 'Node editor' });
+  const table = page.getByRole('region', { name: 'Table editor' });
+  const divider = page.getByRole('separator', { name: 'Resize editors' });
+  const initialNode = (await node.boundingBox())!;
+  const initialTable = (await table.boundingBox())!;
+  expect(Math.abs(initialTable.y + initialTable.height - 900)).toBeLessThan(2);
+  const handle = (await divider.boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2 + 100);
+  await page.mouse.up();
+  expect((await node.boundingBox())!.height).toBeGreaterThan(initialNode.height + 80);
+  expect((await table.boundingBox())!.height).toBeLessThan(initialTable.height - 80);
+  await divider.focus();
+  const value = Number(await divider.getAttribute('aria-valuenow'));
+  await page.keyboard.press('ArrowUp');
+  await expect(divider).toHaveAttribute('aria-valuenow', String(value - 2));
+  await page.setViewportSize({ width: 1440, height: 750 });
+  await expect.poll(async () => { const box = (await table.boundingBox())!; return Math.round(box.y + box.height); }).toBe(750);
+  await page.getByRole('button', { name: 'Maximize node editor' }).click();
+  await expect(page.getByRole('button', { name: 'Maximize table editor' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Restore node editor' }).click();
+  await expect(divider).toBeVisible();
+});
