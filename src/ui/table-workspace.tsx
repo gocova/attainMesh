@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
@@ -6,6 +6,9 @@ import { operatorCatalog } from './operator-catalog.ts';
 import TableEditor, { download } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
+
+type Point = { x: number; y: number };
+const origin: Point = { x: 0, y: 0 };
 
 type Props = {
   draft?: Draft;
@@ -65,6 +68,62 @@ export default function TableWorkspace(props: Props) {
   const nodeVisible = () => props.layout !== 'table';
   const tableVisible = () => props.layout !== 'node';
   const width = () => Math.max(420, tableNodes().length * 220 + 40);
+  const [offsets, setOffsets] = createSignal(new Map<string, Point>());
+  const [pan, setPan] = createSignal(origin);
+  const [dragging, setDragging] = createSignal(false);
+  let viewport!: HTMLDivElement;
+  let gesture: {
+    pointer: number; target: HTMLElement; node?: string; start: Point; offset: Point; scroll: Point;
+  } | undefined;
+  let suppressNodeClick = false;
+
+  const programKey = (id: NodeId) => `program:${id}`;
+  const revisionKey = (revision: string) => `revision:${revision}`;
+  const offset = (key: string) => offsets().get(key) ?? origin;
+  const translate = ({ x, y }: Point) => `${x}px ${y}px`;
+  function revisionPosition(revision: string, index: number) {
+    const { x, y } = offset(revisionKey(revision));
+    return { x: 20 + index * 220 + x, y: 28 + y };
+  }
+  function startDrag(event: PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || gesture || !(event.target instanceof Element)) return;
+    if (event.clientX >= viewport.getBoundingClientRect().left + viewport.clientWidth ||
+        event.clientY >= viewport.getBoundingClientRect().top + viewport.clientHeight) return;
+    const button = event.target.closest<HTMLElement>('[data-drag-node]');
+    const node = button?.dataset.dragNode;
+    suppressNodeClick = false;
+    gesture = {
+      pointer: event.pointerId, target: button ?? viewport, node,
+      start: { x: event.clientX, y: event.clientY }, offset: node ? offset(node) : pan(),
+      scroll: { x: viewport.scrollLeft, y: viewport.scrollTop },
+    };
+    gesture.target.setPointerCapture(event.pointerId);
+  }
+  function moveDrag(event: PointerEvent) {
+    if (!gesture || gesture.pointer !== event.pointerId) return;
+    const { start, offset, node, scroll } = gesture;
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    if (!dragging() && Math.hypot(dx, dy) < 5) return;
+    setDragging(true);
+    const next = { x: offset.x + dx + viewport.scrollLeft - scroll.x, y: offset.y + dy + viewport.scrollTop - scroll.y };
+    if (node) {
+      suppressNodeClick = true;
+      setOffsets(previous => new Map(previous).set(node, next));
+    } else setPan(next);
+  }
+  function endDrag(event: PointerEvent) {
+    if (gesture?.pointer !== event.pointerId) return;
+    gesture = undefined;
+    setDragging(false);
+  }
+  function clickNode(event: MouseEvent, selectNode: () => void) {
+    if (event.detail === 0 || !suppressNodeClick) selectNode();
+  }
+  function resetCanvas() {
+    setOffsets(new Map());
+    setPan(origin);
+    viewport.scrollTo(0, 0);
+  }
 
   return <section class="table-workspace" aria-label="Table workspace">
     <nav class="workspace-path" aria-label="Current path">
@@ -87,6 +146,7 @@ export default function TableWorkspace(props: Props) {
             {nodeVisible() ? 'Minimize node editor' : 'Restore node editor'}
           </button>
           <Show when={nodeVisible()}>
+            <button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button>
             <button onClick={() => props.setLayout(props.layout === 'node' ? 'both' : 'node')}>
               {props.layout === 'node' ? 'Restore node editor' : 'Maximize node editor'}
             </button>
@@ -99,15 +159,6 @@ export default function TableWorkspace(props: Props) {
                 onClick={() => props.createOperator(item.operation)}>{item.icon}</button>
             }</For>
           </div>
-          <div class="program-nodes"><Show when={props.pendingOperator}>{pending =>
-            <button class="graph-node" aria-pressed="true" onClick={() => props.selectProgram(pending().id)}>
-              <strong>{pendingLabel()}</strong><small>Configure in Inspector</small>
-            </button>
-          }</Show><For each={programs()}>{node =>
-            <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"} onClick={() => props.selectProgram(node.id)}>
-              <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
-            </button>
-          }</For></div>
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'filter'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editFilter?.(); }}>Edit selected filter</button>
           </Show>
@@ -117,29 +168,58 @@ export default function TableWorkspace(props: Props) {
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'group-by'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}>Edit selected grouping</button>
           </Show>
-          <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
-            <div class="lineage-scroll"><div class="lineage-canvas" style={{ width: `${width()}px` }}>
-              <svg aria-hidden="true" width={width()} height="155" viewBox={`0 0 ${width()} 155`}>
-                <For each={tableNodes()}>{(node, index) => {
-                  const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
-                  return <Show when={parent() !== undefined}>
-                    <path d={`M ${parent()! * 220 + 200} 95 C ${parent()! * 220 + 210} 5, ${index() * 220 + 10} 5, ${index() * 220 + 20} 95`}
-                      fill="none" stroke="#126d72" stroke-width="2" />
-                  </Show>;
-                }}</For>
-              </svg>
-              <For each={tableNodes()}>{(node, index) => {
-                const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
-                return <button class="graph-node lineage-node" style={{ left: `${index() * 220 + 20}px` }}
-                  aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"} onClick={() => select(node.output)}>
-                  <strong>{label(node.operation)} revision {index() + 1}</strong>
-                  <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
-                  {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
-                  {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
-                </button>;
-              }}</For>
-            </div></div>
-          </Show>
+          <div class={dragging() ? 'node-viewport dragging' : 'node-viewport'} ref={viewport} style={{ 'background-position': translate(pan()) }}
+            onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
+            onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
+            <div class="node-canvas" style={{ translate: translate(pan()) }}>
+              <div class="program-nodes"><Show when={props.pendingOperator}>{pending =>
+                <button class="graph-node" aria-pressed="true" data-drag-node={programKey(pending().id)}
+                  style={{ translate: translate(offset(programKey(pending().id))) }}
+                  onClick={event => clickNode(event, () => props.selectProgram(pending().id))}>
+                  <strong>{pendingLabel()}</strong><small>Configure in Inspector</small>
+                </button>
+              }</Show><For each={programs()}>{node =>
+                <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"}
+                  data-drag-node={programKey(node.id)} style={{ translate: translate(offset(programKey(node.id))) }}
+                  onClick={event => clickNode(event, () => props.selectProgram(node.id))}>
+                  <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
+                </button>
+              }</For></div>
+              <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
+                <div class="lineage-canvas" style={{ width: `${width()}px` }}>
+                  <svg aria-hidden="true" width="100%" height="100%">
+                    <For each={tableNodes()}>{(node, index) => {
+                      const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
+                      const edge = () => {
+                        const parentIndex = parent();
+                        if (parentIndex === undefined) return '';
+                        const from = revisionPosition(node.input!, parentIndex);
+                        const to = revisionPosition(node.output, index());
+                        const curve = Math.min(from.y, to.y) - 30;
+                        return `M ${from.x + 180} ${from.y + 45} C ${from.x + 190} ${curve}, ${to.x - 10} ${curve}, ${to.x} ${to.y + 45}`;
+                      };
+                      return <Show when={parent() !== undefined}>
+                        <path d={edge()} fill="none" stroke="#126d72" stroke-width="2" />
+                      </Show>;
+                    }}</For>
+                  </svg>
+                  <For each={tableNodes()}>{(node, index) => {
+                    const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
+                    const position = () => revisionPosition(node.output, index());
+                    return <button class="graph-node lineage-node" data-drag-node={revisionKey(node.output)}
+                      style={{ left: `${position().x}px`, top: `${position().y}px` }}
+                      aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
+                      onClick={event => clickNode(event, () => select(node.output))}>
+                      <strong>{label(node.operation)} revision {index() + 1}</strong>
+                      <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
+                      {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
+                      {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
+                    </button>;
+                  }}</For>
+                </div>
+              </Show>
+            </div>
+          </div>
         </div>
       </section>
       <section class="workspace-pane sheet-pane" aria-label="Table editor">

@@ -6,3 +6,5 @@ Read the [roadmap](../README-261227.md) and [common prompt](../COMMON-PROMPT-261
 
 1. [Edit and navigate table views in one workspace](01-table-node-workspace.md)
 2. [Edit table views with spreadsheet interactions](02-spreadsheet-table-editor.md)
+
+The [workspace interaction addendum](WORKSPACE-INTERACTION-ADDENDUM.md) records node dragging, canvas panning, and two-axis spreadsheet scrolling with fixed header bands.

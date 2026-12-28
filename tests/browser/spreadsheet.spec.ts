@@ -14,6 +14,44 @@ async function setup(page: Page) {
   await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import table' }).click();
   const grid = page.locator('revo-grid'); await expect(grid.getByRole('gridcell').first()).toBeVisible(); return grid;
 }
+
+test('spreadsheet scrolls both axes with the header bands fixed', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 1000 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open table workspace' }).click();
+  const headers = ['ID', ...Array.from({ length: 11 }, (_, i) => `Column ${i + 1}`)];
+  const rows = Array.from({ length: 35 }, (_, i) => headers.map((_, j) => `${i + 1}-${j}`).join(','));
+  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.getByLabel('Choose CSV').setInputFiles({
+    name: 'wide.csv', mimeType: 'text/csv', buffer: Buffer.from([headers.join(','), ...rows].join('\n')),
+  });
+  await page.getByRole('button', { name: 'Import table' }).click();
+
+  const grid = page.locator('revo-grid');
+  const columnBand = grid.locator('.rgCol revogr-header');
+  const rowBand = grid.locator('.rowHeaders');
+  await expect(cell(grid, 0, 0)).toBeInViewport();
+  const headerY = (await columnBand.boundingBox())!.y;
+  const rowHeaderX = (await rowBand.boundingBox())!.x;
+  const host = (await page.locator('.spreadsheet-grid').boundingBox())!;
+  const horizontal = grid.locator('revogr-scroll-virtual.horizontal');
+  const horizontalBounds = (await horizontal.boundingBox())!;
+  expect(horizontalBounds.height).toBeGreaterThan(0);
+  expect(horizontalBounds.y + horizontalBounds.height).toBeLessThanOrEqual(host.y + host.height);
+  const pane = (await page.locator('#workspace-table-body').boundingBox())!;
+  expect(horizontalBounds.y + horizontalBounds.height).toBeLessThanOrEqual(pane.y + pane.height);
+
+  await cell(grid, 2, 2).hover();
+  await page.mouse.wheel(500, 450);
+  await expect.poll(() => horizontal.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(() => grid.locator('revogr-scroll-virtual.vertical').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(grid.getByRole('columnheader', { name: /Column 7\b/ })).toBeInViewport();
+  await expect(grid.getByRole('rowheader', { name: /^20\b/ })).toBeInViewport();
+  expect((await columnBand.boundingBox())!.y).toBe(headerY);
+  expect((await rowBand.boundingBox())!.x).toBe(rowHeaderX);
+  await expect(cell(grid, 0, 0)).not.toBeInViewport();
+});
+
 test('grid navigation, scroll, range and clipboard preserve lineage', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']); const grid = await setup(page);
   const path = page.getByRole('navigation', { name: 'Current path' });

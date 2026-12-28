@@ -382,8 +382,7 @@ export default function TableEditor(props: Props) {
     }
   }
 
-  return <section class="card table-editor"><p class="eyebrow">INPUT DATA</p><h1>Tables</h1>
-    <p class="muted">Import a CSV, map its types, and edit values locally. Empty fields are null. Quoted empty text stays empty.</p>
+  return <section class="card table-editor">
     <dialog ref={dialog} aria-labelledby="import-title" onCancel={event => { event.preventDefault(); closeImport(); }} onKeyDown={event => {
       if (event.key !== 'Tab' || !dialog) return;
       const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')].filter(element => element.getClientRects().length);
@@ -391,7 +390,7 @@ export default function TableEditor(props: Props) {
       if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
       else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus(); }
     }}>
-    <h2 id="import-title">Import CSV</h2><p>Choose a local CSV and review its mapping before importing.</p>
+    <h2 id="import-title">Import CSV</h2><p>Choose a local CSV and review its mapping before importing. Empty fields are null. Quoted empty text stays empty.</p>
     <label class="file-label">Choose CSV <input type="file" accept=".csv,text/csv" onChange={event => {
       const file = event.currentTarget.files?.[0];
       if (file) {

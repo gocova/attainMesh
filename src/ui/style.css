@@ -92,17 +92,25 @@ caption { font-weight: 700; }
 .tooltip:hover [role=tooltip], .tooltip:focus-within [role=tooltip] { visibility: visible; }
 .node-editor-body, .table-editor-body { flex: 1; min-height: 0; overflow: auto; }
 .workspace-pane [hidden] { display: none; }
-.node-editor-body { background-color: #f8fbfb; background-image: radial-gradient(#d6e3e4 1px, transparent 1px); background-size: 16px 16px; padding: 8px 14px; }
-.table-editor-body .table-editor { border: 0; margin: 0; }
+.node-editor-body { display: flex; flex-direction: column; align-items: flex-start; background: #f8fbfb; padding: 0 14px; }
+.node-viewport { align-self: stretch; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; cursor: grab; touch-action: none; user-select: none; background-image: radial-gradient(#d6e3e4 1px, transparent 1px); background-size: 16px 16px; }
+.node-viewport .graph-node { cursor: grab; position: relative; overflow-wrap: anywhere; }
+.node-viewport.dragging, .node-viewport.dragging .graph-node { cursor: grabbing; }
+.node-canvas { min-height: 100%; }
+.table-editor-body .table-editor { display: flex; flex-direction: column; height: 100%; padding: 12px 14px; border: 0; margin: 0; }
+.table-editor > .table-toolbar { flex: none; margin: 0 0 8px; }
+.editable-table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.editable-table > * { flex: none; }
+.editable-table > .table-toolbar { margin: 0; }
+.editable-table > button { align-self: flex-start; }
 .unavailable-output { padding: 14px 20px 0; }
 .program-nodes { display: flex; flex-wrap: wrap; gap: 8px; }
 .program-nodes .graph-node { min-width: 145px; padding: 5px 10px; }
-.lineage-scroll { overflow-x: auto; }
-.lineage-canvas { position: relative; height: 155px; }
-.lineage-canvas svg { position: absolute; inset: 0; pointer-events: none; }
-.lineage-node { position: absolute; top: 50px; width: 180px; min-height: 90px; }
+.lineage-canvas { position: relative; height: 130px; }
+.lineage-canvas svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.node-viewport .lineage-node { position: absolute; width: 180px; min-height: 90px; }
 @media (max-width: 760px) { .workspace-pane-header { align-items: flex-start; flex-wrap: wrap; } .editor-stack { grid-template-rows: 290px 460px; } }
-.spreadsheet-grid { height: 260px; min-width: 0; margin-top: 12px; overflow: hidden; }
+.editable-table > .spreadsheet-grid { flex: 1 0 150px; min-width: 0; margin-top: 8px; overflow: hidden; }
 .new-row-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 10px 0; }
 .new-row-draft label { display: grid; gap: 3px; font-size: 12px; }
 .grid-column-header { display: flex; align-items: center; width: 100%; }
@@ -119,7 +127,15 @@ caption { font-weight: 700; }
 .group-draft fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid var(--line); }
 .group-aggregate { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 10px 0; }
 .group-aggregate label { display: grid; }
-.spreadsheet-grid revo-grid { display: block; height: 100%; width: 100%; }
+/* RevoGrid's default 300px minimum pushes its bottom scrollbar out of shorter hosts. */
+.spreadsheet-grid revo-grid { min-height: 0; height: 100%; width: 100%; }
+/* Keep the grid's synchronized scrollbars available on systems with overlay scrollbars. */
+.spreadsheet-grid revogr-scroll-virtual[autohide] { position: static; }
+.spreadsheet-grid revogr-scroll-virtual[autohide].horizontal { min-height: 12px !important; }
+.spreadsheet-grid revogr-scroll-virtual[autohide].vertical { min-width: 12px !important; }
+.spreadsheet-grid revogr-scroll-virtual::-webkit-scrollbar { width: 12px; height: 12px; }
+.spreadsheet-grid revogr-scroll-virtual::-webkit-scrollbar-track { background: #f2f6f7; }
+.spreadsheet-grid revogr-scroll-virtual::-webkit-scrollbar-thumb { background: #8297a1; border: 2px solid #f2f6f7; border-radius: 8px; }
 .spreadsheet-grid .spreadsheet-cell-edit { width: 100%; max-width: none; height: 100%; resize: none; padding: 4px 6px; font: inherit; }
 .generator-inspector { width: 350px; }
 .generator-editor { display: grid; gap: 12px; margin-top: 14px; }

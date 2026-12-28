@@ -1,5 +1,7 @@
 # Set 05 status
 
+The [workspace interaction addendum](WORKSPACE-INTERACTION-ADDENDUM.md) records the follow-up changes to canvas and spreadsheet navigation and their verification.
+
 Prompt 01 is implemented and independently verified as recorded below. Formal historical Set 01 and shell acceptance remain open.
 
 Prompt 02 is implemented and independently verified as recorded below. Set 07 has not started.
