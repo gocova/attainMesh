@@ -59,8 +59,8 @@ test('group preview, export, read-only descendants and sibling revision', async 
   await expect(page.getByRole('button', { name: '+ New row' })).toHaveCount(0); await expect(grid.getByRole('button', { name: /Remove row/ })).toHaveCount(0);
   await grid.getByRole('button', { name: 'Actions Team' }).click(); await page.getByRole('button', { name: 'Move right' }).click();
   await pasteCells(page, grid, 2, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
-  await grid.getByRole('button', { name: 'Actions Team' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  const filter = page.getByRole('group', { name: 'Filter condition' }); await filter.getByLabel('Value').fill('a'); await filter.getByRole('button', { name: 'Apply filter' }).click();
+  await grid.getByRole('button', { name: 'Filter Team' }).click();
+  const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Value').fill('a'); await filter.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 2, 0)).toHaveText('a'); await pasteCells(page, grid, 2, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await path.getByRole('button', { name: 'Edit: group-by' }).click();
   const editGroup = page.getByRole('button', { name: 'Edit selected grouping' });
@@ -84,8 +84,8 @@ test('integrated source, filter, calculation and grouping share revisions', asyn
   await grid.getByRole('button', { name: 'Sort ID' }).click(); await grid.getByRole('button', { name: 'Sort ID' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('007');
   await grid.getByRole('button', { name: 'Actions Amount' }).click(); await page.getByRole('button', { name: 'Move left' }).click();
-  await grid.getByRole('button', { name: 'Actions Amount' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  const filter = page.getByRole('group', { name: 'Filter condition' }); await filter.getByLabel('Comparison').selectOption('not-null'); await filter.getByRole('button', { name: 'Apply filter' }).click();
+  await grid.getByRole('button', { name: 'Filter Amount' }).click();
+  const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Comparison').selectOption('not-null'); await filter.getByRole('button', { name: 'Apply filter' }).click();
   await grid.getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
   const calc = page.getByRole('group', { name: 'Calculated column' }); await calc.getByLabel('New column name').fill('Weighted'); await calc.getByLabel('Left input').selectOption({ label: 'Amount' }); await calc.getByLabel('Right input').selectOption({ label: 'Factor' }); await calc.getByLabel('Operation').selectOption('multiply'); await calc.getByRole('button', { name: 'Add column' }).click();
   await page.getByRole('button', { name: 'Group by', exact: true }).click();

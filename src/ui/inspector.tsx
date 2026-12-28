@@ -5,13 +5,15 @@ import type { ReplayValue, SimulationManifest } from '../services/simulation.ts'
 import OperatorInspector from './operator-inspector.tsx';
 import type { ComponentProps } from 'solid-js';
 import GroupInspector from './group-inspector.tsx';
+import FilterInspector from './filter-inspector.tsx';
+import type { tableCommandDraft } from './operator-catalog.ts';
 import type { TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
 
 function TableCommandEditor(props: {
-  command: { kind: TableCommand['kind'] };
+  command: TableCommand | NonNullable<ReturnType<typeof tableCommandDraft>>;
   input: InputTable;
-  save: (command: TableCommand) => void;
+  save: (command: TableCommand) => InputTable | void;
   cancel?: () => void;
 }) {
   const [parameters, setParameters] = createSignal(JSON.stringify(props.command, null, 2));
@@ -50,7 +52,8 @@ export default function Inspector(props: {
   replayError: string;
   replayWorld: () => void;
   group?: { key: string; input: InputTable; command?: Extract<TableCommand, { kind: 'group-by' }> };
-  tableOperator?: ComponentProps<typeof TableCommandEditor> & { key: string };
+  tableOperator?: ComponentProps<typeof TableCommandEditor> & { key: string; inputLabel: string };
+  filterHandoff?: (output?: InputTable) => void;
   operator?: ComponentProps<typeof OperatorInspector>;
   saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
   cancelGroup: () => void;
@@ -71,9 +74,12 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={props.replayWorld}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>
-    <Show when={props.tableOperator?.key} keyed>{_key =>
-      <TableCommandEditor {...props.tableOperator!} />
-    }</Show>
+    <Show when={props.tableOperator?.key} keyed>{_key => {
+      const command = props.tableOperator!.command;
+      return command.kind === 'filter'
+        ? <FilterInspector {...props.tableOperator!} command={command} handoff={props.filterHandoff} />
+        : <TableCommandEditor {...props.tableOperator!} />;
+    }}</Show>
     <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node])} keyed>{_id => <OperatorInspector {...props.operator!} />}</Show>
     <Show when={props.group?.key} keyed>{_key => <GroupInspector input={props.group!.input}
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? undefined : props.cancelGroup} />}</Show>

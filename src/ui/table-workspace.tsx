@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
@@ -9,6 +9,11 @@ export type WorkspaceLayout = 'both' | 'node' | 'table';
 
 type Point = { x: number; y: number };
 const origin: Point = { x: 0, y: 0 };
+
+function scrollDelta(start: number, end: number, viewportStart: number, viewportSize: number) {
+  if (start < viewportStart || end - start > viewportSize) return Math.floor(start - viewportStart);
+  return Math.max(0, Math.ceil(end - viewportStart - viewportSize));
+}
 
 type Props = {
   draft?: Draft;
@@ -23,13 +28,13 @@ type Props = {
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   selectRevision: (table: TableId, revision: string) => void;
   editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable;
+  openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void;
   layout: WorkspaceLayout;
   setLayout: (layout: WorkspaceLayout) => void;
 };
 
 export default function TableWorkspace(props: Props) {
   let openImport: ((trigger: HTMLElement) => void) | undefined;
-  let editFilter: (() => void) | undefined;
   let editCalculation: (() => void) | undefined;
   let openGroup: (() => void) | undefined;
   let editGroup: (() => void) | undefined;
@@ -125,6 +130,28 @@ export default function TableWorkspace(props: Props) {
     viewport.scrollTo(0, 0);
   }
 
+  function revealRevision(revision: string) {
+    const node = viewport.querySelector(`[data-drag-node="${CSS.escape(revisionKey(revision))}"]`);
+    if (!node || gesture || !viewport.clientHeight || !viewport.clientWidth) return;
+    const view = viewport.getBoundingClientRect();
+    const bounds = node.getBoundingClientRect();
+    const x = scrollDelta(bounds.left, bounds.right, view.left, viewport.clientWidth);
+    const y = scrollDelta(bounds.top, bounds.bottom, view.top, viewport.clientHeight);
+    if (!x && !y) return;
+
+    const previousLeft = viewport.scrollLeft, previousTop = viewport.scrollTop;
+    viewport.scrollBy(x, y);
+    // Panned or dragged nodes can extend beyond the native scroll range.
+    const remainingX = x - (viewport.scrollLeft - previousLeft);
+    const remainingY = y - (viewport.scrollTop - previousTop);
+    if (remainingX || remainingY) setPan(current => ({ x: current.x - remainingX, y: current.y - remainingY }));
+  }
+  createEffect(() => nodeVisible() && !selectedProgram() && !props.pendingOperator ? selectedRevision() : undefined, revision => {
+    if (!revision) return;
+    const frame = requestAnimationFrame(() => revealRevision(revision));
+    return () => cancelAnimationFrame(frame);
+  });
+
   return <section class="table-workspace" aria-label="Table workspace">
     <nav class="workspace-path" aria-label="Current path">
       <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
@@ -159,9 +186,6 @@ export default function TableWorkspace(props: Props) {
                 onClick={() => props.createOperator(item.operation)}>{item.icon}</button>
             }</For>
           </div>
-          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'filter'}>
-            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editFilter?.(); }}>Edit selected filter</button>
-          </Show>
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}>Edit selected calculation</button>
           </Show>
@@ -246,7 +270,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerGroup={open => { openGroup = open; }} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }} registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
+          <TableEditor registerGroup={open => { openGroup = open; }} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }} openColumnFilter={props.openColumnFilter} registerImport={open => { openImport = open; }} focusTable={() => {
             if (!tableSelector?.isConnected) return false;
             tableSelector.focus();
             return true;

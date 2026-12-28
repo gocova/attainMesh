@@ -59,8 +59,8 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   await expect(cell(grid, 3, 0)).toHaveText('0.5'); await expect(cell(grid, 4, 0)).toHaveText('5');
   await grid.getByRole('button', { name: 'Actions Result' }).click(); await page.getByRole('button', { name: 'Move left' }).click();
   await pasteCells(page, grid, 3, 0, '2'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
-  await grid.getByRole('button', { name: 'Actions A' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  const filter = page.getByRole('group', { name: 'Filter condition' }); await filter.getByLabel('Comparison').selectOption('gte'); await filter.getByLabel('Value').fill('0'); await filter.getByRole('button', { name: 'Apply filter' }).click();
+  await grid.getByRole('button', { name: 'Filter A' }).click();
+  const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Comparison').selectOption('gte'); await filter.getByLabel('Value').fill('0'); await filter.getByRole('button', { name: 'Apply filter' }).click();
   await pasteCells(page, grid, 3, 0, '2'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: calculate-column revision/ }).first().click();
   await page.getByRole('button', { name: 'Edit selected calculation' }).click(); await form.getByLabel('Operation').selectOption('add');

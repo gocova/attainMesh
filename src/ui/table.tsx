@@ -2,12 +2,12 @@ import { createEffect, createMemo, createSignal, For, lazy, onCleanup, Show, Loa
 import type { ColumnId, Draft, InputTable, NodeId, ProjectId, Revision, RowKey, TableId, ValueType } from '../model/project.ts';
 import { executeUnified, planUnified, schemaForTable } from '../core/unified.ts';
 import {
-  applyTableCommand, exportCsv, importCsv, parseCsv, parseTypedValue, replaceTable,
+  exportCsv, importCsv, parseCsv, replaceTable,
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
 import { isSourceEditLineage, tableChildren, type TableRevision } from '../model/table-graph.ts';
 
-type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; registerEditFilter: (open: () => void) => void; registerEditCalculation: (open: () => void) => void; registerGroup: (open: () => void) => void; registerEditGroup: (open: () => void) => void; focusTable: () => boolean };
+type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditCalculation: (open: () => void) => void; registerGroup: (open: () => void) => void; registerEditGroup: (open: () => void) => void; focusTable: () => boolean };
 type GroupCommand = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregation = GroupCommand['aggregates'][number];
 type GroupDraft = Omit<GroupCommand, 'kind'> & { revision: string; editing: boolean };
@@ -32,10 +32,8 @@ function EditableTable(props: {
   report: (message: string) => void;
   message: string;
   sourceEditable: boolean;
-  filter?: Extract<TableCommand, { kind: 'filter' }>;
   appliedFilters: readonly Extract<TableCommand, { kind: 'filter' }>[];
-  filterInput?: TableRevision;
-  registerEditFilter: (open: () => void) => void;
+  openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void;
   calculation?: Extract<TableCommand, { kind: 'calculate-column' }>;
   calculationInput?: TableRevision;
   registerEditCalculation: (open: () => void) => void;
@@ -49,11 +47,9 @@ function EditableTable(props: {
   const [addMenu, setAddMenu] = createSignal(false);
   const [columnDraft, setColumnDraft] = createSignal<{ kind: 'blank' | 'calculated'; id: ColumnId; label: string; type: ValueType; currency: string; left: ColumnId | ''; right: ColumnId | ''; operation: 'add' | 'subtract' | 'multiply' | 'divide'; revision: string; editing: boolean }>();
   const [menu, setMenu] = createSignal<ColumnId>();
-  const [filterDraft, setFilterDraft] = createSignal<{ column: ColumnId; operator: Extract<TableCommand, { kind: 'filter' }>['operator']; value: string; revision: string; editing: boolean }>();
   const [groupDraft, setGroupDraft] = createSignal<GroupDraft>();
   let editor: HTMLElement | undefined;
   let menuGroup: HTMLDivElement | undefined;
-  let filterGroup: HTMLDivElement | undefined;
   let groupArea: HTMLDivElement | undefined;
   let groupOpener: HTMLElement | undefined;
   let addOptions: HTMLDivElement | undefined;
@@ -81,7 +77,7 @@ function EditableTable(props: {
   createEffect(() => ({ revision: props.revision, table: props.table }), current => {
     if (previousRevision !== undefined && previousRevision !== current.revision) {
       if (lastEdit !== current.table) setSort(undefined);
-      setDraftRow(undefined); setFilterDraft(undefined); setColumnDraft(undefined); setGroupDraft(undefined); setAddMenu(false); setMenu(undefined);
+      setDraftRow(undefined); setColumnDraft(undefined); setGroupDraft(undefined); setAddMenu(false); setMenu(undefined);
     }
     previousRevision = current.revision;
     lastEdit = undefined;
@@ -91,8 +87,9 @@ function EditableTable(props: {
     const current = sort();
     setSort(!current || current.column !== column ? { column, direction: 'ascending' } : current.direction === 'ascending' ? { column, direction: 'descending' } : undefined);
   }
-  function focusColumn(column: ColumnId) {
-    editor?.querySelector<HTMLButtonElement>(`[data-column-actions="${CSS.escape(column)}"]`)?.focus();
+  function focusColumn(column: ColumnId, filter = false) {
+    const attribute = filter ? 'data-column-filter' : 'data-column-actions';
+    editor?.querySelector<HTMLButtonElement>(`[${attribute}="${CSS.escape(column)}"]`)?.focus();
   }
   function openMenu(column: ColumnId) {
     setAddMenu(false);
@@ -107,32 +104,16 @@ function EditableTable(props: {
     if (edit({ kind: 'select', columns: ids })) requestAnimationFrame(() => focusColumn(column));
     setMenu(undefined);
   }
-  function openFilter(column: ColumnId, editing = false) {
-    const existing = editing ? props.filter : undefined;
-    setFilterDraft({ column, operator: existing?.operator ?? 'eq', value: existing?.value === undefined ? '' : String(existing.value), revision: props.revision, editing });
+  function openFilter(column: ColumnId) {
     setMenu(undefined);
-    queueMicrotask(() => filterGroup?.querySelector('select')?.focus());
+    props.openColumnFilter(column, output => {
+      if (output && output !== props.table) lastEdit = output;
+      requestAnimationFrame(() => focusColumn(column, true));
+    });
   }
-  const filterPreview = createMemo(() => {
-    const draft = filterDraft();
-    if (!draft) return undefined;
-    try {
-      if (draft.revision !== props.revision) throw new Error('The selected revision changed; reopen the filter.');
-      const input = draft.editing ? props.filterInput?.table : props.table;
-      const column = input?.columns.find(item => item.id === draft.column);
-      if (!input || !column) throw new Error('Filter input column is unavailable.');
-      const value = draft.operator === 'is-null' || draft.operator === 'not-null' ? undefined : parseTypedValue(draft.value, column.type);
-      const command = { kind: 'filter', column: column.id, operator: draft.operator, value } as const;
-      return { command, matches: applyTableCommand(input, command).rows.length, total: input.rows.length };
-    } catch (error) {
-      return { error: errorMessage(error, 'Invalid filter.') };
-    }
-  });
-  props.registerEditFilter(() => { if (props.filter) openFilter(props.filter.column, true); });
   function openAddMenu() {
     columnOpener = editor?.querySelector<HTMLButtonElement>('.add-column') ?? undefined;
     setMenu(undefined);
-    setFilterDraft(undefined);
     setColumnDraft(undefined);
     setAddMenu(true);
     queueMicrotask(() => addOptions?.querySelector('button')?.focus());
@@ -149,7 +130,6 @@ function EditableTable(props: {
     setColumnDraft({ kind, id: previous?.id ?? id() as ColumnId, label: previous?.label ?? '', type: 'text', currency: 'USD', left: previous?.left ?? numeric[0]?.id ?? '', right: previous?.right ?? numeric[1]?.id ?? numeric[0]?.id ?? '', operation: previous?.operation ?? 'add', revision: props.revision, editing });
     setAddMenu(false);
     setMenu(undefined);
-    setFilterDraft(undefined);
     queueMicrotask(() => columnName?.focus());
   }
   props.registerEditCalculation(() => {
@@ -165,7 +145,7 @@ function EditableTable(props: {
     let keyLabel = 'Group key';
     while (input.columns.some(column => column.label === keyLabel)) keyLabel += ' (group)';
     setGroupDraft({ keys: existing ? [...existing.keys] : [], keyColumn: existing?.keyColumn ?? id() as ColumnId, keyLabel: existing?.keyLabel ?? keyLabel, aggregates: existing ? existing.aggregates.map(item => ({ ...item })) : [{ id: id() as ColumnId, label: 'Count', operation: 'count' }], revision: props.revision, editing });
-    setMenu(undefined); setFilterDraft(undefined); setColumnDraft(undefined); setAddMenu(false);
+    setMenu(undefined); setColumnDraft(undefined); setAddMenu(false);
     queueMicrotask(() => groupArea?.querySelector<HTMLInputElement>('input[type=checkbox]')?.focus());
   }
   props.registerGroup(() => openGrouping());
@@ -218,7 +198,7 @@ function EditableTable(props: {
     <div class="table-toolbar"><h2>{props.table.label}</h2></div>
     <p class="muted">Key: {columns().get(props.table.keyColumn)?.label}.{props.table.grain === 'group' ? ' Grouped views are read-only.' : ' Paste a rectangular tab-separated range into a cell.'}</p>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openAdd={openAddMenu} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} removeRow={rowId => edit({ kind: 'remove-row', rowId })} edit={edit} report={props.report} before={beforeGrid} after={() => newRowButton} />
+      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} openAdd={openAddMenu} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} removeRow={rowId => edit({ kind: 'remove-row', rowId })} edit={edit} report={props.report} before={beforeGrid} after={() => newRowButton} />
     </Loading>
     <p role="status" aria-label="Table updates">{props.message}</p>
     <Show when={groupDraft()}>{draft => <div ref={groupArea} class="group-draft" role="group" aria-label="Group by configuration">
@@ -247,12 +227,10 @@ function EditableTable(props: {
     <Show when={menu()}>{columnId => <div ref={menuGroup} class="column-menu" role="group" aria-label={`Actions for ${columns().get(columnId())?.label}`}>
       <button disabled={columnIds().indexOf(columnId()) === 0} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) - 1)}>Move left</button>
       <button disabled={columnIds().indexOf(columnId()) === columnIds().length - 1} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) + 1)}>Move right</button>
-      <button onClick={() => openFilter(columnId())}>Filter column</button>
       <label>Column name <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
       <label>Type <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
       <Show when={columns().get(columnId())?.type === 'money'}><span>{(columns().get(columnId()) as { currency: string }).currency}</span></Show>
       <Show when={columnId() !== props.table.keyColumn}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}>Remove column</button></Show>
-      <Show when={props.filter?.column === columnId()}><button onClick={() => openFilter(columnId(), true)}>Edit filter</button></Show>
       <button onClick={() => { const column = columnId(); setMenu(undefined); focusColumn(column); }}>Close menu</button>
     </div>}</Show>
     <Show when={addMenu()}><div ref={addOptions} class="column-menu" role="group" aria-label="Add column options"><button onClick={() => openColumn('blank')}>Blank column</button><button onClick={() => openColumn('calculated')}>Calculated column</button><button onClick={cancelColumn}>Cancel</button></div></Show>
@@ -266,29 +244,6 @@ function EditableTable(props: {
       <p role="status" aria-label="Column preview">{(() => { const preview = columnPreview(); if (!preview?.command || !preview.column) return preview?.error; return `First five rows — ${preview.column.type}${preview.column.type === 'money' ? ` (${preview.column.currency})` : ''}: ${preview.values.map(value => value == null ? 'null' : String(value)).join(', ') || 'no rows'}${preview.warning ? `. ${preview.warning}` : ''}`; })()}</p>
       <button disabled={!columnPreview()?.command} onClick={() => { const command = columnPreview()?.command; if (!command) return; const result = props.edit(command, draft().editing ? draft().revision : undefined); if (result) { if (result !== props.table) lastEdit = result; setColumnDraft(undefined); } }}>Add column</button>
       <button onClick={cancelColumn}>Cancel column</button>
-    </div>}</Show>
-    <Show when={filterDraft()}>{draft => <div ref={filterGroup} class="filter-draft" role="group" aria-label="Filter condition">
-      <strong>Filter {columns().get(draft().column)?.label}</strong>
-      <label>Comparison <select value={draft().operator} onChange={event => setFilterDraft({ ...draft(), operator: event.currentTarget.value as Extract<TableCommand, { kind: 'filter' }>['operator'] })}>
-        <option value="eq">Equals</option><option value="ne">Does not equal</option>
-        <Show when={columns().get(draft().column)?.type !== 'boolean'}><option value="lt">Less than</option><option value="lte">At most</option><option value="gt">Greater than</option><option value="gte">At least</option></Show>
-        <option value="is-null">Is null</option><option value="not-null">Is not null</option>
-      </select></label>
-      <Show when={draft().operator !== 'is-null' && draft().operator !== 'not-null'}><label>Value <input value={draft().value} onInput={event => setFilterDraft({ ...draft(), value: event.currentTarget.value })} /></label></Show>
-      <p role="status" aria-label="Filter preview">{(() => {
-        const preview = filterPreview();
-        return preview?.command ? `${preview.matches} of ${preview.total} ${draft().editing ? 'original input' : 'input'} rows match.` : preview?.error;
-      })()}</p>
-      <button disabled={!filterPreview()?.command} onClick={() => {
-        const command = filterPreview()?.command;
-        if (!command) return;
-        const result = props.edit(command, draft().editing ? draft().revision : undefined);
-        if (result) {
-          if (result !== props.table) lastEdit = result;
-          setFilterDraft(undefined);
-          requestAnimationFrame(() => focusColumn(command.column));
-        }
-      }}>Apply filter</button><button onClick={() => { const column = draft().column; setFilterDraft(undefined); focusColumn(column); }}>Cancel filter</button>
     </div>}</Show>
     <Show when={props.sourceEditable} fallback={<Show when={props.table.grain !== 'group'}><p class="muted">Edit rows in the source lineage.</p></Show>}>
       <button ref={newRowButton} onClick={() => { setDraftRow({}); queueMicrotask(() => rowKeyInput?.focus()); }}>+ New row</button>
@@ -445,7 +400,7 @@ export default function TableEditor(props: Props) {
               <span>Historical preview. Current results use the latest committed revision.</span>
             </Show>
           </div>
-          <EditableTable registerGroup={props.registerGroup} registerEditGroup={props.registerEditGroup} registerEditFilter={props.registerEditFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} revision={selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} filter={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'filter' ? command : undefined; })()} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} filterInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
+          <EditableTable registerGroup={props.registerGroup} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} revision={selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
         </>;
       }}
     </For>

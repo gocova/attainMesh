@@ -1,6 +1,57 @@
 import { expect, test } from '@playwright/test';
 import { cell, editCell, pasteCells } from './grid-helpers';
 
+test('the column header opens the Inspector and applies a visible filter node', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 1000 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
+  const grid = page.locator('revo-grid');
+  for (const quota of ['501', '502', '503', '504', '505']) await editCell(grid, 1, 0, quota);
+
+  await expect(grid.locator('revogr-filter-panel')).toHaveCount(0);
+  const columnFilter = grid.getByRole('button', { name: 'Filter Quota' });
+  await columnFilter.click();
+  const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
+  await expect(form).toBeVisible();
+  await expect(form.getByLabel('Column').locator('option:checked')).toHaveText('Quota');
+  await expect(form).toContainText('Revision 6');
+  await expect(form.getByLabel('Comparison')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(columnFilter).toBeFocused();
+  await columnFilter.press('Enter');
+  await expect(form.getByLabel('Comparison')).toBeFocused();
+  await form.getByLabel('Comparison').selectOption('gt');
+  await form.getByLabel('Value').fill('600');
+  await expect(cell(grid, 0, 0)).toHaveText('001');
+  await form.getByRole('button', { name: 'Apply filter' }).click();
+
+  const canvas = page.getByRole('region', { name: 'Node editor' }).locator('.node-viewport');
+  const filter = canvas.getByRole('button', { name: 'Edit: filter revision 7 Input: revision 6' });
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas.getByRole('button', { name: /^Edit: filter revision/ })).toHaveCount(1);
+  await expect(page.getByRole('navigation', { name: 'Current path' }).getByRole('button', { name: 'Edit: filter' })).toHaveAttribute('aria-current', 'step');
+  await expect(cell(grid, 0, 0)).toHaveText('002');
+  await expect(columnFilter).toBeFocused();
+  await expect(columnFilter).toHaveAttribute('data-filtered', 'true');
+  await expect.poll(() => filter.evaluate(node => {
+    const viewport = node.closest('.node-viewport')!;
+    const view = viewport.getBoundingClientRect(), rect = node.getBoundingClientRect();
+    return rect.left >= view.left && rect.right <= view.left + viewport.clientWidth &&
+      rect.top >= view.top && rect.bottom <= view.top + viewport.clientHeight;
+  })).toBe(true);
+
+  await columnFilter.click();
+  await expect(form.getByLabel('Comparison')).toHaveValue('gt');
+  await expect(form.getByLabel('Value')).toHaveValue('600');
+  await form.getByLabel('Value').fill('500');
+  await expect(form.getByRole('status', { name: 'Filter preview' })).toContainText('2 of 2 original input rows match.');
+  await form.getByRole('button', { name: 'Apply filter' }).click();
+  await expect(canvas.getByRole('button', { name: 'Edit: filter revision 8 Input: revision 6' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cell(grid, 0, 0)).toHaveText('001');
+});
+
 test('column order and filters publish replayable branches', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
@@ -17,8 +68,8 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await expect(cell(grid, 0, 0)).toHaveText('0'); await expect(cell(grid, 1, 0)).toHaveText('001');
   await expect(page.getByText('Edit rows in the source lineage.')).toBeVisible();
   await expect(page.getByRole('button', { name: '+ New row' })).toHaveCount(0);
-  await grid.getByRole('button', { name: 'Actions Amount' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  const form = page.getByRole('group', { name: 'Filter condition' });
+  await grid.getByRole('button', { name: 'Filter Amount' }).click();
+  const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
   await form.getByLabel('Value').fill('bad');
   await expect(form.getByRole('button', { name: 'Apply filter' })).toBeDisabled();
   await expect(form.getByRole('status', { name: 'Filter preview' })).toContainText('finite');
@@ -26,11 +77,10 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await form.getByLabel('Comparison').selectOption('gt'); await form.getByLabel('Value').fill('5'); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(path.getByRole('button', { name: 'Edit: filter' })).toHaveAttribute('aria-current', 'step');
   await expect(cell(grid, 1, 0)).toHaveText('002'); await expect(cell(grid, 1, 1)).toHaveText('003');
-  await page.getByRole('button', { name: 'Edit selected filter' }).click(); await form.getByRole('button', { name: 'Apply filter' }).click();
+  await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: filter revision/ })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Edit selected filter' }).click(); await form.getByLabel('Value').fill('0'); await form.getByRole('button', { name: 'Apply filter' }).click();
+  await form.getByLabel('Value').fill('0'); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 1, 0)).toHaveText('002');
-  await page.getByRole('button', { name: 'Edit selected filter' }).click();
   await form.getByLabel('Comparison').selectOption('gte');
   await expect(form.getByRole('status', { name: 'Filter preview' })).toHaveText('3 of 3 original input rows match.');
   await expect(cell(grid, 1, 0)).toHaveText('002');
@@ -39,7 +89,6 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: filter revision/ })).toHaveCount(3);
   await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: filter revision/ }).first().click();
   await expect(cell(grid, 1, 0)).toHaveText('002');
-  await page.getByRole('button', { name: 'Edit selected filter' }).click();
   await form.getByLabel('Value').fill('12');
   await path.getByRole('button', { name: 'Edit: select' }).click();
   await expect(form).toHaveCount(0);
@@ -65,19 +114,19 @@ test('drag and typed predicates preserve source order and null semantics', async
   await expect(path.getByRole('button', { name: 'Edit: select' })).toBeVisible();
   await expect(cell(grid, 1, 2)).toHaveText('x');
   await grid.getByRole('button', { name: 'Sort ID' }).click();
-  await grid.getByRole('button', { name: 'Actions Text' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  const form = page.getByRole('group', { name: 'Filter condition' });
+  await grid.getByRole('button', { name: 'Filter Text' }).click();
+  const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
   await form.getByLabel('Comparison').selectOption('is-null'); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('002'); await expect(cell(grid, 0, 1)).toHaveCount(0);
   await expect(grid.getByRole('button', { name: 'Sort Text' })).toContainText('is-null');
-  await page.getByRole('button', { name: 'Edit selected filter' }).click(); await form.getByLabel('Comparison').selectOption('eq'); await form.getByLabel('Value').fill(''); await form.getByRole('button', { name: 'Apply filter' }).click();
+  await form.getByLabel('Comparison').selectOption('eq'); await form.getByLabel('Value').fill(''); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('001');
-  await page.getByRole('button', { name: 'Edit selected filter' }).click(); await form.getByLabel('Value').fill('absent'); await form.getByRole('button', { name: 'Apply filter' }).click();
+  await form.getByLabel('Value').fill('absent'); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(grid.getByRole('gridcell')).toHaveCount(0); await expect(grid.getByRole('button', { name: 'Sort Text' })).toBeVisible();
   await path.getByRole('button', { name: 'Edit: select' }).click();
   await grid.getByRole('button', { name: 'Sort ID' }).click(); await grid.getByRole('button', { name: 'Sort ID' }).click();
-  await grid.getByRole('button', { name: 'Actions Flag' }).click(); await page.getByRole('button', { name: 'Filter column' }).click();
-  await form.getByLabel('Value').fill('true'); await form.getByRole('button', { name: 'Apply filter' }).click();
+  await grid.getByRole('button', { name: 'Filter Flag' }).click();
+  await form.getByLabel('Value').selectOption('true'); await form.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('003'); await expect(cell(grid, 0, 1)).toHaveText('002');
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export CSV' }).click();
   const data = Buffer.concat(await (await (await download).createReadStream()).toArray()).toString();

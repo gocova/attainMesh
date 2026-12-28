@@ -6,7 +6,7 @@ export const tableCommandDrafts = {
   'table.add-row': { kind: 'add-row', key: '', rowId: '' },
   'table.remove-row': { kind: 'remove-row', rowId: '' },
   'table.select': { kind: 'select', columns: [] },
-  'table.filter': { kind: 'filter', column: '', operator: 'eq', value: '' },
+  'table.filter': { kind: 'filter', column: '', operator: 'eq' as const, value: '' },
   'table.add-column': { kind: 'add-column', id: '', label: '', type: 'text' },
   'table.calculate-column': { kind: 'calculate-column', id: '', label: '', left: '', right: '', operation: 'add' },
   'table.rename-column': { kind: 'rename-column', id: '', label: '' },

@@ -38,6 +38,10 @@ test('operator toolbar covers the registry and configures an executable graph', 
   for (const operator of operatorCatalog.filter(item => item.operation !== 'table.group-by')) {
     await toolbar.getByRole('button', { name: 'Add ' + operator.label.toLowerCase(), exact: true }).click();
     await expect(graph.getByRole('button', { pressed: true })).toContainText(operator.label);
+    if (operator.operation === 'table.filter') {
+      await expect(page.getByRole('region', { name: 'Filter settings' })).toBeVisible();
+      continue;
+    }
     const settings = operator.operation.startsWith('table.') &&
       !['table.source', 'table.lookup', 'table.view', 'table.column'].includes(operator.operation)
       ? page.getByRole('region', { name: 'Table operator settings' }) : inspector;
@@ -99,24 +103,26 @@ test('filter toolbar applies and revises the table lineage without changing the 
   await page.getByRole('button', { name: 'View table' }).click();
   const graph = page.getByRole('region', { name: 'Node editor' });
   const grid = page.locator('revo-grid');
-  const settings = page.getByRole('region', { name: 'Table operator settings' });
-  const parameters = settings.getByLabel('Table parameters (JSON)');
-  const apply = settings.getByRole('button', { name: 'Apply table operator' });
+  const settings = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
+  const comparison = settings.getByLabel('Comparison');
+  const apply = settings.getByRole('button', { name: 'Apply filter' });
   await graph.getByRole('button', { name: 'Add filter', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Current path' }).locator('[aria-current="step"]')).toHaveText('Filter');
-  await apply.click();
-  await expect(settings.getByRole('status')).toContainText('Filter column not found');
+  await expect(apply).toBeDisabled();
+  await expect(settings.getByRole('status')).toContainText('Choose a column');
   await expect(graph.getByRole('button', { name: /Edit: filter revision/ })).toHaveCount(0);
   await expect(cell(grid, 0, 0)).toHaveText('001');
-  await parameters.fill('{"kind":"filter","column":"quota","operator":"gt","value":600}');
+  await settings.getByLabel('Column').selectOption('quota');
+  await comparison.selectOption('gt');
+  await settings.getByLabel('Value').fill('600');
   await apply.click();
   await expect(graph.getByRole('button', { name: /Edit: filter revision 2.*Input: revision 1/, pressed: true })).toBeVisible();
   await expect(cell(grid, 0, 0)).toHaveText('002');
-  await parameters.fill('{"kind":"filter","column":"quota","operator":"lt","value":600}');
+  await comparison.selectOption('lt');
   await apply.click();
   await expect(graph.getByRole('button', { name: /Edit: filter revision 3.*Input: revision 1/, pressed: true })).toBeVisible();
   await expect(cell(grid, 0, 0)).toHaveText('001');
   await graph.getByRole('button', { name: /Edit: filter revision 2/ }).click();
   await expect(cell(grid, 0, 0)).toHaveText('002');
-  await expect(parameters).toHaveValue(/"gt"/);
+  await expect(comparison).toHaveValue('gt');
 });
