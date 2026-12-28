@@ -3,8 +3,8 @@ import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
 
 async function setup(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'data.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,A,B,R\n001,10,2,0.5\n002,0,0,0\n003,,4,\n') });
   await page.getByLabel('Type for A').selectOption('money'); await page.getByLabel('Type for B').selectOption('money'); await page.getByLabel('Type for R').selectOption('ratio');
   await page.getByRole('button', { name: 'Import table' }).click();
@@ -73,8 +73,8 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
 });
 
 test('validates all rows while limiting displayed preview', async ({ page }) => {
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'large-value.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,A,R\n001,1,2\n002,1,2\n003,1,2\n004,1,2\n005,1,2\n006,1e308,2\n') });
   await page.getByLabel('Type for A').selectOption('money'); await page.getByLabel('Type for R').selectOption('ratio'); await page.getByRole('button', { name: 'Import table' }).click();
   await page.locator('revo-grid').getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();

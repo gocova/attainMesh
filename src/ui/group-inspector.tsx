@@ -14,7 +14,11 @@ export default function GroupInspector(props: {
   const configuredCommand = createMemo(() => props.command);
   const [keys, setKeys] = createSignal<readonly ColumnId[]>(() => configuredCommand()?.keys ?? []);
   const keyColumn = createMemo(() => configuredCommand()?.keyColumn ?? crypto.randomUUID() as ColumnId);
-  const [keyLabel, setKeyLabel] = createSignal(() => configuredCommand()?.keyLabel ?? 'Group key');
+  const [keyLabel, setKeyLabel] = createSignal(() => {
+    let label = configuredCommand()?.keyLabel ?? 'Group key';
+    while (!configuredCommand() && props.input.columns.some(column => column.label === label)) label += ' (group)';
+    return label;
+  });
   const [aggregates, setAggregates] = createSignal<readonly Aggregate[]>(() => configuredCommand()?.aggregates ?? [
     { id: crypto.randomUUID() as ColumnId, label: 'Count', operation: 'count' },
   ]);
@@ -25,6 +29,14 @@ export default function GroupInspector(props: {
     try { return { command, table: applyTableCommand(props.input, command) }; }
     catch (cause) { return { error: cause instanceof Error ? cause.message : 'Invalid grouping.' }; }
   });
+  const previewText = () => {
+    const { table, error } = preview();
+    if (!table) return error;
+    const columns = table.columns.slice(1);
+    const rows = table.rows.slice(0, 5).map(row =>
+      `[${columns.map(column => JSON.stringify(row.cells[column.id] ?? null)).join(', ')}]`);
+    return `${table.rows.length} group(s). First five rows: ${rows.join(' ') || 'none'}`;
+  };
   function update(id: ColumnId, change: Partial<Aggregate>) {
     setAggregates(current => current.map(item => item.id === id ? { ...item, ...change } : item));
   }
@@ -52,7 +64,7 @@ export default function GroupInspector(props: {
       <button aria-label={`Remove aggregation ${index() + 1}`} onClick={() => setAggregates(current => current.filter(item => item.id !== id))}>Remove</button>
     </div>; }}</For>
     <button onClick={() => setAggregates(current => [...current, { id: crypto.randomUUID() as ColumnId, label: '', operation: 'count' }])}>Add aggregation</button>
-    <p role="status" aria-label="Inspector grouping preview">{preview().table ? `${preview().table!.rows.length} group(s)` : preview().error}</p>
+    <p role="status" aria-label="Inspector grouping preview">{previewText()}</p>
     <p aria-live="polite">{message()}</p>
     <button disabled={!preview().table} onClick={() => {
       const command = preview().command;

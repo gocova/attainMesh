@@ -3,14 +3,14 @@ import { cell, editCell, pasteCells } from './grid-helpers';
 
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'groups.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Team,Zone,Amount,Factor\n001,a|b,c,10,0.5\n002,a,b|c,20,0.5\n003,"",x,0,1\n004,,x,,1\n005,,x,,1\n006,a|b,c,0,1\n') });
   await page.getByLabel('Type for Amount').selectOption('money'); await page.getByLabel('Type for Factor').selectOption('ratio'); await page.getByRole('button', { name: 'Import table' }).click();
   return page.locator('revo-grid');
 }
 async function aggregate(page: Page, index: number, name: string, operation: 'sum' | 'average', column: string) {
-  const form = page.getByRole('group', { name: 'Group by configuration' });
+  const form = page.getByRole('region', { name: 'Group by settings' });
   await form.getByRole('button', { name: 'Add aggregation' }).click();
   await form.getByLabel(`Aggregation name ${index}`).fill(name);
   await form.getByLabel(`Aggregation function ${index}`).selectOption(operation);
@@ -20,27 +20,26 @@ async function aggregate(page: Page, index: number, name: string, operation: 'su
 test('group preview, export, read-only descendants and sibling revision', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const grid = await setup(page), path = page.getByRole('navigation', { name: 'Current path' });
-  const openGroup = page.getByRole('button', { name: 'Group by', exact: true });
+  const openGroup = page.getByRole('button', { name: 'Add group by', exact: true });
   await openGroup.click();
-  const form = page.getByRole('group', { name: 'Group by configuration' });
-  await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('grouping');
-  await form.getByLabel('Team', { exact: true }).check(); await form.getByRole('button', { name: 'Cancel grouping' }).click();
-  await expect(openGroup).toBeFocused(); await expect(path.getByRole('button')).toHaveCount(1);
+  const form = page.getByRole('region', { name: 'Group by settings' });
+  await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('grouping');
+  await form.getByLabel('Team', { exact: true }).check(); await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(path.getByRole('button')).toHaveCount(1);
   await openGroup.click();
   await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check();
-  await aggregate(page, 2, 'Team', 'sum', 'Amount'); await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('unique');
+  await aggregate(page, 2, 'Team', 'sum', 'Amount'); await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('unique');
   await expect(form.getByRole('button', { name: 'Apply grouping' })).toBeDisabled();
-  await expect(path.getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /Edit: group-by revision/ })).toHaveCount(0);
   await form.getByLabel('Aggregation name 2').fill('Total'); await aggregate(page, 3, 'Mean', 'sum', 'Factor');
   await form.getByLabel('Aggregation function 3').selectOption('average');
   await expect(form.getByLabel('Aggregation input 3').locator('option:checked')).toHaveText('Factor');
   await form.getByLabel('Aggregation input 3').selectOption({ label: 'Amount' });
-  await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('4 group(s)');
-  await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('["a|b", "c", 2, 10, 5]');
+  await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('4 group(s)');
+  await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('["a|b", "c", 2, 10, 5]');
   await form.getByRole('button', { name: 'Apply grouping' }).click();
-  await expect(openGroup).toBeFocused();
   await expect(path.getByRole('button', { name: 'Edit: group-by' })).toHaveAttribute('aria-current', 'step');
-  await expect(page.getByText('Key: Group key. Grouped views are read-only.')).toBeVisible();
+  await expect(page.getByText('Read-only', { exact: true })).toBeVisible();
   await expect(cell(grid, 1, 0)).toHaveText('a|b'); await expect(cell(grid, 3, 0)).toHaveText('2'); await expect(cell(grid, 4, 0)).toHaveText('10'); await expect(cell(grid, 5, 0)).toHaveText('5');
   await expect(cell(grid, 1, 2)).toHaveText(''); await expect(cell(grid, 1, 3)).toHaveText('');
   await grid.getByRole('button', { name: 'Sort Total' }).click(); await grid.getByRole('button', { name: 'Sort Total' }).click();
@@ -63,16 +62,17 @@ test('group preview, export, read-only descendants and sibling revision', async 
   const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Value').fill('a'); await filter.getByRole('button', { name: 'Apply filter' }).click();
   await expect(cell(grid, 2, 0)).toHaveText('a'); await pasteCells(page, grid, 2, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await path.getByRole('button', { name: 'Edit: group-by' }).click();
+  const editForm = page.getByRole('group', { name: 'Group by configuration' });
   const editGroup = page.getByRole('button', { name: 'Edit selected grouping' });
   const nodes = page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: group-by revision/ });
   await editGroup.click();
-  await expect(form.getByLabel('Aggregation input 3').locator('option:checked')).toHaveText('Amount');
-  await form.getByRole('button', { name: 'Apply grouping' }).click();
+  await expect(editForm.getByLabel('Aggregation input 3').locator('option:checked')).toHaveText('Amount');
+  await editForm.getByRole('button', { name: 'Apply grouping' }).click();
   await expect(editGroup).toBeFocused(); await expect(nodes).toHaveCount(1);
   await editGroup.click();
-  await form.getByLabel('Zone', { exact: true }).uncheck();
-  await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('4 group(s)');
-  await form.getByRole('button', { name: 'Apply grouping' }).click();
+  await editForm.getByLabel('Zone', { exact: true }).uncheck();
+  await expect(editForm.getByRole('status', { name: 'Grouping preview' })).toContainText('4 group(s)');
+  await editForm.getByRole('button', { name: 'Apply grouping' }).click();
   await expect(nodes).toHaveCount(2); await nodes.first().click(); await expect(cell(grid, 2, 0)).toHaveText('c');
 });
 
@@ -88,13 +88,12 @@ test('integrated source, filter, calculation and grouping share revisions', asyn
   const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Comparison').selectOption('not-null'); await filter.getByRole('button', { name: 'Apply filter' }).click();
   await grid.getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
   const calc = page.getByRole('group', { name: 'Calculated column' }); await calc.getByLabel('New column name').fill('Weighted'); await calc.getByLabel('Left input').selectOption({ label: 'Amount' }); await calc.getByLabel('Right input').selectOption({ label: 'Factor' }); await calc.getByLabel('Operation').selectOption('multiply'); await calc.getByRole('button', { name: 'Add column' }).click();
-  await page.getByRole('button', { name: 'Group by', exact: true }).click();
-  const form = page.getByRole('group', { name: 'Group by configuration' }); await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check(); await aggregate(page, 2, 'Weighted sum', 'sum', 'Weighted'); await aggregate(page, 3, 'Amount mean', 'average', 'Amount');
-  await expect(form.getByRole('status', { name: 'Grouping preview' })).toContainText('["a|b", "c", 3, 11, 5.666666666666667] ["a", "b|c", 1, 10, 20] ["", "x", 1, 0, 0]');
+  await page.getByRole('button', { name: 'Add group by', exact: true }).click();
+  const form = page.getByRole('region', { name: 'Group by settings' }); await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check(); await aggregate(page, 2, 'Weighted sum', 'sum', 'Weighted'); await aggregate(page, 3, 'Amount mean', 'average', 'Amount');
+  await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('["a|b", "c", 3, 11, 5.666666666666667] ["a", "b|c", 1, 10, 20] ["", "x", 1, 0, 0]');
   await form.getByRole('button', { name: 'Apply grouping' }).click();
   await expect(cell(grid, 1, 0)).toHaveText('a|b'); await expect(cell(grid, 3, 0)).toHaveText('3'); await expect(cell(grid, 4, 0)).toHaveText('11');
   await expect(path.getByRole('button')).toHaveCount(7);
-  const dock = page.getByRole('region', { name: 'Results and diagnostics' }); await dock.getByRole('button', { name: 'Expand' }).click(); await dock.getByRole('button', { name: 'Collapse' }).click();
   await expect(path.getByRole('button', { name: 'Edit: group-by' })).toHaveAttribute('aria-current', 'step');
   await expect(page.locator('#workspace-node-body')).toBeVisible(); await expect(page.locator('#workspace-table-body')).toBeVisible();
   await path.getByRole('button', { name: 'Source' }).click(); await expect(cell(grid, 3, 0)).toHaveText('10');

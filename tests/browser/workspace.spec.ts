@@ -5,8 +5,8 @@ import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
 test('stacked workspace keeps path, revisions and pane controls in sync', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n001,100\n002,200\n') });
   await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import table' }).click();
   const path = page.getByRole('navigation', { name: 'Current path' });
@@ -30,19 +30,19 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await expect(cell(sheet, 1, 0)).toHaveText('10');
   await expect(cell(sheet, 1, 1)).toHaveText('20');
   await addBlankColumn(page, 'Note');
-  await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
+  await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('.lineage-canvas > svg path')).toHaveCount(2);
   await expect(path.getByRole('button', { name: 'Edit: add-column' })).toHaveAttribute('aria-current', 'step');
   await expect(editor.getByRole('button', { name: /Edit: add-column revision 3 Input: revision 2/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(sheet.getByRole('columnheader', { name: 'Note' })).toBeVisible();
   await editCell(sheet, 1, 0, 'bad');
   await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('finite');
-  await page.getByRole('button', { name: 'Sort ID' }).click(); await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
-  await editor.getByRole('button', { name: /^Source revision/ }).click(); await expect(cell(sheet, 1, 0)).toHaveText('100');
+  await page.getByRole('button', { name: 'Sort ID' }).click(); await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('.lineage-canvas > svg path')).toHaveCount(2);
+  await editor.getByRole('button', { name: /^Source revision .* roster$/ }).click(); await expect(cell(sheet, 1, 0)).toHaveText('100');
   await expect(path.getByRole('button')).toHaveCount(3); await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
   await path.getByRole('button', { name: 'Edit: range' }).click(); await expect(cell(sheet, 1, 0)).toHaveText('10');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(cell(sheet, 1, 0)).toHaveText('10');
-  await editor.getByRole('button', { name: /^Source revision/ }).click(); await editCell(sheet, 1, 0, '33');
+  await editor.getByRole('button', { name: /^Source revision .* roster$/ }).click(); await editCell(sheet, 1, 0, '33');
   await expect(editor.getByRole('button', { name: /Edit: range/ })).toHaveCount(2); await expect(path.getByRole('button')).toHaveCount(2);
   await expect(cell(sheet, 1, 0)).toHaveText('33');
   await expect(editor.getByRole('button', { name: /Edit: range revision 4 Input: revision 1/ })).toHaveAttribute('aria-pressed', 'true');
@@ -50,14 +50,14 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   async function expectPanes(nodeOpen: boolean, tableOpen: boolean) {
     await expect(path).toBeVisible();
     await expect(editor.getByRole('heading', { name: 'Node editor' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Table editor' }).getByRole('heading', { name: 'Table editor' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Table editor' }).getByRole('heading', { name: 'roster' })).toBeVisible();
     if (nodeOpen) await expect(canvas).toBeVisible(); else await expect(canvas).toBeHidden();
     if (tableOpen) await expect(grid).toBeVisible(); else await expect(grid).toBeHidden();
   }
   await page.getByRole('button', { name: 'Maximize node editor' }).click(); await expectPanes(true, false);
   await page.getByRole('button', { name: 'Restore node editor' }).click(); await expectPanes(true, true);
   await page.getByRole('button', { name: 'Maximize node editor' }).click(); await expectPanes(true, false);
-  await editor.getByRole('button', { name: /^Source revision/ }).click(); await expectPanes(true, true);
+  await editor.getByRole('button', { name: /^Source revision .* roster$/ }).click(); await expectPanes(true, true);
   await page.getByRole('button', { name: 'Minimize node editor' }).click(); await expectPanes(false, true);
   await page.getByRole('button', { name: 'Minimize table editor' }).click(); await expectPanes(true, false);
   await page.getByRole('button', { name: 'Restore table editor' }).click(); await expectPanes(true, true);
@@ -81,13 +81,18 @@ test('imports from program selection and restores each table selection', async (
   await expect(tableEditor.getByText(/No materialized table output/)).toBeVisible();
   await expect(tableEditor.locator('revo-grid')).toHaveCount(0);
   await tableEditor.getByRole('button', { name: 'Import CSV' }).click();
-  await tableEditor.getByLabel('Choose CSV').setInputFiles({
+  const dialog = page.getByRole('dialog', { name: 'Import CSV' });
+  await dialog.getByLabel('Choose CSV').setInputFiles({
     name: 'reversed.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota\n002,200\n001,100\n'),
   });
-  await tableEditor.getByLabel('Type for Quota').selectOption('money');
-  await expect(tableEditor.getByLabel('Type for Quota')).toHaveValue('money');
-  await tableEditor.getByRole('button', { name: 'Import table' }).click();
+  await dialog.getByLabel('Type for Quota').selectOption('money');
+  await expect(dialog.getByLabel('Type for Quota')).toHaveValue('money');
+  await dialog.getByRole('button', { name: 'Import table' }).click();
   await expect(tableEditor.getByRole('region', { name: 'reversed' })).toBeVisible();
+  const sampleSource = nodeEditor.getByRole('button', { name: /^Source revision 1 .* Sample sources$/ });
+  const importedSource = nodeEditor.getByRole('button', { name: /^Source revision 1 .* reversed$/ });
+  await expect(sampleSource).toBeVisible();
+  await expect(importedSource).toHaveAttribute('aria-pressed', 'true');
   const sheet = tableEditor.locator('revo-grid');
   await expect(cell(sheet, 0, 0)).toHaveText('002');
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
@@ -121,12 +126,31 @@ test('imports from program selection and restores each table selection', async (
   await expect(cell(sheet, 1, 1)).toHaveText('100');
   await expect(path.getByRole('button', { name: 'Source' })).toHaveAttribute('aria-current', 'step');
   await expect(path.getByRole('button', { name: 'Edit: range' })).toHaveCount(2);
+
+  const importedEdit = nodeEditor.getByRole('button', { name: /^Edit: range revision 3 .* reversed$/ });
+  const importedPosition = await importedEdit.evaluate(node => (node as HTMLElement).style.top);
+  await tableEditor.getByRole('button', { name: 'New table', exact: true }).click();
+  const blankSource = nodeEditor.getByRole('button', { name: /^Source revision 1 .* Table 1$/ });
+  await expect(blankSource).toHaveAttribute('aria-pressed', 'true');
+  await expect(sampleSource).toBeVisible();
+  await expect(importedSource).toBeVisible();
+  await expect(importedEdit).toHaveCSS('top', importedPosition);
+  await expect(nodeEditor.locator('.lineage-canvas > svg path')).toHaveCount(2);
+
+  await importedEdit.click();
+  await expect(tableEditor.getByRole('heading', { name: 'reversed' })).toBeVisible();
+  await expect(importedEdit).toHaveAttribute('aria-pressed', 'true');
+  await expect(cell(sheet, 0, 1)).toHaveText('009');
+  await sampleSource.click();
+  await expect(cell(sheet, 1, 0)).toHaveText('500');
+  await blankSource.click();
+  await expect(tableEditor.getByRole('heading', { name: 'Table 1' })).toBeVisible();
 });
 
 test('editors fill the viewport and the divider resizes them', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.getByRole('button', { name: 'Open workspace' }).click();
   const node = page.getByRole('region', { name: 'Node editor' });
   const table = page.getByRole('region', { name: 'Table editor' });
   const divider = page.getByRole('separator', { name: 'Resize editors' });

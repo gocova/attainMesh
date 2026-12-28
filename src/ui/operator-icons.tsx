@@ -12,9 +12,20 @@ export function OperatorIcon(props: { operation: string }) {
   }</Show>;
 }
 
-export function OperatorToolbar(props: { enabled: boolean; create: (operation: string) => void }) {
+export function WorkspaceIcon(props: { name: 'new-table' | 'import-csv' | 'export-csv' | 'import-project' | 'key' }) {
+  return <svg class="operator-icon" viewBox="0 0 24 24" aria-hidden="true">
+    <use href={operatorSymbol(props.name)} />
+  </svg>;
+}
+
+export function OperatorToolbar(props: { enabled: boolean; newTable: () => void; create: (operation: string) => void }) {
   return <aside class="operator-rail" aria-label="Operator palette">
     <div class="operator-toolbar" role="toolbar" aria-label="Operators" aria-orientation="vertical">
+      <div class="operator-group" role="group" aria-label="Tables">
+        <div class="operator-buttons"><button aria-label="New table" title="New table" onClick={props.newTable}>
+          <WorkspaceIcon name="new-table" />
+        </button></div>
+      </div>
       <For each={operatorGroups}>{group =>
         <div class="operator-group" role="group" aria-label={group.label}>
           <span class="operator-group-label" aria-hidden="true">{group.label}</span>

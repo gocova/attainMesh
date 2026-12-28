@@ -60,3 +60,15 @@ test('row and column operations validate atomically and preserve identities', ()
   const draft = { revision: 1, diagnostics: [], project: { id: 'p', label: 'P', tables: [table], programs: [], scenarios: [], policies: [] } };
   assert.equal(replaceTable(draft, table).revision, 2);
 });
+
+test('automatic row identities survive edits to duplicate or blank CSV IDs', () => {
+  const csv = parseCsv('ID,Quota,Note\n001,5,a\n001,6,b\n,7,c\n');
+  const identities = ['row-a', 'row-b', 'row-c'];
+  const table = importCsv(csv, map, () => identities.shift(), 'table', ['id', 'quota', 'note']);
+  assert.equal(table.keyColumn, undefined);
+  const edited = applyTableCommand(table, { kind: 'range', row: 0, column: 0, values: [[null], ['003']] });
+  const added = applyTableCommand(edited, { kind: 'add-row', rowId: 'row-d' });
+  const result = applyTableCommand(added, { kind: 'remove-row', rowId: 'row-b' });
+  assert.deepEqual(result.rows.map(row => row.key), ['row-a', 'row-c', 'row-d']);
+  assert.equal(exportCsv(result), '"ID","Quota","Note"\r\n,5,"a"\r\n,7,"c"\r\n,,\r\n');
+});

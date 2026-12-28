@@ -35,8 +35,8 @@ test('operator toolbar covers the registry and configures an executable graph', 
   const toolbar = page.getByRole('toolbar', { name: 'Operators' });
   const inspector = page.getByRole('region', { name: 'Operator settings' });
   expect(operatorCatalog.map(item => item.operation).sort()).toEqual([...unifiedOperators.keys()].sort());
-  await expect(toolbar.getByRole('button')).toHaveCount(unifiedOperators.size);
-  await expect(toolbar.getByRole('group')).toHaveCount(5);
+  await expect(toolbar.getByRole('button', { name: /^Add / })).toHaveCount(unifiedOperators.size);
+  await expect(toolbar.getByRole('group')).toHaveCount(6);
   await expect(toolbar.getByRole('group', { name: 'Rows and columns' }).getByRole('button', { name: 'Add filter' }).locator('use')).toHaveAttribute('href', /#table\.filter$/);
   await expect.poll(() => toolbar.getByRole('button', { name: 'Add filter' }).locator('use').evaluate(icon => (icon as SVGGraphicsElement).getBBox().width)).toBeGreaterThan(0);
   for (const operator of operatorCatalog.filter(item => item.operation !== 'table.group-by')) {

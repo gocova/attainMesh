@@ -3,7 +3,7 @@ import { cell, editCell, pasteCells } from './grid-helpers';
 
 test('column sorting and source-row drafts preserve lineage and identities', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
   await page.getByRole('button', { name: 'Import CSV', exact: true }).last().click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'rows.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Amount,Flag,Note\n002,-3,true,\n001,0,false,""\n003,0,true,a\n004,,false,b\n') });
   await page.getByLabel('Type for Amount').selectOption('money'); await page.getByLabel('Type for Flag').selectOption('boolean');
@@ -29,18 +29,15 @@ test('column sorting and source-row drafts preserve lineage and identities', asy
   await path.getByRole('button', { name: 'Edit: range' }).last().click();
   await page.getByRole('button', { name: 'New row' }).click();
   await expect(page.getByLabel('New row ID')).toBeFocused();
-  await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('nonempty');
-  await page.getByLabel('New row ID').fill('002'); await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Duplicate');
   await page.getByLabel('New row ID').fill('005'); await page.getByLabel('New row Amount').fill('bad'); await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('finite');
   await page.getByLabel('New row Amount').fill('12.5'); await page.getByLabel('New row Flag').fill('true'); await page.getByRole('button', { name: 'Save row' }).click();
   await expect(path.getByRole('button')).toHaveCount(4);
   await amount.click(); await amount.click();
   await expect(cell(grid, 0, 0)).toHaveText('005');
-  await grid.getByRole('button', { name: 'Remove row 005' }).click(); await expect(path.getByRole('button')).toHaveCount(5);
-  await expect(grid.getByRole('button', { name: 'Remove row 005' })).toHaveCount(0);
-  await expect(grid.getByRole('button', { name: 'Remove row 002' })).toBeVisible();
+  await grid.getByRole('button', { name: 'Remove row 1', exact: true }).click(); await expect(path.getByRole('button')).toHaveCount(5);
+  await expect(cell(grid, 0, 0)).toHaveText('002');
   await path.getByRole('button', { name: 'Edit: add-row', exact: true }).click();
-  await expect(grid.getByRole('button', { name: 'Remove row 005' })).toBeVisible();
+  await expect(cell(grid, 0, 4)).toHaveText('005');
   await grid.getByRole('button', { name: 'Sort Flag' }).click();
   await grid.getByRole('button', { name: 'Actions Flag' }).click(); await page.getByRole('button', { name: 'Remove column Flag' }).click();
   await pasteCells(page, grid, 1, 0, '6\n7');

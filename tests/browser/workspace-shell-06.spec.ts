@@ -1,16 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { cell } from './grid-helpers';
 
-test('empty-state CSV import selects and exports exactly one source locally', async ({ page }) => {
+test('home CSV import selects and exports exactly one source locally', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', request => requests.push(request.url()));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open table workspace' }).click();
-  const emptyImport = page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' });
-  await emptyImport.click();
+  await expect(page.getByRole('button', { name: 'Import project…' })).toBeDisabled();
+  const homeImport = page.getByRole('button', { name: 'Import CSV' });
+  await homeImport.click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(homeImport).toBeFocused();
+  await homeImport.click();
   const dialog = page.getByRole('dialog', { name: 'Import CSV' });
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota,Note\n001,100,""\n002,200,\n') });
+  await dialog.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Quota,Note\n001,100,""\n001,200,\n,300,x\n') });
   await dialog.getByLabel('Type for Quota').selectOption('money');
   await dialog.getByRole('button', { name: 'Import table' }).click();
   await expect(dialog).toBeHidden();
@@ -21,12 +24,6 @@ test('empty-state CSV import selects and exports exactly one source locally', as
   await expect(page.getByLabel('Active table').getByRole('option')).toHaveText(['roster']);
   const source = page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /^Source revision/ });
   await expect(source).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Import CSV' }).click();
-  await dialog.getByLabel('Choose CSV').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from('ID\na\na\n') });
-  await dialog.getByRole('button', { name: 'Import table' }).click();
-  await expect(dialog).toContainText('Duplicate keys');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(cell(grid, 0, 0)).toHaveText('001');
   await page.getByRole('button', { name: 'Expand project tree' }).click();
   const tree = page.getByRole('complementary', { name: 'Project tree' });
   await expect(tree.getByRole('group', { name: 'Data tables' }).getByRole('button')).toHaveText(['roster']);
@@ -34,7 +31,7 @@ test('empty-state CSV import selects and exports exactly one source locally', as
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();
   const csv = Buffer.concat(await (await (await downloading).createReadStream()).toArray()).toString();
-  expect(csv).toBe('"ID","Quota","Note"\r\n"001",100,""\r\n"002",200,\r\n');
+  expect(csv).toBe('"ID","Quota","Note"\r\n"001",100,""\r\n"001",200,\r\n,300,"x"\r\n');
   expect(requests.every(url => new URL(url).origin === new URL(page.url()).origin)).toBe(true);
 });
 
@@ -51,10 +48,9 @@ test('import dialog traps focus and ignores replaced or cancelled file reads', a
     };
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.getByRole('button', { name: 'Open workspace' }).click();
   const trigger = page.getByRole('region', { name: 'Table editor' }).locator('header').getByRole('button', { name: 'Import CSV' });
   await trigger.focus();
-  await expect(page.getByRole('tooltip', { name: 'Import CSV' })).toBeVisible();
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: 'Import CSV' });
   const file = dialog.getByLabel('Choose CSV');
@@ -70,21 +66,21 @@ test('import dialog traps focus and ignores replaced or cancelled file reads', a
   await file.setInputFiles({ name: 'slow-old.csv', mimeType: 'text/csv', buffer: Buffer.from('Old\nstale\n') });
   await page.waitForFunction(() => typeof (window as unknown as { releaseCsv?: () => void }).releaseCsv === 'function');
   await file.setInputFiles({ name: 'new.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Value\n001,ok\n') });
-  await expect(dialog.getByLabel('Key ID')).toBeVisible();
+  await expect(dialog.getByLabel('Type for ID')).toBeVisible();
   await page.evaluate(() => (window as unknown as { releaseCsv: () => Promise<void> }).releaseCsv());
-  await expect(dialog.getByLabel('Key ID')).toBeVisible();
-  await expect(dialog.getByLabel('Key Old')).toHaveCount(0);
+  await expect(dialog.getByLabel('Type for ID')).toBeVisible();
+  await expect(dialog.getByLabel('Type for Old')).toHaveCount(0);
   await file.setInputFiles({ name: 'slow-cancel.csv', mimeType: 'text/csv', buffer: Buffer.from('Old\nstale\n') });
   await expect(dialog.getByRole('status')).toHaveText('Reading CSV…');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(trigger).toBeFocused();
   await trigger.click();
   await page.evaluate(() => (window as unknown as { releaseCsv: () => Promise<void> }).releaseCsv());
-  await expect(dialog.getByLabel('Key Old')).toHaveCount(0);
+  await expect(dialog.getByLabel('Type for Old')).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Import table' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
-  await expect(page.locator('revo-grid')).toHaveCount(0);
+  await expect(page.getByLabel('Active table').getByRole('option')).toHaveText(['Table 1']);
   await page.getByRole('button', { name: 'Maximize node editor' }).click();
   await trigger.click();
   await expect(dialog).toBeVisible();

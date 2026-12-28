@@ -7,9 +7,9 @@ type Grid = HTMLElementTagNameMap['revo-grid'];
 const focus = (grid: Locator) => grid.evaluate(async element => (await (element as Grid).getFocused())?.cell ?? null);
 const range = (grid: Locator) => grid.evaluate(async element => { const r = await (element as Grid).getSelectedRange(); return r && [r.x, r.y, r.x1, r.y1]; });
 async function setup(page: Page) {
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
   const rows = Array.from({ length: 30 }, (_, i) => `${String(i + 1).padStart(3, '0')},${(i + 1) * 10},`);
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(`ID,Quota,Note\n${rows.join('\n')}\n`) });
   await page.getByLabel('Type for Quota').selectOption('money'); await page.getByRole('button', { name: 'Import table' }).click();
   const grid = page.locator('revo-grid'); await expect(grid.getByRole('gridcell').first()).toBeVisible(); return grid;
@@ -18,10 +18,10 @@ async function setup(page: Page) {
 test('spreadsheet scrolls both axes with the header bands fixed', async ({ page }) => {
   await page.setViewportSize({ width: 1150, height: 1000 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.getByRole('button', { name: 'Open workspace' }).click();
   const headers = ['ID', ...Array.from({ length: 11 }, (_, i) => `Column ${i + 1}`)];
   const rows = Array.from({ length: 35 }, (_, i) => headers.map((_, j) => `${i + 1}-${j}`).join(','));
-  await page.locator('#workspace-table-body').getByRole('button', { name: 'Import CSV' }).click();
+  await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({
     name: 'wide.csv', mimeType: 'text/csv', buffer: Buffer.from([headers.join(','), ...rows].join('\n')),
   });
@@ -83,7 +83,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
 test('in-cell edit, cancel, type replacement and atomic paste follow revisions', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']); const grid = await setup(page);
   const path = page.getByRole('navigation', { name: 'Current path' }), status = page.getByRole('status', { name: 'Table updates' }), editor = grid.locator('revogr-edit input');
-  const nodes = page.getByRole('region', { name: 'Node editor' }).locator('.lineage-node');
+  const nodes = page.getByRole('region', { name: 'Node editor' }).locator('.lineage-node').filter({ has: page.getByText('roster', { exact: true }) });
   await cell(grid, 1, 0).dblclick(); await expect(editor).toHaveValue('10'); await editor.fill('125'); await editor.press('Enter');
   await expect(cell(grid, 1, 0)).toHaveText('125'); await expect.poll(() => focus(grid)).toMatchObject({ x: 1, y: 0 }); await expect(path.getByRole('button')).toHaveCount(2); await expect(nodes).toHaveCount(2);
   await cell(grid, 1, 0).dblclick(); await expect(editor).toHaveValue('125'); await editor.press('Enter');
@@ -106,7 +106,7 @@ test('in-cell edit, cancel, type replacement and atomic paste follow revisions',
   await cell(grid, 2, 0).click(); await page.evaluate(() => navigator.clipboard.writeText('a\tb')); await page.keyboard.press(`${modifier}+V`);
   await expect(status).toContainText('beyond'); await expect(nodes).toHaveCount(4);
   await cell(grid, 1, 2).dblclick(); await editor.fill('999');
-  await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /^Source revision/ }).click();
+  await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /^Source revision .* roster$/ }).click();
   await expect(editor).toHaveCount(0); await expect.poll(() => focus(grid)).toBeNull(); await expect.poll(() => range(grid)).toBeNull();
   await expect(cell(grid, 1, 0)).toHaveText('10'); await expect(nodes).toHaveCount(4);
   await path.getByRole('button', { name: 'Edit: range' }).last().click();

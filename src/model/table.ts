@@ -64,27 +64,35 @@ function column(id: ColumnId, mapping: Mapping): Column {
   return { id, label: mapping.label, type: 'money', currency };
 }
 function validate(table: InputTable): void {
-  if (!table.columns.length || !table.columns.some(c => c.id === table.keyColumn)) throw new Error('A key column is required.');
-  const keyColumn = table.columns.find(c => c.id === table.keyColumn)!;
+  if (new Set(table.rows.map(row => row.key)).size !== table.rows.length ||
+      table.rows.some(row => typeof row.key !== 'string' || !row.key.trim())) throw new Error('Row identities must be nonempty and unique.');
+  const keyId = table.keyColumn;
+  if (keyId === undefined) return;
+  const keyColumn = table.columns.find(c => c.id === keyId);
+  if (!keyColumn) throw new Error('A key column is required.');
   if (keyColumn.type !== 'text') throw new Error('The key column must be text.');
-  const keys = table.rows.map(row => row.cells[table.keyColumn]);
+  const keys = table.rows.map(row => row.cells[keyId]);
   if (keys.some(key => typeof key !== 'string' || !key.trim())) throw new Error('Every row requires a nonempty text key.');
   if (new Set(keys).size !== keys.length) throw new Error('Duplicate keys are not allowed.');
 }
-export function importCsv(preview: CsvPreview, mappings: readonly Mapping[], keyIndex: number, id: TableId, columnIds: readonly ColumnId[]): InputTable {
+export function importCsv(preview: CsvPreview, mappings: readonly Mapping[], identity: number | (() => RowKey), id: TableId, columnIds: readonly ColumnId[]): InputTable {
+  const keyIndex = typeof identity === 'number' ? identity : undefined;
   if (mappings.length !== preview.headers.length || columnIds.length !== mappings.length ||
-      new Set(columnIds).size !== columnIds.length || !Number.isInteger(keyIndex) || keyIndex < 0 || keyIndex >= mappings.length) {
+      new Set(columnIds).size !== columnIds.length) {
+    throw new Error(keyIndex === undefined ? 'Map every column.' : 'Map every column and select a key.');
+  }
+  if (keyIndex !== undefined && (!Number.isInteger(keyIndex) || keyIndex < 0 || keyIndex >= mappings.length)) {
     throw new Error('Map every column and select a key.');
   }
-  if (mappings[keyIndex].type !== 'text') throw new Error('The key column must be text.');
+  if (keyIndex !== undefined && mappings[keyIndex].type !== 'text') throw new Error('The key column must be text.');
   if (mappings.some(m => !m.label.trim()) || new Set(mappings.map(m => m.label)).size !== mappings.length) throw new Error('Column names must be nonempty and unique.');
   const columns = mappings.map((m, i) => column(columnIds[i], m));
   const rows = preview.rows.map((fields, index) => {
     const cells: Partial<Record<ColumnId, Cell>> = {};
     fields.forEach((f, i) => { try { cells[columnIds[i]] = convert(fieldValue(f), mappings[i].type); } catch (e) { throw new Error(`Row ${index + 2}, ${mappings[i].label}: ${e instanceof Error ? e.message : 'invalid value'}`); } });
-    return { key: String(cells[columnIds[keyIndex]] ?? '') as RowKey, cells };
+    return { key: typeof identity === 'function' ? identity() : String(cells[columnIds[identity]] ?? '') as RowKey, cells };
   });
-  const table: InputTable = { id, label: 'Imported roster', columns, keyColumn: columnIds[keyIndex], rows };
+  const table: InputTable = { id, label: 'Imported roster', columns, ...(keyIndex === undefined ? {} : { keyColumn: columnIds[keyIndex] }), rows };
   validate(table); return table;
 }
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
@@ -95,7 +103,7 @@ export function exportCsv(table: InputTable): string {
 }
 export type TableCommand =
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
-  | { kind: 'add-row'; key: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
+  | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
   | { kind: 'remove-row'; rowId: RowKey }
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
@@ -107,7 +115,7 @@ export type TableCommand =
   | { kind: 'change-type'; id: ColumnId; type: ValueType };
 interface TableStructure {
   readonly columns: readonly Column[];
-  readonly keyColumn: ColumnId;
+  readonly keyColumn?: ColumnId;
   readonly rows: readonly RowKey[];
   readonly grain?: 'group';
 }
@@ -188,7 +196,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'add-row') {
     if (typeof command.rowId !== 'string' || !command.rowId.trim()) throw new Error('A row requires a nonempty identity.');
     if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
-    if (!command.key.trim()) throw new Error('Every row requires a nonempty text key.');
+    if (input.keyColumn !== undefined && (typeof command.key !== 'string' || !command.key.trim())) throw new Error('Every row requires a nonempty text key.');
     for (const id of Object.keys(command.values ?? {})) {
       const target = columns.find(c => c.id === id);
       if (!target || id === input.keyColumn) throw new Error('Invalid row value column.');
@@ -252,6 +260,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         break;
       case 'remove-column':
         if (command.id === input.keyColumn) throw new Error('The key column cannot be removed.');
+        if (columns.length === 1) throw new Error('Keep at least one column in the table.');
         if (columns.some(c => c.calculation?.left === command.id || c.calculation?.right === command.id)) throw new Error('Remove dependent calculations first.');
         columns = columns.filter(c => c.id !== command.id);
         break;
@@ -294,7 +303,8 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       break;
     case 'add-row':
       {
-        const cells: Partial<Record<ColumnId, Cell>> = { [table.keyColumn]: command.key };
+        const cells: Partial<Record<ColumnId, Cell>> = {};
+        if (table.keyColumn !== undefined) cells[table.keyColumn] = command.key;
         for (const col of columns) {
           const raw = command.values?.[col.id];
           if (raw !== undefined) {

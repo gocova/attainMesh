@@ -3,12 +3,14 @@ import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/proj
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
 import { operatorDetails } from './operator-catalog.ts';
-import { OperatorIcon } from './operator-icons.tsx';
+import { OperatorIcon, WorkspaceIcon } from './operator-icons.tsx';
 import TableEditor, { download } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
 
 type Point = { x: number; y: number };
+const revisionSpacing = 220;
+const tableSpacing = 130;
 const origin: Point = { x: 0, y: 0 };
 
 function scrollDelta(start: number, end: number, viewportStart: number, viewportSize: number) {
@@ -18,7 +20,10 @@ function scrollDelta(start: number, end: number, viewportStart: number, viewport
 
 type Props = {
   draft?: Draft;
-  commit: (draft: Draft) => void;
+  newTable: () => void;
+  openImport: (trigger: HTMLElement) => void;
+  importedTable?: TableId;
+  clearImportedTable: () => void;
   selected?: NodeId;
   selectProgram: (id: NodeId) => void;
   pendingOperator?: { id: NodeId; operation: string };
@@ -34,14 +39,25 @@ type Props = {
 };
 
 export default function TableWorkspace(props: Props) {
-  let openImport: ((trigger: HTMLElement) => void) | undefined;
   let editCalculation: (() => void) | undefined;
-  let openGroup: (() => void) | undefined;
   let editGroup: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
-  const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
-  const nodeOffsets = createMemo(() => new Map(tableNodes().map((node, index) => [node.output, index])));
+  const tableNodes = createMemo(() => graph()?.nodes ?? []);
+  const lineageLayout = createMemo(() => {
+    const tables = props.draft?.project.tables ?? [];
+    const lanes = new Map(tables.map((table, row) => [table.id, { row, label: table.label, count: 0 }]));
+    const placements = new Map<string, { row: number; column: number; label: string }>();
+    let columns = 0;
+    for (const node of tableNodes()) {
+      const lane = lanes.get(node.tableId);
+      if (!lane) continue;
+      placements.set(node.output, { row: lane.row, column: lane.count, label: lane.label });
+      lane.count++;
+      columns = Math.max(columns, lane.count);
+    }
+    return { placements, width: Math.max(420, columns * revisionSpacing + 40), height: tables.length * tableSpacing };
+  });
   const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
   const selectedProgram = () => programs().find(node => node.id === props.selected);
   const pendingLabel = () => props.pendingOperator && operatorDetails(props.pendingOperator.operation)?.label;
@@ -49,6 +65,11 @@ export default function TableWorkspace(props: Props) {
   const materialized = createMemo(() => props.draft && props.activeTable
     ? getTableRevision(props.draft, props.activeTable, props.tableSelection[props.activeTable]) ?? getTableRevision(props.draft, props.activeTable)
     : undefined);
+  const visibleTable = () => selectedProgram() ? undefined : materialized()?.table;
+  const visibleKey = () => {
+    const table = visibleTable();
+    return table?.grain !== 'group' ? table?.columns.find(column => column.id === table.keyColumn)?.label : undefined;
+  };
   const selectedRevision = () => materialized()?.id;
   const selectedTableNode = () => tableNodes().find(node => node.output === selectedRevision());
   const path = createMemo(() => {
@@ -72,7 +93,6 @@ export default function TableWorkspace(props: Props) {
   };
   const nodeVisible = () => props.layout !== 'table';
   const tableVisible = () => props.layout !== 'node';
-  const width = () => Math.max(420, tableNodes().length * 220 + 40);
   const [offsets, setOffsets] = createSignal(new Map<string, Point>());
   const [pan, setPan] = createSignal(origin);
   const [dragging, setDragging] = createSignal(false);
@@ -92,9 +112,10 @@ export default function TableWorkspace(props: Props) {
   const revisionKey = (revision: string) => `revision:${revision}`;
   const offset = (key: string) => offsets().get(key) ?? origin;
   const translate = ({ x, y }: Point) => `${x}px ${y}px`;
-  function revisionPosition(revision: string, index: number) {
+  function revisionPosition(revision: string) {
+    const placement = lineageLayout().placements.get(revision)!;
     const { x, y } = offset(revisionKey(revision));
-    return { x: 20 + index * 220 + x, y: 28 + y };
+    return { x: 20 + placement.column * revisionSpacing + x, y: 28 + placement.row * tableSpacing + y };
   }
   function startDrag(event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || gesture || !(event.target instanceof Element)) return;
@@ -158,6 +179,14 @@ export default function TableWorkspace(props: Props) {
     return () => cancelAnimationFrame(frame);
   });
 
+  createEffect(() => props.importedTable, importedTable => {
+    if (!importedTable) return;
+    queueMicrotask(() => {
+      if (tableSelector?.isConnected && props.activeTable === importedTable) tableSelector.focus();
+      props.clearImportedTable();
+    });
+  });
+
   return <section class="table-workspace" aria-label="Table workspace">
     <nav class="workspace-path" aria-label="Current path">
       <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
@@ -167,7 +196,7 @@ export default function TableWorkspace(props: Props) {
         </select></label>
       </Show>
       <Show when={selectedProgram()?.label ?? pendingLabel()} fallback={<For each={path()}>{revision => {
-        const operation = () => tableNodes()[nodeOffsets().get(revision) ?? -1]?.operation ?? 'unknown';
+        const operation = () => tableNodes().find(node => node.output === revision)?.operation ?? 'unknown';
         return <><span aria-hidden="true">/</span><button aria-current={selectedRevision() === revision ? 'step' : undefined}
           onClick={() => select(revision)}><OperatorIcon operation={`table.${operation()}`} />{label(operation())}</button></>;
       }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step" class="operator-label"><OperatorIcon operation={selectedProgram()?.operation ?? props.pendingOperator?.operation ?? ''} />{label()}</span></>}</Show>
@@ -204,33 +233,32 @@ export default function TableWorkspace(props: Props) {
                   <span class="eyebrow operator-label"><OperatorIcon operation={node.operation} />{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
                 </button>
               }</For></div>
-              <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
-                <div class="lineage-canvas" style={{ width: `${width()}px` }}>
+              <Show when={tableNodes().length} fallback={<p class="muted">Create a table or import a CSV to see its lineage.</p>}>
+                <div class="lineage-canvas" style={{ width: `${lineageLayout().width}px`, height: `${lineageLayout().height}px` }}>
                   <svg aria-hidden="true" width="100%" height="100%">
-                    <For each={tableNodes()}>{(node, index) => {
-                      const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
-                      const edge = () => {
-                        const parentIndex = parent();
-                        if (parentIndex === undefined) return '';
-                        const from = revisionPosition(node.input!, parentIndex);
-                        const to = revisionPosition(node.output, index());
+                    <For each={tableNodes()}>{node => {
+                      const edge = (input: string) => {
+                        const from = revisionPosition(input);
+                        const to = revisionPosition(node.output);
                         const curve = Math.min(from.y, to.y) - 30;
                         return `M ${from.x + 180} ${from.y + 45} C ${from.x + 190} ${curve}, ${to.x - 10} ${curve}, ${to.x} ${to.y + 45}`;
                       };
-                      return <Show when={parent() !== undefined}>
-                        <path d={edge()} fill="none" stroke="#126d72" stroke-width="2" />
-                      </Show>;
+                      return <Show when={node.input}>{input =>
+                        <path d={edge(input())} fill="none" stroke="#126d72" stroke-width="2" />
+                      }</Show>;
                     }}</For>
                   </svg>
-                  <For each={tableNodes()}>{(node, index) => {
-                    const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
-                    const position = () => revisionPosition(node.output, index());
+                  <For each={tableNodes()}>{node => {
+                    const placement = () => lineageLayout().placements.get(node.output)!;
+                    const parent = () => node.input ? lineageLayout().placements.get(node.input) : undefined;
+                    const position = () => revisionPosition(node.output);
                     return <button class="graph-node lineage-node" data-drag-node={revisionKey(node.output)}
                       style={{ left: `${position().x}px`, top: `${position().y}px` }}
                       aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
-                      onClick={event => clickNode(event, () => select(node.output))}>
-                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{label(node.operation)} revision {index() + 1}</strong>
-                      <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
+                      onClick={event => clickNode(event, () => props.selectRevision(node.tableId, node.output))}>
+                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{label(node.operation)} revision {placement().column + 1}</strong>
+                      <small>{node.input ? `Input: revision ${parent()!.column + 1}` : 'Table source'}</small>
+                      <small class="lineage-table-name" title={placement().label}>{placement().label}</small>
                       {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
                       {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
                     </button>;
@@ -249,26 +277,26 @@ export default function TableWorkspace(props: Props) {
         <header class="workspace-pane-header"><div class="pane-heading"><div class="window-controls">
           <button class="window-control minimize" aria-label={tableVisible() ? 'Minimize table editor' : 'Restore table editor'} aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}><span aria-hidden="true">−</span></button>
           <button class="window-control maximize" aria-label={props.layout === 'table' ? 'Restore table editor' : 'Maximize table editor'} disabled={!tableVisible()} onClick={() => props.setLayout(props.layout === 'table' ? 'both' : 'table')}><svg aria-hidden="true" viewBox="0 0 10 10" class="window-expand-icon"><path d="M1 4V1h3L1 4Zm8 2v3H6l3-3Z" /></svg></button>
-        </div><h2>Table editor</h2></div><div class="pane-actions">
-          <span class="tooltip"><button aria-label="Import CSV" aria-describedby="import-tooltip" onClick={event => {
+        </div><h2>{visibleTable()?.label ?? 'Table editor'}</h2>
+          <Show when={visibleTable()?.grain === 'group'}><small class="muted">Read-only</small></Show>
+          <Show when={visibleKey()}>{key => <small class="table-key muted"><WorkspaceIcon name="key" /><span class="sr-only">Key </span>{key()}</small>}</Show>
+        </div><div class="pane-actions">
+          <button onClick={props.newTable}><WorkspaceIcon name="new-table" />New table</button>
+          <button onClick={event => {
             if (!tableVisible()) props.setLayout('both');
-            openImport?.(event.currentTarget);
-          }}><OperatorIcon operation="table.source" /></button><span role="tooltip" id="import-tooltip">Import CSV</span></span>
-          <button disabled={!materialized() || !!selectedProgram()} onClick={() => {
-            const table = materialized()?.table;
-            if (table && !selectedProgram()) download(table);
-          }}>Export CSV</button>
-          <button disabled={!materialized() || !!selectedProgram()} onClick={() => { if (!tableVisible()) props.setLayout('both'); openGroup?.(); }}><OperatorIcon operation="table.group-by" />Group by</button>
+            props.openImport(event.currentTarget);
+          }}><WorkspaceIcon name="import-csv" />Import CSV</button>
+          <button disabled={!visibleTable()} onClick={() => {
+            const table = visibleTable();
+            if (table) download(table);
+          }}><WorkspaceIcon name="export-csv" />Export CSV</button>
         </div></header>
         <div id="workspace-table-body" class="table-editor-body" hidden={!tableVisible()}>
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerGroup={open => { openGroup = open; }} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }} openColumnFilter={props.openColumnFilter} registerImport={open => { openImport = open; }} focusTable={() => {
-            if (!tableSelector?.isConnected) return false;
-            tableSelector.focus();
-            return true;
-          }} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft} commit={props.commit}
+          <TableEditor registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
+            openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
         </div>
       </section>

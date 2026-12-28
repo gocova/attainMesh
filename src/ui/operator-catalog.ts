@@ -2,7 +2,7 @@ import type { TableCommand } from '../model/table.ts';
 
 export const tableCommandDrafts = {
   'table.range': { kind: 'range', row: 0, column: 0, values: [] },
-  'table.add-row': { kind: 'add-row', key: '', rowId: '' },
+  'table.add-row': { kind: 'add-row', rowId: '' },
   'table.remove-row': { kind: 'remove-row', rowId: '' },
   'table.select': { kind: 'select', columns: [] },
   'table.filter': { kind: 'filter', column: '', operator: 'eq' as const, value: '' },

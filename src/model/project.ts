@@ -31,7 +31,7 @@ export interface InputTable {
   readonly id: TableId;
   readonly label: string;
   readonly columns: readonly Column[];
-  readonly keyColumn: ColumnId;
+  readonly keyColumn?: ColumnId;
   /** Grouped views have a distinct grain and do not accept direct row or cell writes. */
   readonly grain?: 'group';
   readonly rows: readonly { readonly key: RowKey; readonly cells: Readonly<Partial<Record<ColumnId, Cell>>> }[];

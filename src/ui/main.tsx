@@ -1,18 +1,19 @@
 import { render } from '@solidjs/web';
 import { createEffect, createSignal, lazy, Show } from 'solid-js';
-import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, Revision, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
 import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, seedTableGraph } from '../model/table-graph.ts';
 import { executeUnified, type UnifiedValue } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
-import type { TableCommand } from '../model/table.ts';
+import { replaceTable, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, tableCommandDraft } from './operator-catalog.ts';
-import { OperatorIcon, OperatorToolbar } from './operator-icons.tsx';
+import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
 import type { WorkspaceLayout } from './table-workspace.tsx';
 import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
 import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
+import CsvImport from './csv-import.tsx';
 import './style.css';
 
 const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
@@ -55,6 +56,43 @@ function App() {
   let active: ReturnType<typeof sampleRequest> | undefined;
   let controller: AbortController | undefined;
   let nextJob = 0;
+  let openCsvImport: (trigger: HTMLElement) => void;
+  const [importedTable, setImportedTable] = createSignal<TableId>();
+
+  function importTable(table: InputTable) {
+    addTable(table);
+    setImportedTable(table.id);
+  }
+
+  function addTable(table: InputTable) {
+    const current = draft() ?? {
+      revision: 0 as Revision,
+      diagnostics: [],
+      project: {
+        id: crypto.randomUUID() as ProjectId, label: 'Untitled project',
+        tables: [], programs: [], scenarios: [], policies: [],
+      },
+    };
+    commitDraft(replaceTable(current, table));
+    setQuick(false);
+  }
+
+  function newTable() {
+    const names = new Set(draft()?.project.tables.map(table => table.label));
+    let number = 1;
+    while (names.has(`Table ${number}`)) number++;
+    addTable({
+      id: crypto.randomUUID() as TableId,
+      label: `Table ${number}`,
+      columns: [{ id: crypto.randomUUID() as ColumnId, label: 'Column 1', type: 'text' }],
+      rows: [],
+    });
+  }
+
+  function openWorkspace() {
+    if (!draft()?.project.tables.length) newTable();
+    else setQuick(false);
+  }
 
   function load() {
     const sample = createSampleDraft();
@@ -468,7 +506,7 @@ function App() {
     const current = draft(), input = binding()?.execution?.tableInput;
     if (!current || !input) return [];
     const view = getTableRevision(current, input.table, input.revision ?? tableSelection()[input.table])?.table;
-    return view?.rows.map(row => ({ id: row.key, label: String(row.cells[view.keyColumn] ?? row.key) })) ?? [];
+    return view?.rows.map((row, index) => ({ id: row.key, label: view.keyColumn ? String(row.cells[view.keyColumn]) : `Row ${index + 1}` })) ?? [];
   };
   const quickStarter = () => programNodes().find(node => node.id === quickGeneratorNode);
   const simulationInput = () => {
@@ -484,7 +522,9 @@ function App() {
     ({ result, target, selectedWorld }) => showWorld(result, target, selectedWorld));
 
   return <div class="app">
+    <CsvImport registerImport={open => { openCsvImport = open; }} importTable={importTable} />
     <header class="topbar"><a class="brand" href="#quick" onClick={() => setQuick(true)}><span class="logo">A</span> attainMesh</a>
+      <Show when={!quick()}><a class="home-link" href="#quick" onClick={() => setQuick(true)}>Home</a></Show>
       <span class="top-project">{draft()?.project.label ?? 'No project loaded'}</span>
       <span class="local-badge">Local workspace</span>
     </header>
@@ -493,7 +533,7 @@ function App() {
       <div class="panel-rail inspector-rail"><button aria-label={inspectorOpen() ? 'Collapse inspector' : 'Expand inspector'} aria-expanded={inspectorOpen() ? 'true' : 'false'} aria-controls="inspector" onClick={() => setInspectorOpen(!inspectorOpen())}><span aria-hidden="true">{inspectorOpen() ? '›' : '‹'}</span></button></div>
       <Show when={treeOpen()}><aside id="project-tree" class="side-panel tree" aria-label="Project tree">
         <div class="panel-title"><strong>Project</strong></div>
-        <Show when={draft()} fallback={<p class="muted">Load a sample to browse its assets.</p>}>{loaded => <>
+        <Show when={draft()} fallback={<p class="muted">No project assets yet.</p>}>{loaded => <>
           <div role="group" aria-labelledby="data-tables-heading">
             <p class="tree-heading" id="data-tables-heading">DATA TABLES</p>
             {loaded().project.tables.map(table => <button class="tree-item"
@@ -516,28 +556,36 @@ function App() {
           <p class="tree-heading">SNAPSHOTS &amp; RESULTS</p><p class="empty">No snapshots</p>
         </>}</Show>
       </aside></Show>
-      <Show when={!quick()}><OperatorToolbar enabled={!!simulationInput()} create={createOperator} /></Show>
+      <Show when={!quick()}><OperatorToolbar newTable={newTable} enabled={!!simulationInput()} create={createOperator} /></Show>
       <main class={quick() ? 'content' : 'content authoring-content'}>
         <Show when={quick()}>
           <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
           <section class="intro">
-            <div><p class="eyebrow">YOUR WORKSPACE</p><h1>Start with a sample</h1>
-              <p class="muted">Explore a small synthetic project before building your own model.</p></div>
-            <span class="fixture-badge">Synthetic data</span>
+            <h1>Get started</h1>
+            <button class="primary" onClick={openWorkspace}>Open workspace</button>
           </section>
-          <Show when={!draft()}><p><button onClick={() => openTable()}>Open table workspace →</button></p></Show>
           <section class="card sample-card">
             <div class="sample-icon"><OperatorIcon operation="table.source" /></div><div><h2>Synthetic sample</h2>
               <p class="muted">A local example with source data and a commercial program.</p></div>
-            <button class="primary" onClick={load}>Load synthetic sample</button>
+            <button onClick={load}>Load synthetic sample</button>
+          </section>
+          <section class="card sample-card">
+            <div class="sample-icon"><WorkspaceIcon name="import-csv" /></div>
+            <div><h2>Import CSV</h2><p class="muted">Add a table from a local CSV file.</p></div>
+            <button onClick={event => openCsvImport(event.currentTarget)}>Import CSV</button>
+          </section>
+          <section class="card sample-card">
+            <div class="sample-icon"><WorkspaceIcon name="import-project" /></div>
+            <div><h2>Import project</h2><p id="project-import-help" class="muted">Available once project saving and export are supported.</p></div>
+            <button disabled aria-describedby="project-import-help">Import project…</button>
           </section>
           <Show when={draft()}><section class="card quick-details"><div><p class="eyebrow">PROJECT LOADED</p>
-            <h2>{draft()!.project.label}</h2><p class="muted">Explore the source table or inspect the program graph.</p></div>
+            <h2>{draft()!.project.label}</h2></div>
             <button onClick={() => openTable()}><OperatorIcon operation="table.view" />View table</button>
             <Show when={draft()!.project.programs[0]}>{program =>
               <button onClick={() => openProgram(draft()!.project.programs.find(item => item.nodes.some(node => node.id === selected())) ?? program())}>View graph →</button>
             }</Show>
-            {draft()!.project.tables.map(table => <p>Table: {table.label} · key {table.columns.find(column => column.id === table.keyColumn)?.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
+            {draft()!.project.tables.map(table => <p>Table: {table.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
           <Show when={quickStarter()}>{starter =>
             <section class="card"><h2>Quick starter distribution</h2>
@@ -562,7 +610,7 @@ function App() {
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={!quick()}>
-          <TableWorkspace draft={draft()} commit={commitDraft} selected={selected()} selectProgram={selectProgram} pendingOperator={pendingOperator()}
+          <TableWorkspace draft={draft()} newTable={newTable} openImport={element => openCsvImport(element)} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={selectProgram} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={selectTable} tableSelection={tableSelection()} pathTips={pathTips()}
             layout={layout()} setLayout={setLayout}
             selectRevision={selectRevision} editTable={editTable} openColumnFilter={openColumnFilter} />

@@ -55,7 +55,7 @@ test('the column header opens the Inspector and applies a visible filter node', 
 
 test('column order and filters publish replayable branches', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
   await page.getByRole('button', { name: 'Import CSV', exact: true }).last().click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'source.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,Amount,Flag,Note\n001,0,true,""\n002,10,false,\n003,20,true,x\n') });
   await page.getByLabel('Type for Amount').selectOption('money'); await page.getByLabel('Type for Flag').selectOption('boolean');
@@ -67,7 +67,6 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await expect(path.getByRole('button', { name: 'Edit: select' })).toHaveAttribute('aria-current', 'step');
   await expect(grid.getByRole('button', { name: 'Actions Amount' })).toBeFocused();
   await expect(cell(grid, 0, 0)).toHaveText('0'); await expect(cell(grid, 1, 0)).toHaveText('001');
-  await expect(page.getByText('Edit rows in the source lineage.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'New row' })).toHaveCount(0);
   await grid.getByRole('button', { name: 'Filter Amount' }).click();
   const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
@@ -102,12 +101,12 @@ test('column order and filters publish replayable branches', async ({ page, cont
 });
 
 test('drag and typed predicates preserve source order and null semantics', async ({ page }) => {
-  await page.goto('/'); await page.getByRole('button', { name: 'Open table workspace' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Open workspace' }).click();
   await page.getByRole('button', { name: 'Import CSV', exact: true }).last().click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'typed.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,N,Flag,Text\n002,-2,true,\n001,0,false,""\n003,10,true,x\n') });
   await page.getByLabel('Type for N').selectOption('money'); await page.getByLabel('Type for Flag').selectOption('boolean'); await page.getByRole('button', { name: 'Import table' }).click();
   const grid = page.locator('revo-grid'), path = page.getByRole('navigation', { name: 'Current path' });
-  await grid.locator('[aria-label="Drag Text"]').dragTo(page.getByRole('heading', { name: 'Table editor' }));
+  await grid.locator('[aria-label="Drag Text"]').dragTo(page.getByRole('heading', { name: 'typed', exact: true }));
   await expect(path.getByRole('button', { name: 'Edit: select' })).toHaveCount(0);
   await grid.locator('[aria-label="Drag Text"]').dragTo(grid.getByRole('button', { name: 'Sort Text' }));
   await expect(path.getByRole('button', { name: 'Edit: select' })).toHaveCount(0);

@@ -84,7 +84,7 @@ export default function Spreadsheet(props: Props) {
     const row = displayedRows[cell.rowIndex];
     const key = rowKeys.get(row);
     return h('span', {}, [h('span', {}, String(cell.rowIndex + 1)), props.sourceEditable && row ? h('button', {
-      'aria-label': `Remove row ${String(key)}`, onClick: (event: Event) => { event.stopPropagation(); props.removeRow(row); },
+      'aria-label': `Remove row ${key ?? cell.rowIndex + 1}`, onClick: (event: Event) => { event.stopPropagation(); props.removeRow(row); },
     }, gridOperatorIcon(h, 'table.remove-row')) : null]);
   } };
   grid.setAttribute('aria-label', 'Materialized table');
@@ -252,7 +252,8 @@ export default function Spreadsheet(props: Props) {
     });
     const byId = new Map(state.table.rows.map(row => [row.key, row]));
     displayedRows = state.rows;
-    rowKeys = new Map(state.table.rows.map(row => [row.key, row.cells[state.table.keyColumn]]));
+    const keyColumn = state.table.keyColumn;
+    rowKeys = keyColumn === undefined ? new Map() : new Map(state.table.rows.map(row => [row.key, row.cells[keyColumn]]));
     grid.source = state.rows.map(id => ({ ...byId.get(id)?.cells }));
     if (target) {
       const y = state.rows.indexOf(target.row), x = state.table.columns.findIndex(column => column.id === target.column);
