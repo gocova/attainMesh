@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type {} from '@revolist/revogrid/loader';
+import { addBlankColumn } from './grid-helpers';
 const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
 const cell = (grid: Locator, x: number, y: number) => grid.getByRole('gridcell').and(grid.locator(`[data-rgcol="${x}"][data-rgrow="${y}"]`));
 type Grid = HTMLElementTagNameMap['revo-grid'];
@@ -27,10 +28,9 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   await page.keyboard.press(`${modifier}+ArrowDown`); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
   await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: '+ New row' })).toBeFocused();
-  const columns = page.getByText('Manage columns', { exact: true });
-  await columns.focus(); await page.keyboard.press('Tab');
-  await expect.poll(() => focus(grid)).toMatchObject({ x: 0, y: 0 });
-  await page.keyboard.press('Shift+Tab'); await expect(columns).toBeFocused();
+  await grid.evaluate(element => (element as Grid).scrollToRow(0));
+  await cell(grid, 0, 0).click(); await page.keyboard.press('Shift+Tab');
+  await expect(grid.getByRole('button', { name: 'Actions ID' })).toBeFocused();
   await cell(grid, 0, 0).click(); const first = (await cell(grid, 0, 0).boundingBox())!, last = (await cell(grid, 1, 1).boundingBox())!;
   await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2); await page.mouse.down(); await page.mouse.move(last.x + last.width / 2, last.y + last.height / 2, { steps: 10 }); await page.mouse.up();
   await expect.poll(() => range(grid)).toEqual([0, 0, 1, 1]);
@@ -143,8 +143,7 @@ test('preserves multiline and empty text edits and copies trailing null cells', 
   await expect.poll(() => range(grid)).toEqual([2, 0, 2, 1]);
   await page.keyboard.press(`${modifier}+C`);
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('""\n\n');
-  await page.getByLabel('New column name').fill('Scratch');
-  await page.getByRole('button', { name: 'Add column' }).click();
+  await addBlankColumn(page, 'Scratch');
   await expect(path.getByRole('button')).toHaveCount(4);
   await cell(grid, 3, 0).dblclick();
   await expect(editor).toHaveValue('');

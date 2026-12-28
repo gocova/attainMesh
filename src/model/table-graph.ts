@@ -1,5 +1,5 @@
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Project, Revision, RowKey, TableId } from './project.ts';
-import { sameColumn, type TableCommand } from './table.ts';
+import { divisionWarnings, sameColumn, type TableCommand } from './table.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import { executeUnified, planUnified, schemaForTable, type UnifiedNode } from '../core/unified.ts';
 
@@ -135,7 +135,7 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
   const plan = planUnified([...nodes, ...downstream]);
   return { ...lineage, plan: { ...plan, diagnostics: [...diagnostics, ...plan.diagnostics] } };
 }
-export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter: boolean }): Draft {
+export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter?: boolean; replaceCalculation?: boolean }): Draft {
   const graph = draft.project.tableGraph;
   const selected = graph?.revisions.find(revision => revision.id === selectedId && revision.tableId === tableId);
   if (!graph || !selected) throw new Error('Selected table revision does not exist.');
@@ -145,6 +145,12 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     const parent = graph.revisions.find(revision => revision.id === selected.parent && revision.tableId === tableId);
     if (previous?.kind !== 'filter' || command.kind !== 'filter' || !parent) throw new Error('The selected filter input is unavailable.');
     input = parent;
+  }
+  if (options?.replaceCalculation) {
+    const parent = graph.revisions.find(revision => revision.id === selected.parent && revision.tableId === tableId);
+    if (previous?.kind !== 'calculate-column' || command.kind !== 'calculate-column' || !parent || command.id !== previous.id) throw new Error('The selected calculation input is unavailable.');
+    input = parent;
+    if (command.label === previous.label && command.left === previous.left && command.right === previous.right && command.operation === previous.operation) return draft;
   }
   const inputId = input.id;
   if ((command.kind === 'add-row' || command.kind === 'remove-row') && !isSourceEditLineage(graph, tableId, inputId)) throw new Error('Edit rows in the source lineage.');
@@ -169,7 +175,8 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   const revision = snapshot(table, revisionId, nodeId, input);
   if (stored.kind !== 'filter' && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)) return draft;
   const node: TableNode = { id: nodeId, tableId, input: inputId, output: revisionId, operation: stored.kind, command: stored };
-  return { ...draft, revision: (draft.revision + 1) as Revision,
+  const otherDiagnostics = draft.diagnostics.filter(d => d.code !== 'division-by-zero' || !d.location || !('table' in d.location) || d.location.table !== tableId);
+  return { ...draft, revision: (draft.revision + 1) as Revision, diagnostics: [...otherDiagnostics, ...divisionWarnings(table)],
     project: { ...draft.project, tables: draft.project.tables.map(item => item.id === tableId ? table : item),
       tableGraph: { nodes: [...graph.nodes, node], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [tableId]: revisionId } } } };
 }

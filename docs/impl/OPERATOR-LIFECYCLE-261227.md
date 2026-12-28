@@ -43,6 +43,10 @@ Project program edges connect declared ports. An executable node's operation ide
 
 A filter's inferred row IDs are an ordered upper bound (`dynamicRows`) because membership depends on input values. Execution checks that the returned membership is an ordered subset and revalidates and reinfers downstream operators on that dependency path using actual input schemas. Static paths use their planned schemas. Replay can therefore produce a different subset when source values change. Schema-only planning can still reject operations whose upper-bound schemas fail validation. See the [Set 06 ledger](261227_06/STATUS.md#prompts-02-and-03-independent-review) for evidence and limitations.
 
+`table.calculate-column` infers a numeric output from two stable column IDs and the shared arithmetic unit resolver. Addition and subtraction require matching units. Multiplication requires a ratio. Division yields a ratio for matching units and retains currency for money divided by a ratio. Null operands propagate. An evaluated division by zero yields null and a diagnostic identified by table and output column. Non-finite results fail atomically.
+
+Calculation metadata prevents writes to computed columns through range edits or initial row values and survives SELECT and FILTER. Editing a writable operand recalculates expressions for affected rows, including dependent expressions. Revision authoring refreshes only the edited table's division warnings. See the [independent Prompt 04 review](261227_06/STATUS.md#prompt-04-independent-review) for replay and browser evidence.
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

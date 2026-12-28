@@ -1,16 +1,50 @@
 # Set 06 status
 
-Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02 and 03 are implemented and [independently reviewed](#prompts-02-and-03-independent-review). Prompts 04–05 remain pending. Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
+Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02 and 03 are implemented and [independently reviewed](#prompts-02-and-03-independent-review). Prompt 04 is implemented and [independently verified](#prompt-04-independent-review). Prompt 05 remains pending. Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
 
 | Prompt | Implementation and acceptance |
 |---|---|
 | [01 · Workspace shell](01-workspace-shell.md) | Implemented and independently verified in headless Chrome |
 | [02 · Grid sorting and source rows](02-grid-sorting-and-rows.md) | Implemented and independently verified |
 | [03 · SELECT and FILTER](03-select-and-filter.md) | Implemented and independently verified |
-| [04 · Blank and calculated columns](04-add-columns.md) | Pending |
+| [04 · Blank and calculated columns](04-add-columns.md) | Implemented and independently verified |
 | [05 · GROUP BY and integrated verification](05-group-by.md) | Pending |
 
 For each completed increment, record prerequisite results, reused components, decisions affecting contracts, commands and observed outputs, remaining gates, and the next prompt.
+
+## Prompt 04 implementation plan
+
+- [x] Reuse the existing table command/registry, grid header actions, revision branching and typed schema. Add the grid-adjacent blank/calculated column assistant, moving existing column management into column menus while preserving key protections and legacy blank-column replay.
+- [x] Implement one replayable calculated-column command with stable operand IDs and shared preview/commit execution. Infer and validate type and currency for addition, subtraction, multiplication and division; preserve nulls, diagnose zero denominators and reject non-finite results.
+- [x] Enforce calculated-column read-only behavior at the command boundary and in the grid across reorder/filter lineage. Expose node-level revision from the original input and preserve sibling branches and unchanged-column storage.
+- [x] Add focused model and browser coverage for typed blank columns, calculations, invalid units and values, preview/replay/export, atomic paste rejection and branching. Run relevant Yarn checks, production build and bundle measurement; record observed results and remaining limitations here and in active docs. Stop before Prompt 05 without committing.
+
+Entry: Prompt 03 was independently reviewed before implementation. The implementation pass reported a clean working tree and a current CodeGraph index with 47 files. Historical acceptance, browser accessibility and large-table limitations carry forward.
+
+## Prompt 04 completion ledger
+
+- The last grid header opens a blank/calculated column assistant; rename, type and removal controls now live in the corresponding column menu. New blank columns carry a typed command with explicit null initialization and optional currency. Historical commands without that option retain their original sparse values on replay. The key remains protected.
+- `calculate-column` persists output and operand IDs plus operation. Addition/subtraction require matching units; multiplication requires a ratio operand; division of equal units yields a ratio and money divided by a ratio retains its currency. Other combinations are rejected. The shared registry executes both preview and commit using the same unit resolver as existing arithmetic. Null inputs propagate; zero denominators yield null and a warning; non-finite results fail atomically. The assistant displays at most five rows, while validating the full input before enabling commit. Calculated metadata travels with the column through SELECT/FILTER, rejects direct edits and mixed pastes at the command boundary, and writable operand edits recompute dependent calculations. Dependent input columns cannot be removed or retyped until their calculations are removed.
+- A selected producing node displays the computation and opens revision against its original input. Unchanged revisions do not publish; changed calculations create a sibling and retain the old output. Output row/key identities and untouched column versions are shared. Downstream numeric projection and CSV export use the calculated values.
+- `yarn typecheck`, `yarn test` (34/34), `yarn build`, and `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1` (22/22) passed. Model cases check all four operations against independent expected values, units/currencies, nulls, zero warnings, overflow, legacy replay, storage sharing, downstream projection, exports, branching, and read-only rejection before and after SELECT/FILTER. Browser cases check the four blank types, invalid/cancelled drafts, all operation previews, full-input overflow validation, direct edit and mixed paste rejection, reorder/filter, sibling revision and live recomputation. The updated spreadsheet, CSV, fixture and workspace regressions passed. After adding live-recomputation assertions, the three affected browser cases passed again. An experimental header styling change caused a browser timeout; it was reverted and the three cases passed on the final build.
+- Final `yarn measure:bundle` measured **31,113 gzip bytes cold JS** and **148,360 gzip bytes across distinct JS**, within the 100 KiB and 250 KiB budgets. Compared with the independently reviewed Prompt 03 baseline (30,025 / 146,145), the increases are 1,088 / 2,215 bytes. No frame-rate, large-table responsiveness or memory benchmark was run. Preview displays five rows but runs validation over the full input, and edits to an operand recompute calculated values across the table; their cost on large tables is unmeasured. Screen-reader, touch, host clipboard and other-browser behavior remain unverified, as do historical Set 01 and shell acceptance; execution remains fixture-only. Prompt 05 has not started, and no commit was made.
+
+## Prompt 04 independent review
+
+- Verified typed blank columns, historical sparse replay, and calculated-column inference, preview, commit, replay, projection and export. Retained the implementation's live recomputation of dependent calculations on writable input edits and narrowed range-edit recomputation to the affected rows. The model rejects initial row values for calculated columns as well as mixed range pastes.
+- Consolidated division warning detection. Null numerators propagate without a division warning. Warnings identify the output table and column, and commits refresh warnings for the edited table. An edit on an unrelated table no longer drops existing warnings. The preview reports warnings for the calculation being authored.
+- The Add column control stays reachable when a long label occupies the last header. Keyboard activation moves focus into the column choices and then to the name field. Cancel returns focus to the opener. The browser tests exercise those transitions and check the exact calculated CSV, including the null fields. The model tests verify independent expected values, immutable branches, replay and storage, read-only row and range writes, and warning scope.
+- No test-only code was found in the changed production paths. The preview's temporary node IDs belong to the preview execution plan. Test fixtures and clipboard permissions stay in Playwright. RevoGrid 4.28.3 remains lazy, and the production build retains its MIT notice.
+- `yarn typecheck`, `yarn build` (87 modules), and `git diff HEAD --check` passed. The affected unit files passed **35/35**, and the affected browser files passed **22/22** in headless Chrome 159.0.8154.113. Browser coverage includes calculation authoring, navigation, clipboard, CSV, fixture results, and workspace behavior.
+
+```sh
+node --experimental-strip-types --test tests/unit/{calculated-column,columnar,table,table-graph,unified,fixture}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  yarn test:browser --workers=1 \
+  tests/browser/{add-columns-06,fixture,grid-operations-06,grid-rows-06,shell,spreadsheet,table-graph,table,workspace,workspace-shell-06}.spec.ts
+```
+
+- `yarn measure:bundle` measured **31,249 gzip bytes cold JS** and **148,616 gzip bytes across distinct JS**, within the 100 KiB and 250 KiB budgets. The preview shows up to five rows and evaluates the full input to catch errors beyond those rows. Large-table latency and memory, screen-reader, touch, host clipboard, and other browsers remain unverified. Browser execution remains fixture-only. Historical acceptance remains open, and Prompt 05 is pending.
 
 ## Prompts 02 and 03 implementation plan
 

@@ -1,4 +1,5 @@
-import type { Cell, Column, ColumnId, Draft, InputTable, Revision, RowKey, TableId, ValueType } from './project.ts';
+import type { Calculation, Cell, Column, ColumnId, Diagnostic, Draft, InputTable, Revision, RowKey, TableId, ValueType } from './project.ts';
+import { arithmeticUnit } from '../core/units.ts';
 
 export interface CsvCell { readonly text: string; readonly quoted: boolean }
 export interface CsvPreview { readonly headers: readonly string[]; readonly rows: readonly (readonly CsvCell[])[] }
@@ -95,7 +96,8 @@ export type TableCommand =
   | { kind: 'remove-row'; rowId: RowKey }
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
-  | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType }
+  | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType; currency?: string; initializeNulls?: boolean }
+  | ({ kind: 'calculate-column'; id: ColumnId; label: string } & Calculation)
   | { kind: 'rename-column'; id: ColumnId; label: string }
   | { kind: 'remove-column'; id: ColumnId }
   | { kind: 'change-type'; id: ColumnId; type: ValueType };
@@ -107,7 +109,62 @@ interface TableStructure {
 
 export function sameColumn(a: Column, b: Column): boolean {
   return a.id === b.id && a.label === b.label && a.type === b.type &&
+    a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
     (a.type !== 'money' || (b.type === 'money' && a.currency === b.currency));
+}
+
+export function calculatedColumn(columns: readonly Column[], command: Extract<TableCommand, { kind: 'calculate-column' }>): Column {
+  const left = columns.find(col => col.id === command.left), right = columns.find(col => col.id === command.right);
+  if (!left || !right || !['money', 'ratio'].includes(left.type) || !['money', 'ratio'].includes(right.type)) throw new Error('Choose two numeric input columns.');
+  if (!['add', 'subtract', 'multiply', 'divide'].includes(command.operation)) throw new Error('Choose a valid calculation.');
+  const leftUnit = left.type === 'money' ? left.currency : 'ratio', rightUnit = right.type === 'money' ? right.currency : 'ratio';
+  const unit = arithmeticUnit(command.operation, leftUnit, rightUnit);
+  if (!unit) throw new Error('These units cannot be combined by this operation.');
+  const calculation = { left: command.left, right: command.right, operation: command.operation };
+  return unit === 'ratio' ? { id: command.id, label: command.label, type: 'ratio', calculation } : { id: command.id, label: command.label, type: 'money', currency: unit, calculation };
+}
+
+export function divisionWarnings(table: InputTable, output?: ColumnId): Diagnostic[] {
+  return table.columns.flatMap(column => {
+    const calc = column.calculation;
+    if (calc?.operation !== 'divide' || (output !== undefined && column.id !== output)) return [];
+    let count = 0;
+    for (const { cells } of table.rows) {
+      if (cells[calc.left] != null && cells[calc.right] === 0) count++;
+    }
+    return count ? [{
+      severity: 'warning' as const, code: 'division-by-zero',
+      message: `${column.label}: ${count} row(s) have a zero denominator; the result is null.`,
+      location: { table: table.id, column: column.id },
+    }] : [];
+  });
+}
+
+function calculateRows(rows: InputTable['rows'], columns: readonly Column[]): InputTable['rows'] {
+  const calculated = columns.filter(col => col.calculation);
+  if (!calculated.length) return rows;
+  return rows.map(row => {
+    const cells = { ...row.cells }, done = new Set<ColumnId>(), active = new Set<ColumnId>();
+    const evaluate = (col: Column): void => {
+      const calc = col.calculation; if (!calc || done.has(col.id)) return;
+      if (active.has(col.id)) throw new Error('Calculation dependencies contain a cycle.');
+      active.add(col.id);
+      const left = columns.find(item => item.id === calc.left), right = columns.find(item => item.id === calc.right);
+      if (!left || !right) throw new Error('Calculation input column is unavailable.');
+      evaluate(left); evaluate(right);
+      const a = cells[calc.left], b = cells[calc.right];
+      if (a == null || b == null || (calc.operation === 'divide' && b === 0)) cells[col.id] = null;
+      else {
+        if (typeof a !== 'number' || typeof b !== 'number') throw new Error('Calculation inputs must be numeric.');
+        const value = calc.operation === 'add' ? a + b : calc.operation === 'subtract' ? a - b : calc.operation === 'multiply' ? a * b : a / b;
+        if (!Number.isFinite(value)) throw new Error('Calculation produced a non-finite result.');
+        cells[col.id] = value;
+      }
+      active.delete(col.id); done.add(col.id);
+    };
+    calculated.forEach(evaluate);
+    return { ...row, cells };
+  });
 }
 
 /** Validate references and derive row and column metadata without touching values. */
@@ -120,11 +177,14 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         command.row + command.values.length > rows.length || command.column + width > columns.length) {
       throw new Error('The range extends beyond the table.');
     }
+    if (columns.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
   } else if (command.kind === 'add-row') {
     if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
     if (!command.key.trim()) throw new Error('Every row requires a nonempty text key.');
     for (const id of Object.keys(command.values ?? {})) {
-      if (!columns.some(c => c.id === id) || id === input.keyColumn) throw new Error('Invalid row value column.');
+      const target = columns.find(c => c.id === id);
+      if (!target || id === input.keyColumn) throw new Error('Invalid row value column.');
+      if (target.calculation) throw new Error('Calculated columns are read-only.');
     }
     rows = [...rows, command.rowId];
   } else if (command.kind === 'remove-row') {
@@ -148,6 +208,9 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'add-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
     columns = [...columns, column(command.id, command)];
+  } else if (command.kind === 'calculate-column') {
+    if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
+    columns = [...columns, calculatedColumn(columns, command)];
   } else {
     const found = columns.find(c => c.id === command.id);
     if (!found) throw new Error('Column not found.');
@@ -157,10 +220,12 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         break;
       case 'remove-column':
         if (command.id === input.keyColumn) throw new Error('The key column cannot be removed.');
+        if (columns.some(c => c.calculation?.left === command.id || c.calculation?.right === command.id)) throw new Error('Remove dependent calculations first.');
         columns = columns.filter(c => c.id !== command.id);
         break;
       case 'change-type':
         if (command.id === input.keyColumn && command.type !== 'text') throw new Error('The key column must remain text.');
+        if (found.calculation || columns.some(c => c.calculation?.left === command.id || c.calculation?.right === command.id)) throw new Error('Calculated columns and their inputs cannot change type.');
         if (found.type !== command.type) {
           columns = columns.map(c => c.id === command.id ? column(c.id, { label: c.label, type: command.type }) : c);
         }
@@ -205,8 +270,14 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
             catch (error) { throw new Error(`${col.label}: ${error instanceof Error ? error.message : 'invalid value'}`); }
           }
         }
-        rows = [...rows, { key: command.rowId, cells }];
+        rows = [...rows, ...calculateRows([{ key: command.rowId, cells }], columns)];
       }
+      break;
+    case 'add-column':
+      if (command.initializeNulls) rows = rows.map(row => ({ ...row, cells: { ...row.cells, [command.id]: null } }));
+      break;
+    case 'calculate-column':
+      rows = calculateRows(rows, columns);
       break;
     case 'remove-row':
       rows = rows.filter(row => row.key !== command.rowId);
@@ -244,6 +315,10 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       break;
   }
   if (columns === table.columns && rows === table.rows) return table;
+  if (command.kind === 'range' && columns.some(col => col.calculation)) {
+    const end = command.row + command.values.length;
+    rows = [...rows.slice(0, command.row), ...calculateRows(rows.slice(command.row, end), columns), ...rows.slice(end)];
+  }
   const result = { ...table, columns, rows };
   validate(result);
   return result;

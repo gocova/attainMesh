@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_06 · Prompt 04
+
+**Status** — Executed and independently verified. Prompt 05 remains pending.
+
+**Source** — [Typed blank and calculated columns](impl/261227_06/04-add-columns.md).
+
+- The grid header offers typed blank columns and replayable calculations with unit inference, preview, and immutable sibling revisions. Historical blank commands retain their sparse replay semantics.
+- The review enforced read-only calculations for initial row values, preserved division warnings across unrelated table edits, limited operand recalculation to affected rows, and verified keyboard focus and exact calculated CSV output.
+- Typecheck, production build, 35 affected unit tests and 22 affected headless Chrome cases passed. Cold JavaScript measured 31,249 gzip bytes and all distinct JavaScript 148,616 bytes. Large-table performance, screen-reader, touch, other-browser and host clipboard behavior, and historical acceptance remain open.
+
+**Evidence** — [Prompt 04 independent review](impl/261227_06/STATUS.md#prompt-04-independent-review).
+
 ## v0.5 · Set 261227_06 · Prompts 02–03
 
-**Status** — Executed and independently verified. Prompt 04 remains pending.
+**Status** — Executed and independently verified.
 
 **Sources** — [Grid sorting and source rows](impl/261227_06/02-grid-sorting-and-rows.md) and [SELECT and FILTER](impl/261227_06/03-select-and-filter.md).
 

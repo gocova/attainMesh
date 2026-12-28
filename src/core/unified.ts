@@ -1,5 +1,5 @@
 import type { Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
-import { applyTableCommand, describeTableCommand, sameColumn, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
 export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[]; readonly dynamicRows?: boolean }
@@ -103,7 +103,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['table.source', tableSource], ['table.column', projection],
-  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'add-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
+  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
   const diagnostics: CoreDiagnostic[] = [], byId = new Map<NodeId, UnifiedNode>(), ordered: UnifiedNode[] = [];
@@ -134,6 +134,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
   const dynamic = new Set<NodeId>();
+  const warnings: CoreDiagnostic[] = [];
   let current: UnifiedNode | undefined;
   try {
     for (const node of plan.nodes) {
@@ -156,10 +157,15 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       if (!expected) throw new Error('Runtime output schema is unresolved.');
       if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
       const result = operator.execute(node, inputValues, expected, prepared.get(node.id));
+      const command = node.params?.command;
+      if (result.kind === 'table' && (command?.kind === 'calculate-column' || command?.kind === 'range' || command?.kind === 'add-row')) {
+        const diagnostics = divisionWarnings(result.table, command.kind === 'calculate-column' ? command.id : undefined);
+        warnings.push(...diagnostics.map(diagnostic => ({ ...diagnostic, node: node.id })));
+      }
       const actual = result.kind === 'table' ? schemaForTable(result.table) : { kind: 'column' as const, column: result.column.schema };
       if (!sameSchema(expected, actual)) throw new Error('Output schema differs from inference.');
       outputs.set(node.id, result);
     }
-    return { outputs, diagnostics: plan.diagnostics };
+    return { outputs, diagnostics: [...plan.diagnostics, ...warnings] };
   } catch (cause) { return { outputs: new Map(), diagnostics: [...plan.diagnostics, error(current!, 'execution-failed', cause instanceof Error ? cause.message : 'Execution failed.')] }; }
 }

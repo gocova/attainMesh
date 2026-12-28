@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cell, editCell, pasteCells } from './grid-helpers';
+import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
 
 test('import, edit, validate and round-trip a mapped roster', async ({ page, context, baseURL }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -20,18 +20,18 @@ test('import, edit, validate and round-trip a mapped roster', async ({ page, con
   await editCell(grid, 1, 1, '001'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Duplicate keys'); await expect(cell(grid, 1, 1)).toHaveText('002');
   await editCell(grid, 0, 0, '+005'); await expect(cell(grid, 0, 0)).toHaveText('5');
   await table.getByRole('button', { name: '+ New row' }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
-  await table.getByLabel('New column name').fill('Extra'); await table.getByRole('button', { name: 'Add column' }).click();
-  await table.getByText('Manage columns').click(); await table.getByLabel('Rename Extra').fill('Flag'); await table.getByLabel('Rename Extra').press('Tab'); await table.getByLabel('Change type Flag').selectOption('boolean');
+  await addBlankColumn(page, 'Extra');
+  await grid.getByRole('button', { name: 'Actions Extra' }).click(); await table.getByLabel('Rename Extra').fill('Flag'); await table.getByLabel('Rename Extra').press('Tab'); await grid.getByRole('button', { name: 'Actions Flag' }).click(); await table.getByLabel('Change type Flag').selectOption('boolean');
   await editCell(grid, 3, 0, 'true'); await expect(cell(grid, 3, 0)).toHaveText('true');
   await grid.getByRole('button', { name: 'Remove row 003' }).click(); await expect(cell(grid, 1, 2)).toHaveCount(0);
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export CSV' }).click(); const data = Buffer.concat(await (await (await downloading).createReadStream()).toArray());
   expect(data.toString()).toBe('"Quota","ID","Note","Flag"\r\n5,"001","line one\nline two",true\r\n20,"002","",\r\n');
-  await table.getByRole('button', { name: 'Remove column Flag' }).click(); await expect(grid.getByRole('columnheader', { name: 'Flag' })).toHaveCount(0);
+  await grid.getByRole('button', { name: 'Actions Flag' }).click(); await table.getByRole('button', { name: 'Remove column Flag' }).click(); await expect(grid.getByRole('columnheader', { name: 'Flag' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Import CSV', exact: true }).click();
   await file.setInputFiles({ name: 'roundtrip.csv', mimeType: 'text/csv', buffer: data }); await page.getByLabel('Key ID').check(); await page.getByLabel('Type for Quota').selectOption('money'); await page.getByLabel('Currency for Quota').fill('EUR'); await page.getByLabel('Type for Flag').selectOption('boolean'); await page.getByRole('button', { name: 'Import table' }).click();
   const roundtrip = page.getByRole('region', { name: 'roundtrip' }), copy = roundtrip.locator('revo-grid');
   await expect(cell(copy, 1, 0)).toHaveText('001'); await expect(cell(copy, 0, 1)).toHaveText('20'); await expect(cell(copy, 2, 0)).toHaveText('line one\nline two'); await expect(cell(copy, 3, 0)).toHaveText('true');
-  await roundtrip.getByText('Manage columns').click(); await expect(roundtrip.getByLabel('Change type Quota')).toHaveValue('money'); await expect(roundtrip.getByLabel('Change type Flag')).toHaveValue('boolean'); await expect(roundtrip.getByText('EUR')).toBeVisible();
+  await copy.getByRole('button', { name: 'Actions Quota' }).click(); await expect(roundtrip.getByLabel('Change type Quota')).toHaveValue('money'); await expect(roundtrip.getByText('EUR')).toBeVisible(); await copy.getByRole('button', { name: 'Actions Flag' }).click(); await expect(roundtrip.getByLabel('Change type Flag')).toHaveValue('boolean');
   expect([...origins]).toEqual([new URL(baseURL!).origin]);
 });
 

@@ -12,6 +12,7 @@ type Props = {
   sort?: { column: ColumnId; direction: 'ascending' | 'descending' };
   sortColumn: (column: ColumnId) => void;
   openMenu: (column: ColumnId) => void;
+  openAdd: () => void;
   moveColumn: (column: ColumnId, target: number) => void;
   filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
   sourceEditable: boolean; removeRow: (row: RowKey) => void;
@@ -209,12 +210,13 @@ export default function Spreadsheet(props: Props) {
     previousRevision = state.revision;
     previousRows = state.rows;
     grid.columns = state.table.columns.map((column, index) => ({
-      prop: column.id, name: column.label, size: 150, editor: column.type === 'text' ? 'multiline' : 'typed',
+      prop: column.id, name: column.label, size: index === state.table.columns.length - 1 ? 250 : 150, readonly: !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
       columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
       columnTemplate: h => h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (dragged?.revision === props.revision) props.moveColumn(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
         h('span', { draggable: true, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),
-        h('button', { 'aria-label': `Sort ${column.label}`, 'aria-description': state.filters.filter(filter => filter.column === column.id).map(filter => `Filter ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('; ') || undefined, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${state.filters.filter(filter => filter.column === column.id).map(filter => ` • ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('')}`),
+        h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': state.filters.filter(filter => filter.column === column.id).map(filter => `Filter ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('; ') || undefined, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${state.filters.filter(filter => filter.column === column.id).map(filter => ` • ${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`).join('')}`),
         h('button', { 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu(column.id); } }, '⋮'),
+        index === state.table.columns.length - 1 ? h('button', { class: 'add-column', 'aria-label': 'Add column', onClick: (event: Event) => { event.stopPropagation(); props.openAdd(); } }, '+ Add column') : null,
       ]),
     }));
     const byId = new Map(state.table.rows.map(row => [row.key, row]));

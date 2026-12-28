@@ -1,4 +1,5 @@
 import type { Diagnostic, NodeId } from '../model/project.ts';
+import { arithmeticUnit } from './units.ts';
 
 /** Ordered identities define the row set at each axis. */
 export interface Axis { readonly id: string; readonly keys: readonly string[] }
@@ -127,11 +128,7 @@ function sharedAxis(a?: Axis, b?: Axis): Axis | undefined {
 }
 
 function arithmetic(kind: 'add' | 'multiply'): Operator {
-  const resultUnit = (a: string, b: string) => {
-    if (kind === 'add') return a === b ? a : undefined;
-    if (a === 'ratio') return b;
-    if (b === 'ratio') return a;
-  };
+  const resultUnit = (a: string, b: string) => arithmeticUnit(kind, a, b);
   return {
     infer(_node, [a, b], [partialA, partialB]) {
       const left = a ?? partialA;

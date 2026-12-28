@@ -1,5 +1,5 @@
 import { createMemo, For, Show } from 'solid-js';
-import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
 import TableEditor, { download } from './table.tsx';
@@ -16,7 +16,7 @@ type Props = {
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   selectRevision: (table: TableId, revision: string) => void;
-  editTable: (table: TableId, action: TableCommand, filterRevision?: string) => InputTable;
+  editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable;
   layout: WorkspaceLayout;
   setLayout: (layout: WorkspaceLayout) => void;
 };
@@ -24,6 +24,7 @@ type Props = {
 export default function TableWorkspace(props: Props) {
   let openImport: ((trigger: HTMLElement) => void) | undefined;
   let editFilter: (() => void) | undefined;
+  let editCalculation: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
   const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
@@ -51,6 +52,7 @@ export default function TableWorkspace(props: Props) {
   });
 
   const label = (operation: string) => operation === 'source' ? 'Source' : `Edit: ${operation}`;
+  const columnLabel = (revision: string | undefined, column: ColumnId) => graph()?.revisions.find(item => item.id === revision)?.table.columns.find(item => item.id === column)?.label ?? column;
   const select = (revision: string) => {
     if (props.activeTable) props.selectRevision(props.activeTable, revision);
   };
@@ -93,6 +95,9 @@ export default function TableWorkspace(props: Props) {
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'filter'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editFilter?.(); }}>Edit selected filter</button>
           </Show>
+          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
+            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}>Edit selected calculation</button>
+          </Show>
           <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
             <div class="lineage-scroll"><div class="lineage-canvas" style={{ width: `${width()}px` }}>
               <svg aria-hidden="true" width={width()} height="155" viewBox={`0 0 ${width()} 155`}>
@@ -110,6 +115,7 @@ export default function TableWorkspace(props: Props) {
                   aria-pressed={!selectedProgram() && selectedRevision() === node.output ? "true" : "false"} onClick={() => select(node.output)}>
                   <strong>{label(node.operation)} revision {index() + 1}</strong>
                   <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
+                  {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
                 </button>;
               }}</For>
             </div></div>
@@ -139,7 +145,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
+          <TableEditor registerEditCalculation={open => { editCalculation = open; }} registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
             if (!tableSelector?.isConnected) return false;
             tableSelector.focus();
             return true;

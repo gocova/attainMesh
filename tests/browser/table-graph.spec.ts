@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cell, editCell, pasteCells } from './grid-helpers';
+import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
 
 test('table and graph share revisions, support branching and preserve navigation state', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -8,7 +8,7 @@ test('table and graph share revisions, support branching and preserve navigation
   const grid = page.locator('revo-grid');
   await pasteCells(page, grid, 1, 0, '10\n20');
   await expect(cell(grid, 1, 1)).toHaveText('20');
-  await page.getByLabel('New column name').fill('Notes'); await page.getByRole('button', { name: 'Add column' }).click();
+  await addBlankColumn(page, 'Notes');
   await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(grid.getByRole('columnheader', { name: 'Notes' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Redo revision' }).click(); await expect(grid.getByRole('columnheader', { name: 'Notes' })).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: range/ })).toHaveCount(1);

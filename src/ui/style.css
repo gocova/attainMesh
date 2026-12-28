@@ -107,14 +107,13 @@ caption { font-weight: 700; }
 .new-row-draft label { display: grid; gap: 3px; font-size: 12px; }
 .grid-column-header { display: flex; align-items: center; width: 100%; }
 .grid-column-header button { padding: 2px 4px; border: 0; font-size: 12px; }
+.grid-column-header .column-sort { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-column-header .add-column { flex-shrink: 0; white-space: nowrap; }
 .column-drag { cursor: grab; padding: 2px; }
 .grid-column-header.drop-target { box-shadow: inset 3px 0 #126d72; }
 .column-menu, .filter-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px; background: #f2f8f7; }
 .filter-draft label { display: grid; }
+.column-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px; background: #f2f8f7; }
+.column-draft label { display: grid; }
 .spreadsheet-grid revo-grid { display: block; height: 100%; width: 100%; }
 .spreadsheet-grid .spreadsheet-cell-edit { width: 100%; max-width: none; height: 100%; resize: none; padding: 4px 6px; font: inherit; }
-.column-management { margin: 10px 0; }
-.column-management summary { cursor: pointer; font-weight: 600; }
-.column-controls { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 0; }
-.column-control { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
-.column-control label { display: grid; font-size: 12px; }

@@ -20,7 +20,8 @@ export type RowKey = Id<'row-key'>;
 export type Revision = number & { readonly [idBrand]: 'revision' };
 
 export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
-export type Column = { readonly id: ColumnId; readonly label: string } & (
+export type Calculation = { readonly left: ColumnId; readonly right: ColumnId; readonly operation: 'add' | 'subtract' | 'multiply' | 'divide' };
+export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation } & (
   | { readonly type: 'money'; readonly currency: string }
   | { readonly type: Exclude<ValueType, 'money'> }
 );

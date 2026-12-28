@@ -1,12 +1,13 @@
 import { createEffect, createMemo, createSignal, For, lazy, onCleanup, Show, Loading } from 'solid-js';
-import type { ColumnId, Draft, InputTable, ProjectId, Revision, RowKey, TableId, ValueType } from '../model/project.ts';
+import type { ColumnId, Draft, InputTable, NodeId, ProjectId, Revision, RowKey, TableId, ValueType } from '../model/project.ts';
+import { executeUnified, planUnified, schemaForTable } from '../core/unified.ts';
 import {
   applyTableCommand, exportCsv, importCsv, parseCsv, parseTypedValue, replaceTable,
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
 import { isSourceEditLineage, tableChildren, type TableRevision } from '../model/table-graph.ts';
 
-type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, filterRevision?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; registerEditFilter: (open: () => void) => void; focusTable: () => boolean };
+type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; registerEditFilter: (open: () => void) => void; registerEditCalculation: (open: () => void) => void; focusTable: () => boolean };
 const Spreadsheet = lazy(() => import('./spreadsheet.tsx'));
 const id = () => crypto.randomUUID();
 const types: readonly ValueType[] = ['text', 'money', 'ratio', 'boolean'];
@@ -24,7 +25,7 @@ export function download(table: InputTable) {
 function EditableTable(props: {
   table: InputTable;
   revision: string;
-  edit: (action: TableCommand, filterRevision?: string) => InputTable | undefined;
+  edit: (action: TableCommand, revisedOutput?: string) => InputTable | undefined;
   report: (message: string) => void;
   message: string;
   sourceEditable: boolean;
@@ -32,17 +33,23 @@ function EditableTable(props: {
   appliedFilters: readonly Extract<TableCommand, { kind: 'filter' }>[];
   filterInput?: TableRevision;
   registerEditFilter: (open: () => void) => void;
+  calculation?: Extract<TableCommand, { kind: 'calculate-column' }>;
+  calculationInput?: TableRevision;
+  registerEditCalculation: (open: () => void) => void;
 }) {
   const [sort, setSort] = createSignal<{ column: ColumnId; direction: 'ascending' | 'descending' }>();
   const [draftRow, setDraftRow] = createSignal<Partial<Record<ColumnId, string>> | undefined>();
-  const [newColumn, setNewColumn] = createSignal('');
+  const [addMenu, setAddMenu] = createSignal(false);
+  const [columnDraft, setColumnDraft] = createSignal<{ kind: 'blank' | 'calculated'; id: ColumnId; label: string; type: ValueType; currency: string; left: ColumnId | ''; right: ColumnId | ''; operation: 'add' | 'subtract' | 'multiply' | 'divide'; revision: string; editing: boolean }>();
   const [menu, setMenu] = createSignal<ColumnId>();
   const [filterDraft, setFilterDraft] = createSignal<{ column: ColumnId; operator: Extract<TableCommand, { kind: 'filter' }>['operator']; value: string; revision: string; editing: boolean }>();
   let editor: HTMLElement | undefined;
   let menuGroup: HTMLDivElement | undefined;
   let filterGroup: HTMLDivElement | undefined;
+  let addOptions: HTMLDivElement | undefined;
+  let columnName: HTMLInputElement | undefined;
+  let columnOpener: HTMLElement | undefined;
   let rowKeyInput: HTMLInputElement | undefined;
-  let columnManagement: HTMLDetailsElement | undefined;
   let newRowButton: HTMLButtonElement | undefined;
   let previousRevision: string | undefined;
   let lastEdit: InputTable | undefined;
@@ -64,7 +71,7 @@ function EditableTable(props: {
   createEffect(() => ({ revision: props.revision, table: props.table }), current => {
     if (previousRevision !== undefined && previousRevision !== current.revision) {
       if (lastEdit !== current.table) setSort(undefined);
-      setDraftRow(undefined); setFilterDraft(undefined); setMenu(undefined);
+      setDraftRow(undefined); setFilterDraft(undefined); setColumnDraft(undefined); setAddMenu(false); setMenu(undefined);
     }
     previousRevision = current.revision;
     lastEdit = undefined;
@@ -78,6 +85,8 @@ function EditableTable(props: {
     editor?.querySelector<HTMLButtonElement>(`[data-column-actions="${CSS.escape(column)}"]`)?.focus();
   }
   function openMenu(column: ColumnId) {
+    setAddMenu(false);
+    setColumnDraft(undefined);
     setMenu(column);
     queueMicrotask(() => menuGroup?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
   }
@@ -110,44 +119,86 @@ function EditableTable(props: {
     }
   });
   props.registerEditFilter(() => { if (props.filter) openFilter(props.filter.column, true); });
+  function openAddMenu() {
+    columnOpener = editor?.querySelector<HTMLButtonElement>('.add-column') ?? undefined;
+    setMenu(undefined);
+    setFilterDraft(undefined);
+    setColumnDraft(undefined);
+    setAddMenu(true);
+    queueMicrotask(() => addOptions?.querySelector('button')?.focus());
+  }
+  function cancelColumn() {
+    setAddMenu(false);
+    setColumnDraft(undefined);
+    columnOpener?.focus();
+  }
+  function openColumn(kind: 'blank' | 'calculated', editing = false) {
+    const previous = editing ? props.calculation : undefined;
+    const input = editing ? props.calculationInput?.table : props.table;
+    const numeric = input?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? [];
+    setColumnDraft({ kind, id: previous?.id ?? id() as ColumnId, label: previous?.label ?? '', type: 'text', currency: 'USD', left: previous?.left ?? numeric[0]?.id ?? '', right: previous?.right ?? numeric[1]?.id ?? numeric[0]?.id ?? '', operation: previous?.operation ?? 'add', revision: props.revision, editing });
+    setAddMenu(false);
+    setMenu(undefined);
+    setFilterDraft(undefined);
+    queueMicrotask(() => columnName?.focus());
+  }
+  props.registerEditCalculation(() => {
+    if (!props.calculation) return;
+    columnOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    openColumn('calculated', true);
+  });
+  const columnPreview = createMemo(() => {
+    const draft = columnDraft(); if (!draft) return undefined;
+    try {
+      if (draft.revision !== props.revision) throw new Error('The selected revision changed; reopen the column assistant.');
+      const input = draft.editing ? props.calculationInput?.table : props.table;
+      if (!input) throw new Error('The calculation input is unavailable.');
+      const command: TableCommand = draft.kind === 'blank'
+        ? { kind: 'add-column', id: draft.id, label: draft.label, type: draft.type, currency: draft.currency, initializeNulls: true }
+        : { kind: 'calculate-column', id: draft.id, label: draft.label, left: draft.left as ColumnId, right: draft.right as ColumnId, operation: draft.operation };
+      const sourceId = 'column-preview-source' as NodeId, outputId = 'column-preview-output' as NodeId;
+      const plan = planUnified([{ id: sourceId, operator: 'table.source', inputs: [], params: { source: sourceId, tableSchema: schemaForTable(input) } }, { id: outputId, operator: `table.${command.kind}`, inputs: [sourceId], params: { command } }]);
+      const result = executeUnified(plan, new Map([[sourceId, { kind: 'table', table: input }]]));
+      const failure = result.diagnostics.find(item => item.severity === 'error'); if (failure) throw new Error(failure.message);
+      const output = result.outputs.get(outputId); if (output?.kind !== 'table') throw new Error('Preview is unavailable.');
+      const col = output.table.columns.find(item => item.id === draft.id)!;
+      return { command, column: col, values: output.table.rows.slice(0, 5).map(row => row.cells[col.id]), warning: result.diagnostics.find(item => item.severity === 'warning')?.message };
+    } catch (error) { return { error: errorMessage(error, 'Invalid column.') }; }
+  });
 
   function beforeGrid() {
-    if (columnManagement?.open) {
-      const controls = columnManagement.querySelectorAll<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)');
-      if (controls.length) return controls[controls.length - 1];
-    }
-    return columnManagement?.querySelector('summary') ?? undefined;
+    return editor?.querySelector<HTMLElement>('[data-column-actions]') ?? undefined;
   }
 
   return <section class="editable-table" ref={editor} aria-label={props.table.label}>
     <div class="table-toolbar"><h2>{props.table.label}</h2></div>
     <p class="muted">Key: {columns().get(props.table.keyColumn)?.label}. Paste a rectangular tab-separated range into a cell.</p>
-    <details class="column-management" ref={columnManagement}><summary>Manage columns</summary><div class="column-controls"><For each={columnIds()}>{columnId => {
-      const column = () => columns().get(columnId)!;
-      const currency = () => { const current = column(); return current.type === 'money' ? current.currency : undefined; };
-      return <div class="column-control">
-        <label>Column name <input aria-label={`Rename ${column().label}`} value={column().label} onChange={event => {
-          const result = edit({ kind: 'rename-column', id: columnId, label: event.currentTarget.value });
-          event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.label ?? column().label;
-        }} /></label>
-        <label>Type <select aria-label={`Change type ${column().label}`} value={column().type} disabled={columnId === props.table.keyColumn} onChange={event => {
-          const result = edit({ kind: 'change-type', id: columnId, type: event.currentTarget.value as ValueType });
-          event.currentTarget.value = result?.columns.find(item => item.id === columnId)?.type ?? column().type;
-        }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
-        <Show when={currency()}><span>{currency()}</span></Show>
-        <Show when={columnId !== props.table.keyColumn}><button aria-label={`Remove column ${column().label}`} onClick={() => edit({ kind: 'remove-column', id: columnId })}>Remove column</button></Show>
-      </div>;
-    }}</For></div></details>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} removeRow={rowId => edit({ kind: 'remove-row', rowId })} edit={edit} report={props.report} before={beforeGrid} after={() => newRowButton} />
+      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openAdd={openAddMenu} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} removeRow={rowId => edit({ kind: 'remove-row', rowId })} edit={edit} report={props.report} before={beforeGrid} after={() => newRowButton} />
     </Loading>
     <p role="status" aria-label="Table updates">{props.message}</p>
     <Show when={menu()}>{columnId => <div ref={menuGroup} class="column-menu" role="group" aria-label={`Actions for ${columns().get(columnId())?.label}`}>
       <button disabled={columnIds().indexOf(columnId()) === 0} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) - 1)}>Move left</button>
       <button disabled={columnIds().indexOf(columnId()) === columnIds().length - 1} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) + 1)}>Move right</button>
       <button onClick={() => openFilter(columnId())}>Filter column</button>
+      <label>Column name <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
+      <label>Type <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
+      <Show when={columns().get(columnId())?.type === 'money'}><span>{(columns().get(columnId()) as { currency: string }).currency}</span></Show>
+      <Show when={columnId() !== props.table.keyColumn}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}>Remove column</button></Show>
       <Show when={props.filter?.column === columnId()}><button onClick={() => openFilter(columnId(), true)}>Edit filter</button></Show>
       <button onClick={() => { const column = columnId(); setMenu(undefined); focusColumn(column); }}>Close menu</button>
+    </div>}</Show>
+    <Show when={addMenu()}><div ref={addOptions} class="column-menu" role="group" aria-label="Add column options"><button onClick={() => openColumn('blank')}>Blank column</button><button onClick={() => openColumn('calculated')}>Calculated column</button><button onClick={cancelColumn}>Cancel</button></div></Show>
+    <Show when={columnDraft()}>{draft => <div class="column-draft" role="group" aria-label={draft().kind === 'blank' ? 'Blank column' : 'Calculated column'}>
+      <label>Column name <input ref={columnName} aria-label="New column name" value={draft().label} onInput={event => setColumnDraft({ ...draft(), label: event.currentTarget.value })} /></label>
+      <Show when={draft().kind === 'blank'} fallback={<>
+        <label>Left input <select value={draft().left} onChange={event => setColumnDraft({ ...draft(), left: event.currentTarget.value as ColumnId })}><option value="">Select a column</option><For each={(draft().editing ? props.calculationInput?.table : props.table)?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? []}>{col => <option value={col.id}>{col.label}</option>}</For></select></label>
+        <label>Operation <select value={draft().operation} onChange={event => setColumnDraft({ ...draft(), operation: event.currentTarget.value as 'add' | 'subtract' | 'multiply' | 'divide' })}><option value="add">Add</option><option value="subtract">Subtract</option><option value="multiply">Multiply</option><option value="divide">Divide</option></select></label>
+        <label>Right input <select value={draft().right} onChange={event => setColumnDraft({ ...draft(), right: event.currentTarget.value as ColumnId })}><option value="">Select a column</option><For each={(draft().editing ? props.calculationInput?.table : props.table)?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? []}>{col => <option value={col.id}>{col.label}</option>}</For></select></label>
+      </>}><label>Type <select aria-label="New column type" value={draft().type} onChange={event => setColumnDraft({ ...draft(), type: event.currentTarget.value as ValueType })}>{types.map(type => <option value={type}>{type}</option>)}</select></label><Show when={draft().type === 'money'}><label>Currency <input aria-label="New column currency" value={draft().currency} onInput={event => setColumnDraft({ ...draft(), currency: event.currentTarget.value })} /></label></Show></Show>
+      <p role="status" aria-label="Column preview">{(() => { const preview = columnPreview(); if (!preview?.command || !preview.column) return preview?.error; return `First five rows — ${preview.column.type}${preview.column.type === 'money' ? ` (${preview.column.currency})` : ''}: ${preview.values.map(value => value == null ? 'null' : String(value)).join(', ') || 'no rows'}${preview.warning ? `. ${preview.warning}` : ''}`; })()}</p>
+      <button disabled={!columnPreview()?.command} onClick={() => { const command = columnPreview()?.command; if (!command) return; const result = props.edit(command, draft().editing ? draft().revision : undefined); if (result) { if (result !== props.table) lastEdit = result; setColumnDraft(undefined); } }}>Add column</button>
+      <button onClick={cancelColumn}>Cancel column</button>
     </div>}</Show>
     <Show when={filterDraft()}>{draft => <div ref={filterGroup} class="filter-draft" role="group" aria-label="Filter condition">
       <strong>Filter {columns().get(draft().column)?.label}</strong>
@@ -185,10 +236,6 @@ function EditableTable(props: {
         }}>Save row</button><button onClick={() => { setDraftRow(undefined); newRowButton?.focus(); }}>Cancel row</button>
       </div>}</Show>
     </Show>
-    <div class="table-toolbar">
-      <label>New column name <input value={newColumn()} onInput={event => setNewColumn(event.currentTarget.value)} /></label>
-      <button onClick={() => { if (edit({ kind: 'add-column', id: id() as ColumnId, label: newColumn(), type: 'text' })) setNewColumn(''); }}>Add column</button>
-    </div>
   </section>;
 }
 
@@ -255,12 +302,12 @@ export default function TableEditor(props: Props) {
     }
   }
 
-  function edit(tableId: TableId, action: TableCommand, filterRevision?: string) {
+  function edit(tableId: TableId, action: TableCommand, revisedOutput?: string) {
     const draft = props.draft;
     const table = draft?.project.tables.find(item => item.id === tableId);
     if (!draft || !table) return;
     try {
-      const updated = props.editTable(tableId, action, filterRevision);
+      const updated = props.editTable(tableId, action, revisedOutput);
       setEditMessage('Table updated.');
       return updated;
     } catch (error) {
@@ -332,7 +379,7 @@ export default function TableEditor(props: Props) {
               <span>Historical preview. Current results use the latest committed revision.</span>
             </Show>
           </div>
-          <EditableTable registerEditFilter={props.registerEditFilter} table={selectedTable()} revision={selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} filter={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'filter' ? command : undefined; })()} appliedFilters={appliedFilters()} filterInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
+          <EditableTable registerEditFilter={props.registerEditFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} revision={selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} filter={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'filter' ? command : undefined; })()} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} filterInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
         </>;
       }}
     </For>

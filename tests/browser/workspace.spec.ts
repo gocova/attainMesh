@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type {} from '@revolist/revogrid/loader';
-import { cell, editCell, pasteCells } from './grid-helpers';
+import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
 
 test('stacked workspace keeps path, revisions and pane controls in sync', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -29,7 +29,7 @@ test('stacked workspace keeps path, revisions and pane controls in sync', async 
   await expect(path.getByRole('button', { name: 'Edit: range' })).toHaveAttribute('aria-current', 'step');
   await expect(cell(sheet, 1, 0)).toHaveText('10');
   await expect(cell(sheet, 1, 1)).toHaveText('20');
-  await page.getByLabel('New column name').fill('Note'); await page.getByRole('button', { name: 'Add column' }).click();
+  await addBlankColumn(page, 'Note');
   await expect(path.getByRole('button')).toHaveCount(3); await expect(editor.locator('svg path')).toHaveCount(2);
   await expect(path.getByRole('button', { name: 'Edit: add-column' })).toHaveAttribute('aria-current', 'step');
   await expect(editor.getByRole('button', { name: /Edit: add-column revision 3 Input: revision 2/ })).toHaveAttribute('aria-pressed', 'true');
