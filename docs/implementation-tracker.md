@@ -2,6 +2,16 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0A · Prompt 01
+
+**Status** — Implemented and independently verified. [Prompt 01](impl/261227_0A/01-commercial-operators.md) and its [operator editor addendum](impl/261227_0A/OPERATOR-EDITOR-ADDENDUM.md).
+
+- Added typed keyed lookups, weighted allocation, grouped totals, arithmetic and scoped publications to the shared execution registry. The independent policy programs reproduced 35.15 and 29.55 over the same commercial publications, a −5.60 difference. Browser batching and single-world replay agreed.
+- The 36-entry toolbar opens selected Inspector drafts. The review routed table commands through the persisted revision graph, tightened lookup and port validation, and verified that the selected world is retained when moving between an operator draft and an executable node.
+- [Prompt 02](impl/261227_0A/02-transformation-workflow.md) remains pending for the full imported-roster workflow and equivalent graph authoring. Policy-only snapshot reuse remains a later-stage gate.
+
+**Evidence** — [Implementation ledger](impl/261227_0A/STATUS.md#operator-toolbar-and-integrated-golden-completion) and [independent review](impl/261227_0A/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_07 · Prompt 02
 
 **Status** — Implemented and independently verified. This completes the prompts in Set 07.

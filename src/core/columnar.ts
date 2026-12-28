@@ -131,8 +131,12 @@ function sharedAxis(a?: Axis, b?: Axis): Axis | undefined {
   return a ?? b;
 }
 
-function arithmetic(kind: 'add' | 'multiply'): Operator {
-  const resultUnit = (a: string, b: string) => arithmeticUnit(kind, a, b);
+function arithmetic(kind: 'add' | 'subtract' | 'multiply' | 'divide' | 'max' | 'gt' | 'gte' | 'lt' | 'lte' | 'eq'): Operator {
+  const comparison = kind === 'gt' || kind === 'gte' || kind === 'lt' || kind === 'lte' || kind === 'eq';
+  const resultUnit = (a: string, b: string) => {
+    if (comparison) return a === b ? 'ratio' : undefined;
+    return arithmeticUnit(kind === 'max' ? 'add' : kind as 'add' | 'subtract' | 'multiply' | 'divide', a, b);
+  };
   return {
     infer(_node, [a, b], [partialA, partialB]) {
       const left = a ?? partialA;
@@ -143,7 +147,7 @@ function arithmetic(kind: 'add' | 'multiply'): Operator {
       if (!a || !b || !unit || (a.entity && b.entity && !entity) || (a.world && b.world && !world)) {
         return { partial: { ...numeric, entity, world, unit } };
       }
-      return { schema: { ...numeric, entity, world, unit, nullable: a.nullable || b.nullable } };
+      return { schema: { ...numeric, entity, world, unit, nullable: a.nullable || b.nullable || kind === 'divide' } };
     },
     validate(node, [a, b]) {
       if (node.inputs.length !== 2) return [error(node, 'input-count', `${kind} requires two inputs.`)];
@@ -156,9 +160,9 @@ function arithmetic(kind: 'add' | 'multiply'): Operator {
         }
       }
       if (!resultUnit(a.unit, b.unit)) {
-        diagnostics.push(error(node, 'unit-mismatch', kind === 'add'
-          ? 'Addition requires matching units.'
-          : 'Multiplication requires at least one ratio input.'));
+        diagnostics.push(error(node, 'unit-mismatch', kind === 'multiply' ? 'Multiplication requires at least one ratio input.'
+          : kind === 'divide' ? 'Division requires equal units or a ratio denominator.'
+          : `${kind} requires matching units.`));
       }
       return diagnostics;
     },
@@ -175,7 +179,20 @@ function arithmetic(kind: 'add' | 'multiply'): Operator {
           const ai = w * aWorldStride + e * aEntityStride;
           const bi = w * bWorldStride + e * bEntityStride;
           if (a.validity[ai] !== 1 || b.validity[bi] !== 1) continue;
-          const value = kind === 'add' ? a.values[ai] + b.values[bi] : a.values[ai] * b.values[bi];
+          if (kind === 'divide' && b.values[bi] === 0) continue;
+          let value: number;
+          switch (kind) {
+            case 'add': value = a.values[ai] + b.values[bi]; break;
+            case 'subtract': value = a.values[ai] - b.values[bi]; break;
+            case 'multiply': value = a.values[ai] * b.values[bi]; break;
+            case 'divide': value = a.values[ai] / b.values[bi]; break;
+            case 'max': value = Math.max(a.values[ai], b.values[bi]); break;
+            case 'gt': value = Number(a.values[ai] > b.values[bi]); break;
+            case 'gte': value = Number(a.values[ai] >= b.values[bi]); break;
+            case 'lt': value = Number(a.values[ai] < b.values[bi]); break;
+            case 'lte': value = Number(a.values[ai] <= b.values[bi]); break;
+            case 'eq': value = Number(a.values[ai] === b.values[bi]); break;
+          }
           if (!Number.isFinite(value)) throw new Error('Arithmetic produced a non-finite value.');
           const index = w * entities + e;
           values[index] = value;
@@ -187,8 +204,51 @@ function arithmetic(kind: 'add' | 'multiply'): Operator {
   };
 }
 
+const select: Operator = {
+  infer(_node, [condition, yes, no]) {
+    if (!condition || !yes || !no || condition.unit !== 'ratio' || yes.unit !== no.unit) return {};
+    let entity = yes.entity, world = yes.world;
+    for (const input of [no, condition]) {
+      if (entity && input.entity && !sameAxis(entity, input.entity)) return {};
+      if (world && input.world && !sameAxis(world, input.world)) return {};
+      entity ??= input.entity;
+      world ??= input.world;
+    }
+    return { schema: { ...numeric, entity, world, unit: yes.unit, nullable: condition.nullable || yes.nullable || no.nullable } };
+  },
+  validate(node, inputs) {
+    if (node.inputs.length !== 3 || inputs.some(input => !input)) return [error(node, 'input-count', 'Select requires a condition and two values.')];
+    const diagnostics = inputs.flatMap(input => shapeErrors(node, input!));
+    if (diagnostics.length) return diagnostics;
+    if (!select.infer(node, inputs, []).schema) return [error(node, 'invalid-select', 'Select requires a ratio condition and compatible value units and axes.')];
+    return [];
+  },
+  execute(_node, inputs, schema, context) {
+    const { values, validity } = context.allocate(schema);
+    const entities = width(schema), worlds = schema.world?.keys.length ?? 1;
+    const index = (column: ColumnView, world: number, entity: number) =>
+      (column.schema.world ? world * width(column.schema) : 0) + (column.schema.entity ? entity : 0);
+    for (let world = 0; world < worlds; world++) {
+      for (let entity = 0; entity < entities; entity++) {
+        const conditionIndex = index(inputs[0], world, entity);
+        if (!inputs[0].validity[conditionIndex]) continue;
+        const condition = inputs[0].values[conditionIndex];
+        if (condition !== 0 && condition !== 1) throw new Error('Select condition must be 0 or 1.');
+        const branch = inputs[condition === 1 ? 1 : 2];
+        const branchIndex = index(branch, world, entity);
+        if (!branch.validity[branchIndex]) continue;
+        const outputIndex = world * entities + entity;
+        values[outputIndex] = branch.values[branchIndex];
+        validity[outputIndex] = 1;
+      }
+    }
+    return { schema, values, validity, ownership: 'produced' };
+  },
+};
+
 export const operators: ReadonlyMap<string, Operator> = new Map([
-  ['source', source], ['add', arithmetic('add')], ['multiply', arithmetic('multiply')],
+  ['source', source], ['add', arithmetic('add')], ['subtract', arithmetic('subtract')], ['multiply', arithmetic('multiply')], ['divide', arithmetic('divide')], ['max', arithmetic('max')], ['gt', arithmetic('gt')], ['gte', arithmetic('gte')],
+  ['lt', arithmetic('lt')], ['lte', arithmetic('lte')], ['eq', arithmetic('eq')], ['select', select],
 ]);
 
 export function planDag(nodes: readonly DagNode[], registry: ReadonlyMap<string, Operator> = operators): Plan {

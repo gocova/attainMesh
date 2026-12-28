@@ -1,0 +1,63 @@
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import type { ColumnId, InputTable } from '../model/project.ts';
+import { applyTableCommand, type TableCommand } from '../model/table.ts';
+
+type Group = Extract<TableCommand, { kind: 'group-by' }>;
+type Aggregate = Group['aggregates'][number];
+export default function GroupInspector(props: {
+  input: InputTable;
+  command?: Group;
+  save: (command: Group) => void;
+  cancel?: () => void;
+}) {
+  const [keys, setKeys] = createSignal<readonly ColumnId[]>(props.command?.keys ?? []);
+  const [keyColumn] = createSignal(props.command?.keyColumn ?? crypto.randomUUID() as ColumnId);
+  const [keyLabel, setKeyLabel] = createSignal(props.command?.keyLabel ?? 'Group key');
+  const [aggregates, setAggregates] = createSignal<readonly Aggregate[]>(props.command?.aggregates ?? [
+    { id: crypto.randomUUID() as ColumnId, label: 'Count', operation: 'count' },
+  ]);
+  const [message, setMessage] = createSignal('');
+  const numeric = () => props.input.columns.filter(column => column.type === 'ratio' || column.type === 'money');
+  const preview = createMemo(() => {
+    const command: Group = { kind: 'group-by', keys: keys(), keyColumn: keyColumn(), keyLabel: keyLabel(), aggregates: aggregates() };
+    try { return { command, table: applyTableCommand(props.input, command) }; }
+    catch (cause) { return { error: cause instanceof Error ? cause.message : 'Invalid grouping.' }; }
+  });
+  function update(id: ColumnId, change: Partial<Aggregate>) {
+    setAggregates(current => current.map(item => item.id === id ? { ...item, ...change } : item));
+  }
+  return <section class="group-inspector" aria-label="Group by settings">
+    <h2>Group by</h2>
+    <label>Group key name <input value={keyLabel()} onInput={event => setKeyLabel(event.currentTarget.value)} /></label>
+    <fieldset><legend>Grouping columns</legend><For each={props.input.columns}>{column =>
+      <label><input type="checkbox" checked={keys().includes(column.id)} onChange={event =>
+        setKeys(current => event.currentTarget.checked ? [...current, column.id] : current.filter(id => id !== column.id))} /> {column.label}</label>
+    }</For></fieldset>
+    <For each={aggregates().map(aggregate => aggregate.id)}>{(id, index) => {
+      const aggregate = () => aggregates().find(item => item.id === id)!;
+      return <div class="group-inspector-aggregate">
+      <label>Aggregation name <input aria-label={`Aggregation name ${index() + 1}`} value={aggregate().label}
+        onInput={event => update(id, { label: event.currentTarget.value })} /></label>
+      <label>Function <select aria-label={`Aggregation function ${index() + 1}`} value={aggregate().operation}
+        onChange={event => {
+          const operation = event.currentTarget.value as Aggregate['operation'];
+          update(id, { operation, column: operation === 'count' ? undefined : aggregate().column ?? numeric()[0]?.id });
+        }}><option value="count">Row count</option><option value="sum">Sum</option><option value="average">Average</option></select></label>
+      <Show when={aggregate().operation !== 'count'}><label>Input <select aria-label={`Aggregation input ${index() + 1}`} value={aggregate().column ?? ''}
+        onChange={event => update(id, { column: event.currentTarget.value as ColumnId })}>
+        <option value="">Select a column</option><For each={numeric()}>{column => <option value={column.id}>{column.label}</option>}</For>
+      </select></label></Show>
+      <button aria-label={`Remove aggregation ${index() + 1}`} onClick={() => setAggregates(current => current.filter(item => item.id !== id))}>Remove</button>
+    </div>; }}</For>
+    <button onClick={() => setAggregates(current => [...current, { id: crypto.randomUUID() as ColumnId, label: '', operation: 'count' }])}>Add aggregation</button>
+    <p role="status" aria-label="Inspector grouping preview">{preview().table ? `${preview().table!.rows.length} group(s)` : preview().error}</p>
+    <p aria-live="polite">{message()}</p>
+    <button disabled={!preview().table} onClick={() => {
+      const command = preview().command;
+      if (!command) return;
+      try { props.save(command); setMessage('Grouping saved.'); }
+      catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save grouping.'); }
+    }}>Apply grouping</button>
+    <Show when={props.cancel}><button onClick={props.cancel}>Cancel</button></Show>
+  </section>;
+}

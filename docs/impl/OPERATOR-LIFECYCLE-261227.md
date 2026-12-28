@@ -59,6 +59,12 @@ Execution prepares a sampler for each source before filling the world-major valu
 
 The browser worker receives a structured-cloned execution snapshot with the selected lineage and referenced generator assets. It uses the unified registry and checks the cumulative column buffer budget against each resolved output schema before execution. Structured cloning preserves ownership of live authoring buffers. A completed run retains bounded previews from the last world. The Inspector can replay one world for a selected node and its upstream dependencies from the same versioned snapshot. See the [worker review](261227_07/STATUS.md#prompt-02-independent-review) for bounds and measurements.
 
+## Set 0A commercial operators
+
+The unified registry supports keyed table lookup, numeric allocation and grouped sums, including relationships supplied by table columns. Lookup checks that keys match each column's declared type and rejects duplicate right-side keys. The missing-match policy controls whether an unmatched left row receives nulls or fails execution. A worker-local cache reuses resolved relationship indices for matching node, source axis and relationship content.
+
+Publications are inherited numeric views with optional name and scope metadata. Policy consumers can reference a published node or resolve a unique name within a scope. Project planning checks declared output port types against inferred schemas. The worker counts shared output buffers once in its peak column buffer metric. See the [stage ledger](261227_0A/STATUS.md#prompt-01-independent-review) for evidence and open work.
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

@@ -168,3 +168,22 @@ test('broadcast preserves a valid empty entity row set in each world', () => {
   assert.equal(result.columns.get('total').values.length, 0);
   assert.equal(result.columns.get('total').validity.length, 0);
 });
+
+test('MAX preserves units, broadcasts across worlds and propagates nulls', () => {
+  const entity = { id: 'portfolio', keys: ['A', 'B', 'C'] };
+  const world = { id: 'worlds', keys: ['w0', 'w1'] };
+  const input = (id, schema) => ({ id, operator: 'source', inputs: [], params: { source: id, schema } });
+  const estimatedSchema = { type: 'number', storage: 'float64', unit: 'USD', nullable: true, entity };
+  const allocatedSchema = { ...estimatedSchema, world };
+  const nodes = [input('estimated', estimatedSchema), input('allocated', allocatedSchema), { id: 'credit', operator: 'max', inputs: ['estimated', 'allocated'] }];
+  const source = (schema, values, validity) => ({ schema, values: Float64Array.from(values), validity: Uint8Array.from(validity), ownership: 'inherited' });
+  const result = executeDag(planDag(nodes), new Map([
+    ['estimated', source(estimatedSchema, [50, 90, 170], [1, 1, 1])],
+    ['allocated', source(allocatedSchema, [40, 95, 165, 60, 80, 0], [1, 1, 1, 1, 1, 0])],
+  ]));
+  assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual([...result.columns.get('credit').values], [50, 95, 170, 60, 90, 0]);
+  assert.deepEqual([...result.columns.get('credit').validity], [1, 1, 1, 1, 1, 0]);
+  const incompatible = nodes.map(node => node.id === 'estimated' ? input('estimated', { ...estimatedSchema, unit: 'EUR' }) : node);
+  assert.ok(planDag(incompatible).diagnostics.some(diagnostic => diagnostic.code === 'unit-mismatch'));
+});

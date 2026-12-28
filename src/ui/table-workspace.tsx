@@ -2,6 +2,7 @@ import { createMemo, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
+import { operatorCatalog } from './operator-catalog.ts';
 import TableEditor, { download } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
@@ -11,6 +12,8 @@ type Props = {
   commit: (draft: Draft) => void;
   selected?: NodeId;
   selectProgram: (id: NodeId) => void;
+  createOperator: (operation: string) => void;
+  pendingOperator?: { id: NodeId; operation: string };
   activeTable?: TableId;
   selectTable: (id: TableId) => void;
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
@@ -33,6 +36,7 @@ export default function TableWorkspace(props: Props) {
   const nodeOffsets = createMemo(() => new Map(tableNodes().map((node, index) => [node.output, index])));
   const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
   const selectedProgram = () => programs().find(node => node.id === props.selected);
+  const pendingLabel = () => operatorCatalog.find(item => item.operation === props.pendingOperator?.operation)?.label;
   const head = () => props.activeTable ? graph()?.heads[props.activeTable] : undefined;
   const materialized = createMemo(() => props.draft && props.activeTable
     ? getTableRevision(props.draft, props.activeTable, props.tableSelection[props.activeTable]) ?? getTableRevision(props.draft, props.activeTable)
@@ -70,11 +74,11 @@ export default function TableWorkspace(props: Props) {
           <For each={props.draft?.project.tables ?? []}>{table => <option value={table.id}>{table.label}</option>}</For>
         </select></label>
       </Show>
-      <Show when={selectedProgram()} fallback={<For each={path()}>{revision => {
+      <Show when={selectedProgram()?.label ?? pendingLabel()} fallback={<For each={path()}>{revision => {
         const operation = () => tableNodes()[nodeOffsets().get(revision) ?? -1]?.operation ?? 'unknown';
         return <><span aria-hidden="true">/</span><button aria-current={selectedRevision() === revision ? 'step' : undefined}
           onClick={() => select(revision)}>{label(operation())}</button></>;
-      }}</For>}>{node => <><span aria-hidden="true">/</span><span aria-current="step">{node().label}</span></>}</Show>
+      }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step">{label()}</span></>}</Show>
     </nav>
     <div class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
       <section class="workspace-pane node-pane" aria-label="Node editor">
@@ -89,7 +93,17 @@ export default function TableWorkspace(props: Props) {
           </Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
-          <div class="program-nodes"><For each={programs()}>{node =>
+          <div class="operator-toolbar" role="toolbar" aria-label="Operators">
+            <For each={operatorCatalog}>{item =>
+              <button aria-label={`Add ${item.label.toLowerCase()}`} title={item.label} disabled={!materialized()}
+                onClick={() => props.createOperator(item.operation)}>{item.icon}</button>
+            }</For>
+          </div>
+          <div class="program-nodes"><Show when={props.pendingOperator}>{pending =>
+            <button class="graph-node" aria-pressed="true" onClick={() => props.selectProgram(pending().id)}>
+              <strong>{pendingLabel()}</strong><small>Configure in Inspector</small>
+            </button>
+          }</Show><For each={programs()}>{node =>
             <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"} onClick={() => props.selectProgram(node.id)}>
               <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
             </button>
@@ -117,7 +131,7 @@ export default function TableWorkspace(props: Props) {
               <For each={tableNodes()}>{(node, index) => {
                 const parent = () => node.input ? nodeOffsets().get(node.input) : undefined;
                 return <button class="graph-node lineage-node" style={{ left: `${index() * 220 + 20}px` }}
-                  aria-pressed={!selectedProgram() && selectedRevision() === node.output ? "true" : "false"} onClick={() => select(node.output)}>
+                  aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"} onClick={() => select(node.output)}>
                   <strong>{label(node.operation)} revision {index() + 1}</strong>
                   <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
                   {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}

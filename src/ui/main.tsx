@@ -1,11 +1,14 @@
 import { render } from '@solidjs/web';
 import { createEffect, createSignal, lazy, Show } from 'solid-js';
-import type { Draft, GeneratorId, InputTable, NodeId, Program, TableId } from '../model/project.ts';
+import type { Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
-import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
+import { captureProjectExecution, commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph } from '../model/table-graph.ts';
+import { executeUnified, type UnifiedValue } from '../core/unified.ts';
+import { simulationLimits } from '../services/simulation.ts';
 import type { TableCommand } from '../model/table.ts';
+import { tableCommandDraft } from './operator-catalog.ts';
 import type { WorkspaceLayout } from './table-workspace.tsx';
 import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
 import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
@@ -24,6 +27,9 @@ function App() {
   const [tableSelection, setTableSelection] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [quick, setQuick] = createSignal(true);
   const [selected, setSelected] = createSignal<NodeId>();
+  const [pendingOperator, setPendingOperator] = createSignal<{
+    id: NodeId; operation: string; tableInput?: { table: TableId; revision: string };
+  }>();
   const [treeOpen, setTreeOpen] = createSignal(false);
   const [generatorInspection, setGeneratorInspection] = createSignal<GeneratorInspection>();
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
@@ -81,6 +87,7 @@ function App() {
   }
 
   function selectTable(table: TableId | undefined) {
+    setPendingOperator(undefined);
     setActiveTable(table);
     setGeneratorInspection(undefined);
     setSelected(undefined);
@@ -88,10 +95,12 @@ function App() {
   }
 
   function selectProgram(node: NodeId) {
+    setInspectorOpen(true);
     setGeneratorInspection(undefined);
+    if (pendingOperator()?.id === node) return;
+    setPendingOperator(undefined);
     setSelected(node);
     setLayout('both');
-    if (programNodes().some(item => item.id === node && item.operation === 'generator.draw')) setInspectorOpen(true);
   }
 
   function editGenerator(command: GeneratorCommand) {
@@ -150,14 +159,16 @@ function App() {
     }
     if (!onPath) setPathTips(current => ({ ...current, [table]: revision }));
     showRevision(table, revision);
+    const graphNode = graph?.nodes.find(item => item.output === revision && item.tableId === table);
+    if (graphNode?.command) setInspectorOpen(true);
   }
-  function editTable(table: TableId, action: TableCommand, revisedOutput?: string): InputTable {
+  function editTable(table: TableId, action: TableCommand, revisedOutput?: string, nodeId?: NodeId): InputTable {
     const current = draft();
     if (!current) throw new Error('No project loaded.');
     const input = getTableRevision(current, table, tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     if (revisedOutput !== undefined && revisedOutput !== input.id) throw new Error('The selected revision changed; reopen the editor.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by' });
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by' });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);
@@ -165,6 +176,124 @@ function App() {
     showRevision(table, output.id);
     return output.table;
   }
+
+  function cancelOperator() {
+    setPendingOperator(undefined);
+    setSelected(undefined);
+  }
+
+  const inspectorGroup = () => {
+    const current = draft(), table = activeTable(), pending = pendingOperator();
+    if (!current || !table || generatorInspection()) return;
+    const revision = getTableRevision(current, table, tableSelection()[table]);
+    if (!revision) return;
+    if (pending?.operation === 'table.group-by' && pending.tableInput?.table === table && pending.tableInput.revision === revision.id) {
+      return { key: pending.id, input: revision.table };
+    }
+    if (selected()) return;
+    const graphNode = current.project.tableGraph?.nodes.find(item => item.id === revision.nodeId);
+    if (graphNode?.command?.kind !== 'group-by' || !revision.parent) return;
+    const input = getTableRevision(current, table, revision.parent);
+    if (!input) return;
+    return { key: revision.id, input: input.table, command: graphNode.command };
+  };
+
+  const tableOperatorSettings = () => {
+    const current = draft(), table = activeTable(), pending = pendingOperator();
+    if (!current || !table || generatorInspection()) return;
+    const revision = getTableRevision(current, table, tableSelection()[table]);
+    const template = pending && tableCommandDraft(pending.operation);
+    if (template && pending.tableInput?.table === table && pending.tableInput.revision === revision?.id) return {
+      key: pending.id, input: revision.table, cancel: cancelOperator,
+      command: template.kind === 'add-row' ? { ...template, rowId: pending.id }
+        : template.kind === 'add-column' || template.kind === 'calculate-column' ? { ...template, id: pending.id }
+        : template,
+      save: (command: TableCommand) => {
+        editTable(table, command, undefined, pending.id);
+        cancelOperator();
+      },
+    };
+    if (selected()) return;
+    const command = current.project.tableGraph?.nodes.find(node => node.id === revision?.nodeId)?.command;
+    if (!revision?.parent || !command || command.kind === 'group-by') return;
+    const input = getTableRevision(current, table, revision.parent);
+    if (!input) return;
+    return {
+      key: revision.id, command, input: input.table,
+      save: (replacement: TableCommand) => {
+        if (draft() !== current || getTableRevision(current, table, tableSelection()[table])?.id !== revision.id) {
+          throw new Error('The selected revision changed.');
+        }
+        if (JSON.stringify(replacement) === JSON.stringify(command)) return;
+        if (replacement.kind === 'filter' || replacement.kind === 'calculate-column') {
+          editTable(table, replacement, revision.id);
+          return;
+        }
+        const next = commitTableCommand(current, table, input.id, replacement, () => crypto.randomUUID());
+        if (next === current) return;
+        const output = getTableRevision(next, table)!;
+        commitDraft(next);
+        setPathTips(tips => ({ ...tips, [table]: output.id }));
+        showRevision(table, output.id);
+      },
+    };
+  };
+
+  function saveGroup(command: Extract<TableCommand, { kind: 'group-by' }>) {
+    const table = activeTable();
+    if (!table) throw new Error('The active table is unavailable.');
+    const group = inspectorGroup();
+    if (!group) throw new Error('The selected revision changed.');
+    editTable(table, command, group.command ? group.key : undefined, pendingOperator()?.id);
+    if (pendingOperator()) cancelOperator();
+  }
+
+  function createOperator(operation: string) {
+    const table = activeTable(), revision = simulationInput();
+    if (!table || !revision) return;
+    setGeneratorInspection(undefined);
+    const id = crypto.randomUUID() as NodeId;
+    const tableInput = operation === 'table.group-by' || tableCommandDraft(operation) ? { table, revision: revision.id } : undefined;
+    setPendingOperator({ id, operation, tableInput });
+    setSelected(id);
+    setInspectorOpen(true);
+  }
+
+  function saveOperator(node: Node, program: Program, edges: readonly Edge[]) {
+    const current = draft(), table = activeTable();
+    if (!current || !table) throw new Error('Select a table before applying an operator.');
+    const revision = getTableRevision(current, table, tableSelection()[table]);
+    if (!revision) throw new Error('The selected table revision is unavailable.');
+    const nodes = program.nodes.some(item => item.id === node.id)
+      ? program.nodes.map(item => item.id === node.id ? node : item) : [...program.nodes, node];
+    const updated = { ...program, nodes, edges: [...program.edges.filter(edge => edge.to.node !== node.id), ...edges] };
+    const programs = current.project.programs.some(item => item.id === program.id)
+      ? current.project.programs.map(item => item.id === program.id ? updated : item) : [...current.project.programs, updated];
+    const project = { ...current.project, programs };
+    const snapshot = captureProjectExecution(project, table, revision.id);
+    const scope = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
+    const full = planProjectExecution(snapshot, scope);
+    const failure = full.plan.diagnostics.find(item => item.severity === 'error');
+    if (failure) throw new Error(failure.message);
+    const compiled = planProjectExecution(snapshot, scope, node.id);
+    const sources = new Map<string, UnifiedValue>([[compiled.sourceId, { kind: 'table', table: compiled.sourceTable }]]);
+    for (const related of compiled.related) sources.set(related.sourceId, { kind: 'table', table: related.sourceTable });
+    const result = executeUnified(compiled.plan, sources, simulationLimits);
+    const invalid = result.diagnostics.find(item => item.severity === 'error');
+    if (invalid) throw new Error(invalid.message);
+    commitDraft({ ...current, project, revision: (current.revision + 1) as Draft['revision'] });
+    setPendingOperator(undefined);
+    setSelected(node.id);
+  }
+
+  const operatorSettings = () => {
+    const current = draft(), pending = pendingOperator(), node = selectedNode();
+    if (!current || generatorInspection() || pending?.tableInput || (!pending && !node?.execution)) return;
+    const selection = pending ?? node!;
+    return { project: current.project, operation: selection.operation, id: selection.id,
+      activeTable: activeTable(), node, save: saveOperator,
+      cancel: pending ? cancelOperator : undefined };
+  };
 
   async function run() {
     const current = draft();
@@ -278,6 +407,7 @@ function App() {
   };
   const replayTarget = () => {
     if (quick()) return binding()?.id ?? simulation()?.manifest.defaultNode;
+    if (pendingOperator()) return;
     return selectedNode()?.id ?? simulationInput()?.nodeId ?? simulation()?.manifest.defaultNode;
   };
   createEffect(() => ({ result: inspectorOpen() ? simulation() : undefined, target: replayTarget(), selectedWorld: world() }),
@@ -361,7 +491,7 @@ function App() {
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={!quick()}>
-          <TableWorkspace draft={draft()} commit={commitDraft} selected={selected()} selectProgram={selectProgram}
+          <TableWorkspace draft={draft()} commit={commitDraft} selected={selected()} selectProgram={selectProgram} createOperator={createOperator} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={selectTable} tableSelection={tableSelection()} pathTips={pathTips()}
             layout={layout()} setLayout={setLayout}
             selectRevision={selectRevision} editTable={editTable} />
@@ -377,8 +507,8 @@ function App() {
         </section>
       </main>
       <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator}
-        simulation={simulation()?.manifest} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
+        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
+        simulation={simulation()?.manifest} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
         replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
     </div>
   </div>;

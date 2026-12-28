@@ -1,8 +1,39 @@
-import { For, Show } from 'solid-js';
+import { createSignal, For, Show } from 'solid-js';
 import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
-import type { Node } from '../model/project.ts';
+import type { InputTable, Node } from '../model/project.ts';
 import type { ReplayValue, SimulationManifest } from '../services/simulation.ts';
+import OperatorInspector from './operator-inspector.tsx';
+import type { ComponentProps } from 'solid-js';
+import GroupInspector from './group-inspector.tsx';
+import type { TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
+
+function TableCommandEditor(props: {
+  command: { kind: TableCommand['kind'] };
+  input: InputTable;
+  save: (command: TableCommand) => void;
+  cancel?: () => void;
+}) {
+  const [parameters, setParameters] = createSignal(JSON.stringify(props.command, null, 2));
+  const [message, setMessage] = createSignal('');
+  return <section class="group-inspector" aria-label="Table operator settings">
+    <h2>{props.command.kind.replaceAll('-', ' ')}</h2>
+    <label>Table parameters (JSON)<textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
+    <details><summary>Input columns</summary><For each={props.input.columns}>{column =>
+      <p>{column.label} ({column.id})</p>
+    }</For></details>
+    <button onClick={() => {
+      try {
+        const command: TableCommand = JSON.parse(parameters());
+        if (command?.kind !== props.command.kind) throw new Error('Keep the selected operator kind.');
+        props.save(command);
+        setMessage('Operator saved.');
+      } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
+    }}>Apply table operator</button>
+    <Show when={props.cancel}><button onClick={props.cancel}>Cancel</button></Show>
+    <p role="status" aria-label="Table operator configuration">{message()}</p>
+  </section>;
+}
 
 export default function Inspector(props: {
   node?: Node;
@@ -13,17 +44,25 @@ export default function Inspector(props: {
   commitGenerator: (command: GeneratorCommand) => void;
   simulation?: SimulationManifest;
   world: number;
+  pendingOperator: boolean;
   setWorld: (world: number) => void;
   replay?: { value: ReplayValue; origin: 'batch' | 'replay' };
   replayError: string;
   replayWorld: () => void;
+  group?: { key: string; input: InputTable; command?: Extract<TableCommand, { kind: 'group-by' }> };
+  tableOperator?: ComponentProps<typeof TableCommandEditor> & { key: string };
+  operator?: ComponentProps<typeof OperatorInspector>;
+  saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
+  cancelGroup: () => void;
 }) {
   return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}`} aria-label="Inspector">
     <div class="panel-title"><strong>Inspector</strong></div>
     <Show when={props.simulation}>{run => <section aria-label="World replay">
       <h3>Selected world</h3>
       <label>World index <input type="number" min="0" max={run().count - 1} value={Number.isFinite(props.world) ? props.world : ''} onInput={event => props.setWorld(event.currentTarget.valueAsNumber)} /></label>
-      <Show when={props.replay} fallback={<p aria-live="polite">{props.replayError || 'Loading world…'}</p>}>{result => <>
+      <Show when={!props.pendingOperator && props.replay} fallback={<p aria-live="polite">{
+        props.pendingOperator ? 'Apply the operator to make its output available for a new run.' : props.replayError || 'Loading world…'
+      }</p>}>{result => <>
         <p>{result().origin === 'batch' ? 'From completed batch' : 'From world replay'}</p>
         <p>Selected node {result().value.node}: {result().value.values?.map(value => value ?? 'null').join(', ') ?? `${result().value.rows} rows`}</p>
         <Show when={result().value.values && result().value.values!.length < result().value.rows}>
@@ -32,8 +71,14 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={props.replayWorld}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>
+    <Show when={props.tableOperator?.key} keyed>{_key =>
+      <TableCommandEditor {...props.tableOperator!} />
+    }</Show>
+    <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node])} keyed>{_id => <OperatorInspector {...props.operator!} />}</Show>
+    <Show when={props.group?.key} keyed>{_key => <GroupInspector input={props.group!.input}
+      command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? undefined : props.cancelGroup} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
-      <Show when={props.node} fallback={<p class="muted">Select a graph node or generator to inspect it.</p>}>{node => <>
+      <Show when={props.node} fallback={<Show when={!props.group && !props.operator && !props.tableOperator}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
         <p class="eyebrow">NODE</p><h2>{node().label}</h2><p class="muted">{node().operation}</p>
         <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
       </>}</Show>

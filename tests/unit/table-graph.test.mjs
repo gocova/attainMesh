@@ -61,9 +61,10 @@ test('a committed range retains its original parameters and replays its material
 test('typed add-row is atomic, copies command values, and replays', () => {
   const start = seedTableGraph(createSampleDraft(), id), table = start.project.tables[0], root = getTableRevision(start, table.id);
   const values = { quota: '25.5' };
-  const next = commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: 'row-3', values }, id);
+  const next = commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: 'row-3', values }, id, { nodeId: 'draft-row-node' });
   values.quota = 'bad';
   const output = getTableRevision(next, table.id);
+  assert.equal(output.nodeId, 'draft-row-node');
   assert.equal(output.table.rows.at(-1).cells.quota, 25.5);
   assert.equal(output.table.rows.at(-1).cells[table.keyColumn], '003');
   const lineage = compileTableLineage(next.project.tableGraph, table.id, output.id);
@@ -71,6 +72,8 @@ test('typed add-row is atomic, copies command values, and replays', () => {
   assert.deepEqual(result.outputs.get(lineage.outputNode).table, output.table);
   assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '001', rowId: 'other' }, id), /Duplicate/);
   assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: 'other', values: { quota: 'bad' } }, id), /finite/);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-row', key: '003', rowId: '' }, id), /nonempty identity/);
+  assert.throws(() => commitTableCommand(start, table.id, root.id, { kind: 'add-column', id: 'new', label: 'New', type: 'unknown' }, id), /valid column type/);
   assert.equal(start.project.tableGraph.nodes.length, 1);
 });
 

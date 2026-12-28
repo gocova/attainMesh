@@ -1,5 +1,5 @@
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
-import type { Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
+import type { Cell, Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
 import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
@@ -8,12 +8,37 @@ export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSc
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
 export interface GeneratorScope { readonly seed: string; readonly worlds: Axis }
 interface GeneratorInput extends GeneratorScope { readonly resolved: ResolvedGenerator }
-export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput } }
+export interface Relationship {
+  readonly target: Axis;
+  readonly links: readonly { readonly source: string; readonly target: string; readonly weight: number }[];
+  readonly missing: 'null' | 'error';
+}
+export interface Lookup {
+  readonly target: Axis;
+  readonly keys: readonly { readonly source: string; readonly target: string }[];
+  readonly missing: 'null' | 'error';
+}
+export interface TableLookup {
+  readonly leftKey: ColumnId;
+  readonly rightKey: ColumnId;
+  readonly columns: readonly { readonly source: ColumnId; readonly output: ColumnId; readonly label: string }[];
+  readonly missing: 'null' | 'error';
+}
+export interface TableRelationship {
+  readonly target: Axis;
+  readonly sourceKey: ColumnId;
+  readonly targetKey: ColumnId;
+  readonly weight?: ColumnId;
+  readonly missing: 'null' | 'error';
+}
+export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput; readonly relationship?: Relationship; readonly lookup?: Lookup; readonly tableLookup?: TableLookup; readonly tableRelationship?: TableRelationship; readonly publication?: NodeId; readonly publicationName?: string; readonly publicationScope?: string; readonly constant?: { readonly value: number; readonly unit: string } } }
+type IndexedLink = { readonly source: number; readonly target: number; readonly weight: number };
+export interface ExecutionCache { readonly relationships: Map<string, readonly IndexedLink[]> }
 interface UnifiedOperator {
   infer(node: UnifiedNode, inputs: readonly UnifiedSchema[]): UnifiedSchema | undefined;
   validate(node: UnifiedNode, inputs: readonly UnifiedSchema[]): readonly CoreDiagnostic[];
   prepare?(node: UnifiedNode, schema: UnifiedSchema, sources: ReadonlyMap<string, UnifiedValue>): UnifiedValue;
-  execute(node: UnifiedNode, inputs: readonly UnifiedValue[], schema: UnifiedSchema, prepared?: UnifiedValue): UnifiedValue;
+  execute(node: UnifiedNode, inputs: readonly UnifiedValue[], schema: UnifiedSchema, prepared?: UnifiedValue, cache?: ExecutionCache): UnifiedValue;
 }
 export interface UnifiedPlan { readonly nodes: readonly UnifiedNode[]; readonly schemas: ReadonlyMap<NodeId, UnifiedSchema>; readonly diagnostics: readonly CoreDiagnostic[]; readonly registry: ReadonlyMap<string, UnifiedOperator> }
 const error = (node: UnifiedNode, code: string, message: string): CoreDiagnostic => ({ severity: 'error', code, message, node: node.id });
@@ -116,6 +141,260 @@ const generatorDraw: UnifiedOperator = {
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
   },
 };
+const constant: UnifiedOperator = {
+  infer(node) {
+    const config = node.params?.constant;
+    if (!config) return;
+    return { kind: 'column', column: { type: 'number', storage: 'float64', unit: config.unit, nullable: false } };
+  },
+  validate(node) {
+    const config = node.params?.constant;
+    return node.inputs.length === 0 && config && Number.isFinite(config.value) && typeof config.unit === 'string' && config.unit.trim()
+      ? [] : [error(node, 'invalid-constant', 'A constant requires a finite value and a unit.')];
+  },
+  execute(node, _inputs, schema) {
+    if (schema.kind !== 'column') throw new Error('Expected a numeric constant schema.');
+    const { values, validity } = allocateColumnBuffers(schema.column);
+    values[0] = node.params!.constant!.value;
+    validity[0] = 1;
+    return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
+  },
+};
+const tableView: UnifiedOperator = {
+  infer(_node, inputs) { return inputs[0]?.kind === 'table' ? inputs[0] : undefined; },
+  validate(node, inputs) {
+    return node.inputs.length === 1 && inputs[0]?.kind === 'table'
+      ? [] : [error(node, 'invalid-table-view', 'A table view requires one table input.')];
+  },
+  execute(_node, inputs) {
+    const input = inputs[0];
+    if (input?.kind !== 'table') throw new Error('Expected a table input.');
+    return input;
+  },
+};
+function tableLookupKey(column: Column, value: Cell | undefined): Exclude<Cell, null> {
+  const type = column.type === 'money' || column.type === 'ratio' ? 'number'
+    : column.type === 'text' ? 'string' : 'boolean';
+  if (value == null || typeof value !== type || (typeof value === 'number' && !Number.isFinite(value))) {
+    throw new Error('Lookup keys must be present, match their column types, and be finite.');
+  }
+  return value;
+}
+const tableLookup: UnifiedOperator = {
+  infer(node, inputs) {
+    const left = getTable(inputs[0]), right = getTable(inputs[1]), config = node.params?.tableLookup;
+    if (!left || !right || !config) return;
+    const columns = config.columns.map(mapping => {
+      const column = right.columns.find(item => item.id === mapping.source);
+      return column ? { ...column, id: mapping.output, label: mapping.label, calculation: undefined } : undefined;
+    });
+    if (columns.some(column => !column)) return;
+    return { ...left, columns: [...left.columns, ...columns as Column[]] };
+  },
+  validate(node, inputs) {
+    const left = getTable(inputs[0]), right = getTable(inputs[1]), config = node.params?.tableLookup;
+    if (node.inputs.length !== 2 || !left || !right || !config || !Array.isArray(config.columns) ||
+        !['null', 'error'].includes(config.missing)) {
+      return [error(node, 'invalid-table-lookup', 'Lookup requires two tables and a column mapping.')];
+    }
+    const leftKey = left.columns.find(column => column.id === config.leftKey);
+    const rightKey = right.columns.find(column => column.id === config.rightKey);
+    if (!leftKey || !rightKey || leftKey.type !== rightKey.type ||
+        (leftKey.type === 'money' && rightKey.type === 'money' && leftKey.currency !== rightKey.currency) ||
+        !config.columns.length || config.columns.some(mapping => !mapping ||
+          typeof mapping.output !== 'string' || !mapping.output.trim() || typeof mapping.label !== 'string' || !mapping.label.trim() ||
+          left.columns.some(column => column.id === mapping.output) ||
+          !right.columns.some(column => column.id === mapping.source)) ||
+        new Set(config.columns.map(mapping => mapping.output)).size !== config.columns.length) {
+      return [error(node, 'invalid-table-lookup', 'Lookup keys must have compatible types and mapped output columns need unique IDs.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema) {
+    const left = inputs[0], right = inputs[1], config = node.params!.tableLookup!;
+    if (left?.kind !== 'table' || right?.kind !== 'table' || schema.kind !== 'table') throw new Error('Expected lookup tables.');
+    const leftKey = left.table.columns.find(column => column.id === config.leftKey)!;
+    const rightKey = right.table.columns.find(column => column.id === config.rightKey)!;
+    const index = new Map<Exclude<Cell, null>, InputTable['rows'][number]>();
+    for (const row of right.table.rows) {
+      const key = tableLookupKey(rightKey, row.cells[rightKey.id]);
+      if (index.has(key)) throw new Error('Lookup table contains duplicate keys.');
+      index.set(key, row);
+    }
+    const rows = left.table.rows.map(row => {
+      const match = index.get(tableLookupKey(leftKey, row.cells[leftKey.id]));
+      if (!match && config.missing === 'error') throw new Error('Lookup key has no match.');
+      const cells = { ...row.cells };
+      for (const mapping of config.columns) cells[mapping.output] = match?.cells[mapping.source] ?? null;
+      return { ...row, cells };
+    });
+    return { kind: 'table', table: { ...left.table, columns: schema.columns, rows } };
+  },
+};
+const publication: UnifiedOperator = {
+  infer(_node, inputs) { return inputs[0]?.kind === 'column' ? inputs[0] : undefined; },
+  validate(node, inputs) {
+    return node.inputs.length === 1 && inputs[0]?.kind === 'column'
+      ? [] : [error(node, 'invalid-publication', 'Publication requires one numeric column.')];
+  },
+  execute(_node, inputs) {
+    const input = inputs[0];
+    if (input?.kind !== 'column') throw new Error('Publication requires a numeric column.');
+    return { kind: 'column', column: { ...input.column, ownership: 'inherited' } };
+  },
+};
+const lookup: UnifiedOperator = {
+  infer(node, inputs) {
+    const input = inputs[0], lookup = node.params?.lookup;
+    if (input?.kind !== 'column' || !input.column.entity || !lookup || !validAxis(lookup.target)) return;
+    return { kind: 'column', column: { ...input.column, entity: lookup.target, nullable: true } };
+  },
+  validate(node, inputs) {
+    const input = inputs[0], lookup = node.params?.lookup;
+    if (node.inputs.length !== 1 || input?.kind !== 'column' || !input.column.entity || !lookup ||
+        !validAxis(lookup.target) || !Array.isArray(lookup.keys) || !['null', 'error'].includes(lookup.missing)) {
+      return [error(node, 'invalid-lookup', 'Lookup needs a source entity column and a valid target axis.')];
+    }
+    const sources = new Set(input.column.entity.keys), targets = new Set(lookup.target.keys), mapped = new Set<string>();
+    for (const pair of lookup.keys) {
+      if (!pair || typeof pair.source !== 'string' || typeof pair.target !== 'string' ||
+          !sources.has(pair.source) || !targets.has(pair.target) || mapped.has(pair.target)) {
+        return [error(node, 'invalid-lookup', 'Lookup keys must exist and each target can have only one match.')];
+      }
+      mapped.add(pair.target);
+    }
+    if (lookup.missing === 'error' && lookup.target.keys.some(key => !mapped.has(key))) {
+      return [error(node, 'missing-lookup', 'Every target must have a lookup match.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema) {
+    const input = inputs[0];
+    if (input?.kind !== 'column' || schema.kind !== 'column') throw new Error('Expected a lookup column.');
+    const lookup = node.params!.lookup!, source = input.column, sourceAxis = source.schema.entity!;
+    const sources = new Map(sourceAxis.keys.map((key, index) => [key, index]));
+    const targets = new Map(lookup.target.keys.map((key, index) => [key, index]));
+    const indices = lookup.keys.map(pair => ({ source: sources.get(pair.source)!, target: targets.get(pair.target)! }));
+    const { values, validity } = allocateColumnBuffers(schema.column);
+    const worlds = schema.column.world?.keys.length ?? 1;
+    for (let world = 0; world < worlds; world++) {
+      for (const pair of indices) {
+        const from = world * sourceAxis.keys.length + pair.source;
+        const to = world * lookup.target.keys.length + pair.target;
+        if (!source.validity[from]) continue;
+        values[to] = source.values[from];
+        validity[to] = 1;
+      }
+    }
+    return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
+  },
+};
+const allocation: UnifiedOperator = {
+  infer(node, inputs) {
+    const input = inputs[0], relationship = node.params?.relationship;
+    if (input?.kind !== 'column' || !input.column.entity || !relationship || !validAxis(relationship.target)) return;
+    return { kind: 'column', column: { ...input.column, entity: relationship.target, nullable: true } };
+  },
+  validate(node, inputs) {
+    const input = inputs[0], relationship = node.params?.relationship;
+    if (node.inputs.length !== 1 || input?.kind !== 'column' || !input.column.entity || !relationship ||
+        !validAxis(relationship.target) || !Array.isArray(relationship.links) ||
+        !['null', 'error'].includes(relationship.missing)) {
+      return [error(node, 'invalid-relationship', 'Allocation requires an entity column and a valid target relationship.')];
+    }
+    const sourceKeys = new Set(input.column.entity.keys), targetKeys = new Set(relationship.target.keys);
+    const pairs = new Set<string>(), totals = new Map<string, number>();
+    for (const link of relationship.links) {
+      if (!link || typeof link.source !== 'string' || typeof link.target !== 'string') {
+        return [error(node, 'invalid-relationship', 'Relationship source and target keys must be strings.')];
+      }
+      const pair = JSON.stringify([link.source, link.target]);
+      if (!sourceKeys.has(link.source) || !targetKeys.has(link.target) || pairs.has(pair) ||
+          !Number.isFinite(link.weight) || link.weight < 0) {
+        return [error(node, 'invalid-relationship', 'Relationship keys must exist, pairs must be unique, and weights must be finite and nonnegative.')];
+      }
+      if (node.operator === 'group.sum' && (link.weight !== 1 || totals.has(link.source))) {
+        return [error(node, 'invalid-group', 'Each source must map to exactly one group with weight one.')];
+      }
+      pairs.add(pair);
+      totals.set(link.source, (totals.get(link.source) ?? 0) + link.weight);
+    }
+    if ([...totals.values()].some(total => Math.abs(total - 1) > 1e-12)) {
+      return [error(node, 'invalid-weights', 'Weights for each linked source must sum to one.')];
+    }
+    if (relationship.missing === 'error' && input.column.entity.keys.some(key => !totals.has(key))) {
+      return [error(node, 'missing-relationship', 'Every source must have an allocation relationship.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema, _prepared, cache) {
+    const input = inputs[0];
+    if (input?.kind !== 'column' || schema.kind !== 'column') throw new Error('Expected an allocation column.');
+    const relationship = node.params!.relationship!;
+    const sourceAxis = input.column.schema.entity!;
+    const cacheKey = JSON.stringify([node.id, sourceAxis, relationship]);
+    let links = cache?.relationships.get(cacheKey);
+    if (!links) {
+      const sourceIndex = new Map(sourceAxis.keys.map((key, index) => [key, index]));
+      const targetIndex = new Map(relationship.target.keys.map((key, index) => [key, index]));
+      links = relationship.links.map(link => ({
+        source: sourceIndex.get(link.source)!, target: targetIndex.get(link.target)!, weight: link.weight,
+      }));
+      if (cache && cache.relationships.size < 64) cache.relationships.set(cacheKey, links);
+    }
+    const { values, validity } = allocateColumnBuffers(schema.column);
+    const invalid = new Uint8Array(values.length);
+    const sourceWidth = sourceAxis.keys.length, targetWidth = relationship.target.keys.length;
+    const worlds = schema.column.world?.keys.length ?? 1;
+    for (let world = 0; world < worlds; world++) {
+      for (const link of links) {
+        const source = world * sourceWidth + link.source, target = world * targetWidth + link.target;
+        if (link.weight === 0) continue;
+        if (!input.column.validity[source]) { invalid[target] = 1; validity[target] = 0; continue; }
+        const value = values[target] + input.column.values[source] * link.weight;
+        if (!Number.isFinite(value)) throw new Error('Allocation produced a non-finite value.');
+        values[target] = value;
+        if (!invalid[target]) validity[target] = 1;
+      }
+    }
+    return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
+  },
+};
+const tableAllocation: UnifiedOperator = {
+  infer(node, inputs) {
+    const column = inputs[0], table = getTable(inputs[1]), config = node.params?.tableRelationship;
+    if (column?.kind !== 'column' || !column.column.entity || !table || !config || !validAxis(config.target)) return;
+    return { kind: 'column', column: { ...column.column, entity: config.target, nullable: true } };
+  },
+  validate(node, inputs) {
+    const input = inputs[0], table = getTable(inputs[1]), config = node.params?.tableRelationship;
+    if (node.inputs.length !== 2 || input?.kind !== 'column' || !input.column.entity || !table || !config ||
+        !validAxis(config.target) || !['null', 'error'].includes(config.missing) ||
+        table.columns.find(column => column.id === config.sourceKey)?.type !== 'text' ||
+        table.columns.find(column => column.id === config.targetKey)?.type !== 'text' ||
+        (node.operator === 'allocate.table' && (!config.weight || table.columns.find(column => column.id === config.weight)?.type !== 'ratio'))) {
+      return [error(node, 'invalid-relationship-table', 'Provide a numeric entity column and a relationship table with text keys and ratio weights.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema, _prepared, cache) {
+    const input = inputs[0], table = inputs[1], config = node.params!.tableRelationship!;
+    if (input?.kind !== 'column' || table?.kind !== 'table') throw new Error('Expected a column and relationship table.');
+    const links = table.table.rows.map(row => {
+      const source = row.cells[config.sourceKey], target = row.cells[config.targetKey];
+      const weight = node.operator === 'group.sum.table' ? 1 : row.cells[config.weight!];
+      if (typeof source !== 'string' || typeof target !== 'string' || typeof weight !== 'number') {
+        throw new Error('Relationship keys and weights must be present and correctly typed.');
+      }
+      return { source, target, weight };
+    });
+    const derived: UnifiedNode = { ...node, operator: node.operator === 'group.sum.table' ? 'group.sum' : 'allocate',
+      inputs: [node.inputs[0]], params: { relationship: { target: config.target, missing: config.missing, links } } };
+    const failures = allocation.validate(derived, [{ kind: 'column', column: input.column.schema }]);
+    if (failures.length) throw new Error(failures.map(failure => failure.message).join(' '));
+    return allocation.execute(derived, [input], schema, undefined, cache);
+  },
+};
 function numericAdapter(name: string): UnifiedOperator {
   const operator = numericOperators.get(name)!;
   const numericNode = (node: UnifiedNode): DagNode => ({ id: node.id, operator: name, inputs: node.inputs, params: { source: node.params?.source, schema: node.params?.schema } });
@@ -145,7 +424,7 @@ function numericAdapter(name: string): UnifiedOperator {
 }
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
-  ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw],
+  ['constant', constant], ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw], ['allocate', allocation], ['group.sum', allocation], ['allocate.table', tableAllocation], ['group.sum.table', tableAllocation], ['lookup', lookup], ['table.lookup', tableLookup], ['table.view', tableView], ['publish', publication], ['consume', publication],
   ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
@@ -174,7 +453,7 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
 }
 export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: {
   readonly columnBytes: number; readonly tableRows: number;
-}): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
+}, cache?: ExecutionCache): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
   if (plan.diagnostics.some(d => d.severity === 'error')) return { outputs: new Map(), diagnostics: plan.diagnostics };
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
@@ -208,7 +487,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
         columnBytes += length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT);
         if (columnBytes > limits.columnBytes) throw new Error('Batch exceeds the column buffer budget. Reduce batch size.');
       }
-      const result = operator.execute(node, inputValues, expected, prepared.get(node.id));
+      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache);
       if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }

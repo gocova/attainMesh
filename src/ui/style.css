@@ -149,3 +149,13 @@ caption { font-weight: 700; }
 .routing-handle.handle-1 { bottom: 1px; }
 .route-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; }
 @media (max-width: 960px) { .generator-inspector { width: 100%; } }
+.operator-toolbar { display: flex; gap: 6px; padding: 8px 0; }
+.group-inspector { display: grid; gap: 8px; margin: 16px 0; }
+.group-inspector fieldset { display: grid; gap: 4px; border: 1px solid var(--line); }
+.group-inspector-aggregate { display: grid; gap: 5px; border-top: 1px solid var(--line); padding-top: 8px; }
+.group-inspector label { display: grid; gap: 3px; }
+.group-inspector fieldset label { display: block; }
+.group-inspector :is(input:not([type=checkbox]), select) { min-width: 0; width: 100%; padding: 6px; font: inherit; }
+.operator-toolbar { flex-wrap: wrap; }
+.operator-toolbar button { min-width: 34px; min-height: 32px; padding: 3px 7px; }
+.group-inspector textarea { width: 100%; min-width: 0; font: inherit; }

@@ -1,5 +1,5 @@
 import { resolveGenerator } from './generator.ts';
-import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Project, Revision, RowKey, TableId } from './project.ts';
+import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, Revision, RowKey, TableId } from './project.ts';
 import { divisionWarnings, sameColumn, type TableCommand } from './table.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import { executeUnified, planUnified, schemaForTable, type GeneratorScope, type UnifiedNode } from '../core/unified.ts';
@@ -97,7 +97,14 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
   const lineage = resolveTableLineage(project.tableGraph, tableId, revisionId);
   const generators = new Set(project.programs.flatMap(program => program.nodes
     .flatMap(node => node.references.flatMap(ref => ref.kind === 'generator' ? [ref.id] : []))));
-  return { ...lineage, programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
+  const boundTables = new Set(project.programs.flatMap(program => program.nodes.flatMap(node =>
+    node.execution?.tableInput ? [node.execution.tableInput.table] : [])));
+  const related = [...boundTables].filter(id => id !== tableId).map(id => {
+    const revision = project.tableGraph!.heads[id];
+    if (!revision) throw new Error('A bound table has no current revision.');
+    return resolveTableLineage(project.tableGraph!, id, revision);
+  });
+  return { ...lineage, related, programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
@@ -106,13 +113,27 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
 }
 
 export function planProjectExecution(snapshot: ReturnType<typeof captureProjectExecution>, scope?: GeneratorScope, target?: NodeId) {
-  const { nodes, programs, generators, ...lineage } = snapshot;
+  const { nodes, related, programs, generators, ...lineage } = snapshot;
   const tableId = lineage.sourceTable.id;
   const diagnostics: CoreDiagnostic[] = [];
   const report = (node: NodeId, code: string, message: string) => {
     diagnostics.push({ severity: 'error', code, message, node });
   };
   const downstream: UnifiedNode[] = [];
+  const outputPorts = new Map<NodeId, readonly Port[]>();
+  const publications = new Map(programs.filter(program => program.kind !== 'policy')
+    .flatMap(program => program.nodes.filter(node => node.operation === 'publish').map(node => [node.id, node] as const)));
+  const namedPublications = new Map<string, NodeId[]>();
+  for (const published of publications.values()) {
+    const name = published.execution?.params?.publicationName;
+    const scopeName = published.execution?.params?.publicationScope;
+    if (typeof name !== 'string' || typeof scopeName !== 'string' || !name.trim() || !scopeName.trim()) continue;
+    const key = JSON.stringify([scopeName, name]);
+    namedPublications.set(key, [...namedPublications.get(key) ?? [], published.id]);
+  }
+  for (const ids of namedPublications.values()) {
+    if (ids.length > 1) for (const id of ids) report(id, 'duplicate-publication', 'Publication names must be unique within a scope.');
+  }
   for (const program of programs) {
     const byId = new Map(program.nodes.map(node => [node.id, node]));
     for (const edge of program.edges) {
@@ -128,7 +149,8 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
         continue;
       }
       const binding = node.execution.tableInput;
-      if (binding && (binding.table !== tableId || !node.ports.some(port =>
+      const boundLineage = binding?.table === tableId ? lineage : related.find(item => item.sourceTable.id === binding?.table);
+      if (binding && (!boundLineage || !node.ports.some(port =>
         port.id === binding.port && port.direction === 'input' && port.type === 'table'))) {
         report(node.id, 'invalid-table-binding', 'Bind a table input port to the selected table.');
       }
@@ -139,11 +161,36 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
         const selectedTable = binding?.port === port.id;
         if (incoming.length + Number(selectedTable) !== 1) {
           report(node.id, 'invalid-input-binding', `Connect exactly one dependency to ${port.label}.`);
-        } else {
-          inputs.push(selectedTable ? lineage.outputNode : incoming[0].from.node);
+        } else if (!selectedTable || boundLineage) {
+          inputs.push(selectedTable ? boundLineage!.outputNode : incoming[0].from.node);
         }
       }
       let params: UnifiedNode['params'] = node.execution.params;
+      if (node.operation === 'consume') {
+        const named = typeof params?.publicationName === 'string' && typeof params.publicationScope === 'string'
+          ? namedPublications.get(JSON.stringify([params.publicationScope, params.publicationName])) : undefined;
+        const reference = params?.publication ?? (named?.length === 1 ? named[0] : undefined);
+        const published = reference && publications.get(reference);
+        const output = published?.ports.filter(port => port.direction === 'output');
+        const consumer = node.ports.filter(port => port.direction === 'output');
+        if (program.kind !== 'policy' || !published || inputs.length !== 0 || output?.length !== 1 ||
+            consumer.length !== 1 || consumer[0].type !== output[0].type ||
+            (params?.publicationScope !== undefined && params.publicationScope !== published.execution?.params?.publicationScope) ||
+            (params?.publicationName !== undefined && params.publicationName !== published.execution?.params?.publicationName) ||
+            (named !== undefined && named.length !== 1)) {
+          report(node.id, 'invalid-publication', 'Policy consumption requires one compatible published output.');
+          continue;
+        }
+        inputs.push(published.id);
+      }
+      if (node.operation === 'publish') {
+        const name = params?.publicationName, scopeName = params?.publicationScope;
+        if (program.kind === 'policy' || (name !== undefined && (typeof name !== 'string' || !name.trim())) ||
+            (scopeName !== undefined && (typeof scopeName !== 'string' || !scopeName.trim()))) {
+          report(node.id, 'invalid-publication', 'Publication requires a commercial value and valid name and scope.');
+          continue;
+        }
+      }
       if (node.operation === 'generator.draw') {
         try {
           if (program.kind !== 'stochastic') throw new Error('Only stochastic programs can draw fresh generator values.');
@@ -156,10 +203,13 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
           continue;
         }
       }
-      downstream.push({ id: node.id, operator: node.operation, inputs, params });
+      const operator = node.operation === 'table.source' && inputs.length ? 'table.view'
+        : node.operation === 'source' && inputs.length ? 'table.column' : node.operation;
+      downstream.push({ id: node.id, operator, inputs, params });
+      outputPorts.set(node.id, node.ports.filter(port => port.direction === 'output'));
     }
   }
-  let definitions = [...nodes, ...downstream];
+  let definitions = [...nodes, ...related.flatMap(item => item.nodes), ...downstream];
   let relevant = diagnostics;
   if (target !== undefined) {
     const byId = new Map(definitions.map(node => [node.id, node]));
@@ -176,9 +226,17 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
     relevant = diagnostics.filter(item => required.has(item.node));
   }
   const plan = planUnified(definitions);
-  return { ...lineage, plan: { ...plan, diagnostics: [...relevant, ...plan.diagnostics] } };
+  for (const [id, schema] of plan.schemas) {
+    const ports = outputPorts.get(id);
+    if (!ports?.length) continue;
+    const type = schema.kind === 'table' ? 'table' : schema.column.unit === 'ratio' ? 'ratio' : 'money';
+    if (ports.length !== 1 || ports[0].type !== type) {
+      relevant.push({ severity: 'error', node: id, code: 'invalid-output-port', message: `Declare one ${type} output port.` });
+    }
+  }
+  return { ...lineage, related, plan: { ...plan, diagnostics: [...relevant, ...plan.diagnostics] } };
 }
-export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean }): Draft {
+export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { nodeId?: NodeId; replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean }): Draft {
   const graph = draft.project.tableGraph;
   const selected = graph?.revisions.find(revision => revision.id === selectedId && revision.tableId === tableId);
   if (!graph || !selected) throw new Error('Selected table revision does not exist.');
@@ -207,7 +265,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   const inputId = input.id;
   if ((command.kind === 'add-row' || command.kind === 'remove-row') && !isSourceEditLineage(graph, tableId, inputId)) throw new Error('Edit rows in the source lineage.');
   if (command.kind === 'filter' && previous?.kind === 'filter' && command.column === previous.column && command.operator === previous.operator && command.value === previous.value) return draft;
-  const revisionId = makeId(), nodeId = makeId() as NodeId;
+  const revisionId = makeId(), nodeId = options?.nodeId ?? makeId() as NodeId;
   if (graph.revisions.some(r => r.id === revisionId) || graph.nodes.some(n => n.id === nodeId) ||
       draft.project.programs.some(program => program.nodes.some(node => node.id === nodeId))) {
     throw new Error('Duplicate graph identity.');

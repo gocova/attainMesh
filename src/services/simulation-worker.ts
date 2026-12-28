@@ -32,15 +32,16 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     const end = replay ? first + 1 : manifest.count;
     let peakBytes = 0;
     const lastWorld: ReplayValue[] = [];
+    const cache = { relationships: new Map() };
     for (let offset = first; offset < end; offset += manifest.batchSize) {
       const count = Math.min(manifest.batchSize, end - offset);
       const worlds = Array.from({ length: count }, (_, index) => `world:${offset + index}`);
       const compiled = planProjectExecution(manifest.snapshot, {
         seed: manifest.seed, worlds: { id: 'simulation-worlds', keys: worlds },
       }, replay?.target);
-      const result = executeUnified(compiled.plan, new Map([[compiled.sourceId, {
-        kind: 'table', table: compiled.sourceTable,
-      }]]), simulationLimits);
+      const sources = new Map<string, UnifiedValue>([[compiled.sourceId, { kind: 'table', table: compiled.sourceTable }]]);
+      for (const related of compiled.related) sources.set(related.sourceId, { kind: 'table', table: related.sourceTable });
+      const result = executeUnified(compiled.plan, sources, simulationLimits, cache);
       const failure = result.diagnostics.find(item => item.severity === 'error');
       if (failure) throw new Error(failure.message);
       if (replay) {
@@ -51,13 +52,20 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
 
       let bytes = 0;
+      const countedBuffers = new Set<ArrayBufferLike>();
       const finalBatch = offset + count === end;
       if (finalBatch) {
         const output = result.outputs.get(manifest.defaultNode);
         if (output) lastWorld.push(preview(manifest.defaultNode, output, count - 1));
       }
       for (const [node, output] of result.outputs) {
-        if (output.kind === 'column') bytes += output.column.values.byteLength + output.column.validity.byteLength;
+        if (output.kind === 'column') {
+          for (const { buffer } of [output.column.values, output.column.validity]) {
+            if (countedBuffers.has(buffer)) continue;
+            countedBuffers.add(buffer);
+            bytes += buffer.byteLength;
+          }
+        }
         if (finalBatch && node !== manifest.defaultNode && lastWorld.length < simulationLimits.cachedNodes) {
           lastWorld.push(preview(node, output, count - 1));
         }

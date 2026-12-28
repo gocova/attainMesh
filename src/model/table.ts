@@ -44,6 +44,7 @@ export function parseClipboardRange(text: string): (string | null)[][] {
 }
 function convert(raw: string | null, type: ValueType): Cell {
   if (raw === null) return null;
+  if (typeof raw !== 'string') throw new Error('Enter text or null for the cell value.');
   if (type === 'text') return raw;
   const value = raw.trim();
   if (!value) throw new Error(`Empty value is not a ${type}; use null instead.`);
@@ -55,6 +56,8 @@ export function parseTypedValue(raw: string, type: ValueType): Exclude<Cell, nul
   return convert(raw, type) as Exclude<Cell, null>;
 }
 function column(id: ColumnId, mapping: Mapping): Column {
+  if (typeof id !== 'string' || !id.trim()) throw new Error('A column requires a nonempty identity.');
+  if (!['text', 'money', 'ratio', 'boolean'].includes(mapping.type)) throw new Error('Choose a valid column type.');
   if (mapping.type !== 'money') return { id, label: mapping.label, type: mapping.type };
   const currency = (mapping.currency ?? 'USD').trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Enter a three-letter currency code.');
@@ -116,6 +119,7 @@ export function sameColumn(a: Column, b: Column): boolean {
 }
 
 export function calculatedColumn(columns: readonly Column[], command: Extract<TableCommand, { kind: 'calculate-column' }>): Column {
+  if (typeof command.id !== 'string' || !command.id.trim()) throw new Error('A column requires a nonempty identity.');
   const left = columns.find(col => col.id === command.left), right = columns.find(col => col.id === command.right);
   if (!left || !right || !['money', 'ratio'].includes(left.type) || !['money', 'ratio'].includes(right.type)) throw new Error('Choose two numeric input columns.');
   if (!['add', 'subtract', 'multiply', 'divide'].includes(command.operation)) throw new Error('Choose a valid calculation.');
@@ -182,6 +186,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     }
     if (columns.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
   } else if (command.kind === 'add-row') {
+    if (typeof command.rowId !== 'string' || !command.rowId.trim()) throw new Error('A row requires a nonempty identity.');
     if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
     if (!command.key.trim()) throw new Error('Every row requires a nonempty text key.');
     for (const id of Object.keys(command.values ?? {})) {
