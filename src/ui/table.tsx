@@ -5,6 +5,7 @@ import {
   exportCsv, importCsv, parseCsv, replaceTable,
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
+import { OperatorIcon } from './operator-icons.tsx';
 import { isSourceEditLineage, tableChildren, type TableRevision } from '../model/table-graph.ts';
 
 type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditCalculation: (open: () => void) => void; registerGroup: (open: () => void) => void; registerEditGroup: (open: () => void) => void; focusTable: () => boolean };
@@ -221,19 +222,19 @@ function EditableTable(props: {
       }}</For>
       <button onClick={() => setGroupDraft({ ...draft(), aggregates: [...draft().aggregates, { id: id() as ColumnId, label: '', operation: 'count' }] })}>Add aggregation</button>
       <p role="status" aria-label="Grouping preview">{(() => { const preview = groupPreview(); return preview?.table ? `${preview.table.rows.length} group(s). ${preview.table.columns.map(column => `${column.label}: ${column.type}${column.type === 'money' ? ` ${column.currency}` : ''}`).join(', ')}. First five rows: ${preview.table.rows.slice(0, 5).map(row => `[${preview.table!.columns.slice(1).map(col => JSON.stringify(row.cells[col.id] ?? null)).join(', ')}]`).join(' ') || 'none'}` : preview?.error; })()}</p>
-      <button disabled={!groupPreview()?.command} onClick={() => { const command = groupPreview()?.command; if (!command) return; const result = props.edit(command, draft().editing ? draft().revision : undefined); if (result) { if (result !== props.table) lastEdit = result; closeGrouping(); } }}>Apply grouping</button>
+      <button disabled={!groupPreview()?.command} onClick={() => { const command = groupPreview()?.command; if (!command) return; const result = props.edit(command, draft().editing ? draft().revision : undefined); if (result) { if (result !== props.table) lastEdit = result; closeGrouping(); } }}><OperatorIcon operation="table.group-by" />Apply grouping</button>
       <button onClick={closeGrouping}>Cancel grouping</button>
     </div>}</Show>
     <Show when={menu()}>{columnId => <div ref={menuGroup} class="column-menu" role="group" aria-label={`Actions for ${columns().get(columnId())?.label}`}>
-      <button disabled={columnIds().indexOf(columnId()) === 0} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) - 1)}>Move left</button>
-      <button disabled={columnIds().indexOf(columnId()) === columnIds().length - 1} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) + 1)}>Move right</button>
-      <label>Column name <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
-      <label>Type <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
+      <button disabled={columnIds().indexOf(columnId()) === 0} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) - 1)}><OperatorIcon operation="table.select" />Move left</button>
+      <button disabled={columnIds().indexOf(columnId()) === columnIds().length - 1} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) + 1)}><OperatorIcon operation="table.select" />Move right</button>
+      <label><span><OperatorIcon operation="table.rename-column" />Column name</span> <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
+      <label><span><OperatorIcon operation="table.change-type" />Type</span> <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
       <Show when={columns().get(columnId())?.type === 'money'}><span>{(columns().get(columnId()) as { currency: string }).currency}</span></Show>
-      <Show when={columnId() !== props.table.keyColumn}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}>Remove column</button></Show>
+      <Show when={columnId() !== props.table.keyColumn}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}><OperatorIcon operation="table.remove-column" />Remove column</button></Show>
       <button onClick={() => { const column = columnId(); setMenu(undefined); focusColumn(column); }}>Close menu</button>
     </div>}</Show>
-    <Show when={addMenu()}><div ref={addOptions} class="column-menu" role="group" aria-label="Add column options"><button onClick={() => openColumn('blank')}>Blank column</button><button onClick={() => openColumn('calculated')}>Calculated column</button><button onClick={cancelColumn}>Cancel</button></div></Show>
+    <Show when={addMenu()}><div ref={addOptions} class="column-menu" role="group" aria-label="Add column options"><button onClick={() => openColumn('blank')}><OperatorIcon operation="table.add-column" />Blank column</button><button onClick={() => openColumn('calculated')}><OperatorIcon operation="table.calculate-column" />Calculated column</button><button onClick={cancelColumn}>Cancel</button></div></Show>
     <Show when={columnDraft()}>{draft => <div class="column-draft" role="group" aria-label={draft().kind === 'blank' ? 'Blank column' : 'Calculated column'}>
       <label>Column name <input ref={columnName} aria-label="New column name" value={draft().label} onInput={event => setColumnDraft({ ...draft(), label: event.currentTarget.value })} /></label>
       <Show when={draft().kind === 'blank'} fallback={<>
@@ -246,7 +247,7 @@ function EditableTable(props: {
       <button onClick={cancelColumn}>Cancel column</button>
     </div>}</Show>
     <Show when={props.sourceEditable} fallback={<Show when={props.table.grain !== 'group'}><p class="muted">Edit rows in the source lineage.</p></Show>}>
-      <button ref={newRowButton} onClick={() => { setDraftRow({}); queueMicrotask(() => rowKeyInput?.focus()); }}>+ New row</button>
+      <button ref={newRowButton} onClick={() => { setDraftRow({}); queueMicrotask(() => rowKeyInput?.focus()); }}><OperatorIcon operation="table.add-row" />New row</button>
       <Show when={draftRow()}>{draft => <div class="new-row-draft" aria-label="New row draft">
         <For each={[...props.table.columns.filter(c => c.id === props.table.keyColumn), ...props.table.columns.filter(c => c.id !== props.table.keyColumn)]}>{col =>
           <label>{col.label}<input ref={input => { if (col.id === props.table.keyColumn) rowKeyInput = input; }} aria-label={`New row ${col.label}`} value={draft()[col.id] ?? ''} onInput={event => setDraftRow({ ...draft(), [col.id]: event.currentTarget.value })} /></label>
@@ -373,7 +374,7 @@ export default function TableEditor(props: Props) {
     </div>}</Show>
     <button onClick={() => closeImport()}>Cancel</button></dialog>
     <For each={props.draft?.project.tables.filter(table => table.id === props.activeTable).map(table => table.id)} fallback={
-      <Show when={!props.outputUnavailable}><div><p class="muted">No tables yet. Import a CSV or load the sample in Quick.</p><button onClick={event => openImport(event.currentTarget)}>Import CSV</button></div></Show>
+      <Show when={!props.outputUnavailable}><div><p class="muted">No tables yet. Import a CSV or load the sample in Quick.</p><button onClick={event => openImport(event.currentTarget)}><OperatorIcon operation="table.source" />Import CSV</button></div></Show>
     }>
       {tableId => {
         const selectedRevision = () => props.revision?.tableId === tableId ? props.revision : undefined;

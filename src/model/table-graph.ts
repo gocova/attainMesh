@@ -93,18 +93,23 @@ export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId
 }
 
 export function captureProjectExecution(project: Project, tableId: TableId, revisionId: string) {
-  if (!project.tableGraph) throw new Error('Project has no table lineage.');
-  const lineage = resolveTableLineage(project.tableGraph, tableId, revisionId);
+  const graph = project.tableGraph;
+  if (!graph) throw new Error('Project has no table lineage.');
+  const lineage = resolveTableLineage(graph, tableId, revisionId);
   const generators = new Set(project.programs.flatMap(program => program.nodes
     .flatMap(node => node.references.flatMap(ref => ref.kind === 'generator' ? [ref.id] : []))));
-  const boundTables = new Set(project.programs.flatMap(program => program.nodes.flatMap(node =>
-    node.execution?.tableInput ? [node.execution.tableInput.table] : [])));
-  const related = [...boundTables].filter(id => id !== tableId).map(id => {
-    const revision = project.tableGraph!.heads[id];
+  const related = new Map<string, ReturnType<typeof resolveTableLineage> & { isHead: boolean }>();
+  for (const program of project.programs) for (const node of program.nodes) {
+    const binding = node.execution?.tableInput;
+    if (!binding) continue;
+    const head = graph.heads[binding.table];
+    const revision = binding.revision ?? (binding.table === tableId ? revisionId : head);
     if (!revision) throw new Error('A bound table has no current revision.');
-    return resolveTableLineage(project.tableGraph!, id, revision);
-  });
-  return { ...lineage, related, programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
+    if (binding.table === tableId && revision === revisionId) continue;
+    const key = JSON.stringify([binding.table, revision]);
+    if (!related.has(key)) related.set(key, { ...resolveTableLineage(graph, binding.table, revision), isHead: revision === head });
+  }
+  return { ...lineage, related: [...related.values()], programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
@@ -149,7 +154,10 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
         continue;
       }
       const binding = node.execution.tableInput;
-      const boundLineage = binding?.table === tableId ? lineage : related.find(item => item.sourceTable.id === binding?.table);
+      const boundLineage = binding?.table === tableId && (!binding.revision || binding.revision === lineage.revisionIds.at(-1))
+        ? lineage
+        : binding && related.find(item => item.sourceTable.id === binding.table &&
+          (binding.revision ? item.revisionIds.at(-1) === binding.revision : item.isHead !== false));
       if (binding && (!boundLineage || !node.ports.some(port =>
         port.id === binding.port && port.direction === 'input' && port.type === 'table'))) {
         report(node.id, 'invalid-table-binding', 'Bind a table input port to the selected table.');
@@ -209,7 +217,8 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
       outputPorts.set(node.id, node.ports.filter(port => port.direction === 'output'));
     }
   }
-  let definitions = [...nodes, ...related.flatMap(item => item.nodes), ...downstream];
+  const lineageNodes = new Map([...nodes, ...related.flatMap(item => item.nodes)].map(node => [node.id, node]));
+  let definitions = [...lineageNodes.values(), ...downstream];
   let relevant = diagnostics;
   if (target !== undefined) {
     const byId = new Map(definitions.map(node => [node.id, node]));

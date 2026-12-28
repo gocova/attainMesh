@@ -59,7 +59,7 @@ test('Quick and graph open the same starter with reproducible previews and exact
 
   await page.getByRole('link', { name: /attainMesh/ }).click();
   await page.getByRole('button', { name: 'View table' }).click();
-  await page.getByRole('button', { name: '+ New row' }).click();
+  await page.getByRole('button', { name: 'New row' }).click();
   await page.getByLabel('New row Source ID').fill('003');
   await page.getByRole('button', { name: 'Save row' }).click();
   await page.getByRole('link', { name: /attainMesh/ }).click();

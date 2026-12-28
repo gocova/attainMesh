@@ -1,12 +1,12 @@
 # Operator editor addendum
 
-Operators are represented as nodes in the shared node editor, including GROUP BY and other table transformations. The Inspector owns their configuration. The node editor provides an icon toolbar for creating each supported operator. Creating an operator selects it immediately, opens the Inspector, and makes its configuration available. The toolbar, Inspector, table view and graph share the canonical project and revision identities.
+Operators appear as nodes in the shared graph, including Group by and other table transformations. The vertical operator rail creates drafts and the Inspector owns their configuration. Creating a draft selects it and opens the Inspector. The rail, Inspector, spreadsheet, and graph share the canonical project and revision identities.
 
 Incomplete operator drafts must remain explicit and must not publish a materialized result until their required inputs and parameters validate. Editing a completed operator preserves the existing lineage and revision behavior. Generator parameters remain editable in the Inspector. The selected world stays available while navigating nodes.
 
-The toolbar derives its 36 entries from the unified operator registry. Group by uses a dedicated form. The other table revision commands use JSON and show the selected input's column IDs. On Apply, they create a validated table revision under the draft node ID and select it in the path, node editor and grid. Changes to an existing table command branch from its original input.
+The toolbar covers all 36 entries in the unified operator registry. Group by and Filter use dedicated forms. The other table revision commands use JSON and show the selected input's column IDs. On Apply, they create a validated table revision under the draft node ID and select it in the path, node editor and grid. Changes to an existing table command branch from its original input.
 
-Program operators use selectors for the program, table, upstream ports and generator asset, with JSON for structured parameters. A Table view node can supply an additional table input. Apply checks the candidate project and runs the selected node for one world before saving. The bindings use the run's selected revision for the active table and capture the current head for each additional table.
+Program operators use selectors for the program, table, upstream ports and generator asset, with JSON for structured parameters. A Table view node can supply an additional table input. Apply checks the candidate project and runs the selected node for one world before saving.
 
 Unapplied drafts live in the current editor selection. The Inspector keeps the selected world index visible without showing another node's output for the draft. Program table outputs can be consumed within the executable graph. Showing those outputs in the grid is part of the Prompt 02 workflow. See the [independent review](STATUS.md#prompt-01-independent-review).
 
@@ -16,8 +16,22 @@ Use one Inspector editor per operator for both new drafts and saved nodes. Show 
 
 The spreadsheet filter icon opens the Filter editor in the Inspector with the column preselected. Open or highlight the Inspector and move keyboard focus to the editor. Make the handoff clear with a visible heading and a cue that works with reduced motion. Show the input, configure the column, comparison, and value, and preview the matching row count before Apply. Selecting a saved Filter node opens the same editor with its original input and saved predicate. The column ellipsis is for column management actions. When those actions require node parameters, open the applicable Inspector editor.
 
-## Proposal for toolbar input defaults
+## Toolbar input defaults
 
-When creating a toolbar operator, capture the selected node or table revision before selecting the draft. If its output identifies one compatible input, prefill that binding and show it in the Inspector as an editable default. A table transformation would use the selected materialized revision. A program operator would use an explicit output port with compatible type and grain.
+The toolbar captures the current graph selection before it selects the new draft. A program operator prefills a binding when the selected node has exactly one compatible output-to-input match. For example, a selected Table view can fill the single table input of Numeric source. Multiply has two numeric inputs, so the Inspector lets the user choose which one receives the selected numeric output. An entity-level operator also checks that a selected numeric output has an entity axis before prefilling it.
 
-Leave ambiguous inputs for the user to resolve in the Inspector. Source operators have no upstream input. For an operator with several inputs, ask the user to fill any other required bindings. Validate the final bindings on Apply. Review the matching rules for operators with several compatible inputs or outputs before adopting this default.
+The Inspector lets the user replace a prefilled port, choose among compatible ports in the program, and fill remaining inputs. Apply validates the complete bindings, units, and grain. A table transformation prefills the selected materialized revision when eligible and offers an **Input revision** selector. That selection sets the parent of the resulting table revision.
+
+An explicit revision binding on a program operator pins that revision for later runs and replay. A table binding without an explicit revision uses the run's selected revision for the active table and the current head for another table.
+
+## Left rail and shared SVG icons
+
+The operator rail sits to the left of the main Table and Graph workspace. It stays available when the graph pane is minimized and sticks near the top as the workspace scrolls. The rail scrolls independently when the viewport is too short to display all 36 operators.
+
+The rail follows the supplied SVG sheet's order and colors. Its groups are **Sources and output**, **Math**, **Logic**, **Allocation and lookup**, and **Rows and columns**. The app bundles the SVG artwork as a local sprite with one symbol per operator ID. The operator catalog supplies the group, label, and color. [SVG sprite](../../../src/ui/operator-icons.svg) · [Operator catalog](../../../src/ui/operator-catalog.ts)
+
+The same symbols appear on draft and saved graph nodes, in breadcrumbs and Inspector headings, and on corresponding spreadsheet controls. The Filter funnel, for example, uses the same symbol in the rail, on a Filter node, and in the column header. Quick and the project tree also reuse the matching table and generator icons. Icons are decorative where the control or surrounding text already provides an accessible name.
+
+## Verification
+
+Browser coverage checks all five groups, SVG rendering, rail access with the graph minimized, unique and ambiguous input matches, and overriding a materialized revision in the Inspector. The model regression checks that a pinned revision replays through shared lineage. Typecheck, production build, 65 unit tests, and 37 Chrome tests passed. The six affected Chrome tests passed again after the final binding checks.

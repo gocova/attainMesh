@@ -65,7 +65,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   await expect(cell(grid, 2, 10)).toBeInViewport();
   await page.keyboard.press(`${modifier}+ArrowDown`); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
-  await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: '+ New row' })).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: 'New row' })).toBeFocused();
   await grid.evaluate(element => (element as Grid).scrollToRow(0));
   await cell(grid, 0, 0).click(); await page.keyboard.press('Shift+Tab');
   await expect(grid.getByRole('button', { name: 'Actions ID' })).toBeFocused();

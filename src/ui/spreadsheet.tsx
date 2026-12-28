@@ -1,12 +1,19 @@
 import { defineCustomElements } from '@revolist/revogrid/loader';
-import type { EditorBase, EditorCtrCallable } from '@revolist/revogrid';
+import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/revogrid';
 import { createEffect, onCleanup } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
 import { parseClipboardRange, type TableCommand } from '../model/table.ts';
+import { operatorDetails } from './operator-catalog.ts';
+import { operatorSymbol } from './operator-icons.tsx';
 
 await defineCustomElements();
 
 type Grid = HTMLElementTagNameMap['revo-grid'];
+
+function gridOperatorIcon(h: HyperFunc<VNode>, operation: string) {
+  return h('svg', { class: 'operator-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
+    style: { color: operatorDetails(operation)?.color } }, h('use', { href: operatorSymbol(operation) }));
+}
 type Props = {
   table: InputTable; revision: string; rows: readonly RowKey[];
   sort?: { column: ColumnId; direction: 'ascending' | 'descending' };
@@ -78,7 +85,7 @@ export default function Spreadsheet(props: Props) {
     const key = rowKeys.get(row);
     return h('span', {}, [h('span', {}, String(cell.rowIndex + 1)), props.sourceEditable && row ? h('button', {
       'aria-label': `Remove row ${String(key)}`, onClick: (event: Event) => { event.stopPropagation(); props.removeRow(row); },
-    }, '×') : null]);
+    }, gridOperatorIcon(h, 'table.remove-row')) : null]);
   } };
   grid.setAttribute('aria-label', 'Materialized table');
   let version = 0, previousRevision: string | undefined, previousRows: readonly RowKey[] | undefined, disposed = false;
@@ -235,9 +242,11 @@ export default function Spreadsheet(props: Props) {
               event.stopPropagation();
               props.openFilter(column.id);
             },
-          }, h('span', { class: 'column-filter-icon', 'aria-hidden': 'true' })),
+          }, gridOperatorIcon(h, 'table.filter')),
           h('button', { 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu(column.id); } }, '⋮'),
-          index === state.table.columns.length - 1 ? h('button', { class: 'add-column', 'aria-label': 'Add column', onClick: (event: Event) => { event.stopPropagation(); props.openAdd(); } }, '+ Add column') : null,
+          index === state.table.columns.length - 1 ? h('button', { class: 'add-column', 'aria-label': 'Add column', onClick: (event: Event) => { event.stopPropagation(); props.openAdd(); } }, [
+            gridOperatorIcon(h, 'table.add-column'), h('span', {}, 'Add column'),
+          ]) : null,
         ]),
       };
     });

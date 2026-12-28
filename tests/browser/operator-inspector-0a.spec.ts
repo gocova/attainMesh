@@ -6,7 +6,7 @@ test('group toolbar selects a draft and the inspector commits and revises its no
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'View table' }).click();
   const graph = page.getByRole('region', { name: 'Node editor' });
-  await graph.getByRole('button', { name: 'Add group by' }).click();
+  await page.getByRole('toolbar', { name: 'Operators' }).getByRole('button', { name: 'Add group by' }).click();
   await expect(graph.getByRole('button', { name: /Group by Configure in Inspector/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(graph.getByRole('button', { name: /Source revision 1/ })).toHaveAttribute('aria-pressed', 'false');
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
@@ -32,9 +32,13 @@ test('operator toolbar covers the registry and configures an executable graph', 
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'View graph' }).click();
   const graph = page.getByRole('region', { name: 'Node editor' });
-  const toolbar = graph.getByRole('toolbar', { name: 'Operators' });
+  const toolbar = page.getByRole('toolbar', { name: 'Operators' });
   const inspector = page.getByRole('region', { name: 'Operator settings' });
+  expect(operatorCatalog.map(item => item.operation).sort()).toEqual([...unifiedOperators.keys()].sort());
   await expect(toolbar.getByRole('button')).toHaveCount(unifiedOperators.size);
+  await expect(toolbar.getByRole('group')).toHaveCount(5);
+  await expect(toolbar.getByRole('group', { name: 'Rows and columns' }).getByRole('button', { name: 'Add filter' }).locator('use')).toHaveAttribute('href', /#table\.filter$/);
+  await expect.poll(() => toolbar.getByRole('button', { name: 'Add filter' }).locator('use').evaluate(icon => (icon as SVGGraphicsElement).getBBox().width)).toBeGreaterThan(0);
   for (const operator of operatorCatalog.filter(item => item.operation !== 'table.group-by')) {
     await toolbar.getByRole('button', { name: 'Add ' + operator.label.toLowerCase(), exact: true }).click();
     await expect(graph.getByRole('button', { pressed: true })).toContainText(operator.label);
@@ -57,11 +61,18 @@ test('operator toolbar covers the registry and configures an executable graph', 
   await inspector.getByRole('button', { name: 'Apply operator' }).click();
   await expect(graph.getByRole('button', { name: /Adjustment/, pressed: true })).toBeVisible();
 
+  await toolbar.getByRole('button', { name: 'Add allocate', exact: true }).click();
+  await expect(inspector.getByRole('combobox', { name: 'Input 1', exact: true })).toHaveValue('');
+  await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   await toolbar.getByRole('button', { name: 'Add table view', exact: true }).click();
   await inspector.getByRole('button', { name: 'Apply operator' }).click();
   await expect(graph.getByRole('button', { name: /table.view Table view/, pressed: true })).toBeVisible();
   await toolbar.getByRole('button', { name: 'Add numeric source', exact: true }).click();
-  await inspector.getByRole('combobox', { name: 'Input 1', exact: true }).selectOption({ label: 'Table view · Output' });
+  const firstInput = inspector.getByRole('combobox', { name: 'Input 1', exact: true });
+  await expect(firstInput.locator('option:checked')).toHaveText('Table view · Output');
+  await firstInput.selectOption({ label: 'Sample sources · Revision 1' });
+  await expect(firstInput.locator('option:checked')).toHaveText('Sample sources · Revision 1');
+  await firstInput.selectOption({ label: 'Table view · Output' });
   await inspector.getByLabel('Parameters (JSON)').fill('{"column":"quota"}');
   await inspector.getByRole('button', { name: 'Apply operator' }).click();
   await expect(inspector.getByRole('status')).toContainText('Declare one money output port');
@@ -69,7 +80,15 @@ test('operator toolbar covers the registry and configures an executable graph', 
   await inspector.getByRole('button', { name: 'Apply operator' }).click();
   await expect(graph.getByRole('button', { name: /source Numeric source/, pressed: true })).toBeVisible();
 
+  await toolbar.getByRole('button', { name: 'Add allocate from table', exact: true }).click();
+  await expect(firstInput.locator('option:checked')).toHaveText('Numeric source · Output');
+  await expect(inspector.getByRole('combobox', { name: 'Input 2', exact: true })).toHaveValue('');
+  await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await graph.getByRole('button', { name: /source Numeric source/ }).click();
   await toolbar.getByRole('button', { name: 'Add multiply', exact: true }).click();
+  await expect(firstInput).toHaveValue('');
+  await expect(inspector.getByRole('combobox', { name: 'Input 2', exact: true })).toHaveValue('');
+  await expect(inspector).toContainText('Choose a connection from Numeric source.');
   await inspector.getByLabel('Node name').fill('Adjusted quota');
   await inspector.getByRole('combobox', { name: 'Input 1', exact: true }).selectOption({ label: 'Numeric source · Output' });
   await inspector.getByRole('combobox', { name: 'Input 2', exact: true }).selectOption({ label: 'Adjustment · Output' });
@@ -106,7 +125,15 @@ test('filter toolbar applies and revises the table lineage without changing the 
   const settings = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
   const comparison = settings.getByLabel('Comparison');
   const apply = settings.getByRole('button', { name: 'Apply filter' });
-  await graph.getByRole('button', { name: 'Add filter', exact: true }).click();
+  const toolbar = page.getByRole('toolbar', { name: 'Operators' });
+  expect((await toolbar.boundingBox())!.x).toBeLessThan((await graph.boundingBox())!.x);
+  await page.getByRole('button', { name: 'Maximize table editor' }).click();
+  await expect(graph.locator('#workspace-node-body')).toBeHidden();
+  await page.evaluate(() => window.scrollTo(0, 250));
+  await expect(toolbar).toBeInViewport();
+  await toolbar.getByRole('button', { name: 'Add filter', exact: true }).click();
+  const inputRevision = page.getByRole('combobox', { name: 'Input revision', exact: true });
+  await expect(inputRevision.locator('option:checked')).toHaveText('Sample sources · Revision 1');
   await expect(page.getByRole('navigation', { name: 'Current path' }).locator('[aria-current="step"]')).toHaveText('Filter');
   await expect(apply).toBeDisabled();
   await expect(settings.getByRole('status')).toContainText('Choose a column');
@@ -116,6 +143,7 @@ test('filter toolbar applies and revises the table lineage without changing the 
   await comparison.selectOption('gt');
   await settings.getByLabel('Value').fill('600');
   await apply.click();
+  await page.getByRole('button', { name: 'Restore node editor' }).click();
   await expect(graph.getByRole('button', { name: /Edit: filter revision 2.*Input: revision 1/, pressed: true })).toBeVisible();
   await expect(cell(grid, 0, 0)).toHaveText('002');
   await comparison.selectOption('lt');
@@ -125,4 +153,13 @@ test('filter toolbar applies and revises the table lineage without changing the 
   await graph.getByRole('button', { name: /Edit: filter revision 2/ }).click();
   await expect(cell(grid, 0, 0)).toHaveText('002');
   await expect(comparison).toHaveValue('gt');
+  await toolbar.getByRole('button', { name: 'Add filter', exact: true }).click();
+  await expect(inputRevision.locator('option:checked')).toHaveText('Sample sources · Revision 2');
+  await inputRevision.selectOption({ label: 'Sample sources · Revision 1' });
+  await settings.getByLabel('Column').selectOption('quota');
+  await comparison.selectOption('gte');
+  await settings.getByLabel('Value').fill('500');
+  await apply.click();
+  await expect(graph.getByRole('button', { name: /Edit: filter revision 4.*Input: revision 1/, pressed: true })).toBeVisible();
+  await expect(cell(grid, 0, 0)).toHaveText('001');
 });

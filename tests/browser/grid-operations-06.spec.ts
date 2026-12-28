@@ -11,6 +11,7 @@ test('the column header opens the Inspector and applies a visible filter node', 
 
   await expect(grid.locator('revogr-filter-panel')).toHaveCount(0);
   const columnFilter = grid.getByRole('button', { name: 'Filter Quota' });
+  await expect(columnFilter.locator('use')).toHaveAttribute('href', /#table\.filter$/);
   await columnFilter.click();
   const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
   await expect(form).toBeVisible();
@@ -67,7 +68,7 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await expect(grid.getByRole('button', { name: 'Actions Amount' })).toBeFocused();
   await expect(cell(grid, 0, 0)).toHaveText('0'); await expect(cell(grid, 1, 0)).toHaveText('001');
   await expect(page.getByText('Edit rows in the source lineage.')).toBeVisible();
-  await expect(page.getByRole('button', { name: '+ New row' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New row' })).toHaveCount(0);
   await grid.getByRole('button', { name: 'Filter Amount' }).click();
   const form = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' });
   await form.getByLabel('Value').fill('bad');
@@ -96,7 +97,7 @@ test('column order and filters publish replayable branches', async ({ page, cont
   await editCell(grid, 0, 0, '42'); await expect(cell(grid, 0, 0)).toHaveText('42'); await expect(cell(grid, 1, 0)).toHaveText('001');
   await pasteCells(page, grid, 0, 1, '8'); await expect(cell(grid, 0, 1)).toHaveText('8'); await expect(cell(grid, 1, 1)).toHaveText('002');
   await path.getByRole('button', { name: 'Source' }).click();
-  await expect(page.getByRole('button', { name: '+ New row' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New row' })).toBeVisible();
   await editCell(grid, 1, 0, '3'); await expect(cell(grid, 1, 0)).toHaveText('3');
 });
 

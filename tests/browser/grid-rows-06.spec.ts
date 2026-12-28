@@ -23,11 +23,11 @@ test('column sorting and source-row drafts preserve lineage and identities', asy
   await pasteCells(page, grid, 1, 0, '7'); await expect(cell(grid, 1, 0)).toHaveText('7');
   await pasteCells(page, grid, 1, 0, '5\n6'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Turn off sorting');
   await expect(path.getByRole('button')).toHaveCount(3);
-  await page.getByRole('button', { name: '+ New row' }).click(); await page.getByLabel('New row ID').fill('cancelled'); await page.getByRole('button', { name: 'Cancel row' }).click();
-  await page.getByRole('button', { name: '+ New row' }).click(); await page.getByLabel('New row ID').fill('discarded');
+  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('cancelled'); await page.getByRole('button', { name: 'Cancel row' }).click();
+  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('discarded');
   await path.getByRole('button', { name: 'Source' }).click(); await expect(page.getByLabel('New row ID')).toHaveCount(0);
   await path.getByRole('button', { name: 'Edit: range' }).last().click();
-  await page.getByRole('button', { name: '+ New row' }).click();
+  await page.getByRole('button', { name: 'New row' }).click();
   await expect(page.getByLabel('New row ID')).toBeFocused();
   await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('nonempty');
   await page.getByLabel('New row ID').fill('002'); await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Duplicate');

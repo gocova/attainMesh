@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
-import { operatorCatalog } from './operator-catalog.ts';
+import { operatorDetails } from './operator-catalog.ts';
+import { OperatorIcon } from './operator-icons.tsx';
 import TableEditor, { download } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
@@ -20,7 +21,6 @@ type Props = {
   commit: (draft: Draft) => void;
   selected?: NodeId;
   selectProgram: (id: NodeId) => void;
-  createOperator: (operation: string) => void;
   pendingOperator?: { id: NodeId; operation: string };
   activeTable?: TableId;
   selectTable: (id: TableId) => void;
@@ -44,7 +44,7 @@ export default function TableWorkspace(props: Props) {
   const nodeOffsets = createMemo(() => new Map(tableNodes().map((node, index) => [node.output, index])));
   const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
   const selectedProgram = () => programs().find(node => node.id === props.selected);
-  const pendingLabel = () => operatorCatalog.find(item => item.operation === props.pendingOperator?.operation)?.label;
+  const pendingLabel = () => props.pendingOperator && operatorDetails(props.pendingOperator.operation)?.label;
   const head = () => props.activeTable ? graph()?.heads[props.activeTable] : undefined;
   const materialized = createMemo(() => props.draft && props.activeTable
     ? getTableRevision(props.draft, props.activeTable, props.tableSelection[props.activeTable]) ?? getTableRevision(props.draft, props.activeTable)
@@ -163,8 +163,8 @@ export default function TableWorkspace(props: Props) {
       <Show when={selectedProgram()?.label ?? pendingLabel()} fallback={<For each={path()}>{revision => {
         const operation = () => tableNodes()[nodeOffsets().get(revision) ?? -1]?.operation ?? 'unknown';
         return <><span aria-hidden="true">/</span><button aria-current={selectedRevision() === revision ? 'step' : undefined}
-          onClick={() => select(revision)}>{label(operation())}</button></>;
-      }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step">{label()}</span></>}</Show>
+          onClick={() => select(revision)}><OperatorIcon operation={`table.${operation()}`} />{label(operation())}</button></>;
+      }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step" class="operator-label"><OperatorIcon operation={selectedProgram()?.operation ?? props.pendingOperator?.operation ?? ''} />{label()}</span></>}</Show>
     </nav>
     <div class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
       <section class="workspace-pane node-pane" aria-label="Node editor">
@@ -180,17 +180,11 @@ export default function TableWorkspace(props: Props) {
           </Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
-          <div class="operator-toolbar" role="toolbar" aria-label="Operators">
-            <For each={operatorCatalog}>{item =>
-              <button aria-label={`Add ${item.label.toLowerCase()}`} title={item.label} disabled={!materialized()}
-                onClick={() => props.createOperator(item.operation)}>{item.icon}</button>
-            }</For>
-          </div>
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
-            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}>Edit selected calculation</button>
+            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
           </Show>
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'group-by'}>
-            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}>Edit selected grouping</button>
+            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
           </Show>
           <div class={dragging() ? 'node-viewport dragging' : 'node-viewport'} ref={viewport} style={{ 'background-position': translate(pan()) }}
             onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
@@ -200,13 +194,13 @@ export default function TableWorkspace(props: Props) {
                 <button class="graph-node" aria-pressed="true" data-drag-node={programKey(pending().id)}
                   style={{ translate: translate(offset(programKey(pending().id))) }}
                   onClick={event => clickNode(event, () => props.selectProgram(pending().id))}>
-                  <strong>{pendingLabel()}</strong><small>Configure in Inspector</small>
+                  <strong class="operator-label"><OperatorIcon operation={pending().operation} />{pendingLabel()}</strong><small>Configure in Inspector</small>
                 </button>
               }</Show><For each={programs()}>{node =>
                 <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"}
                   data-drag-node={programKey(node.id)} style={{ translate: translate(offset(programKey(node.id))) }}
                   onClick={event => clickNode(event, () => props.selectProgram(node.id))}>
-                  <span class="eyebrow">{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
+                  <span class="eyebrow operator-label"><OperatorIcon operation={node.operation} />{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
                 </button>
               }</For></div>
               <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
@@ -234,7 +228,7 @@ export default function TableWorkspace(props: Props) {
                       style={{ left: `${position().x}px`, top: `${position().y}px` }}
                       aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
                       onClick={event => clickNode(event, () => select(node.output))}>
-                      <strong>{label(node.operation)} revision {index() + 1}</strong>
+                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{label(node.operation)} revision {index() + 1}</strong>
                       <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
                       {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
                       {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
@@ -251,12 +245,12 @@ export default function TableWorkspace(props: Props) {
           <span class="tooltip"><button aria-label="Import CSV" aria-describedby="import-tooltip" onClick={event => {
             if (!tableVisible()) props.setLayout('both');
             openImport?.(event.currentTarget);
-          }}>⇧</button><span role="tooltip" id="import-tooltip">Import CSV</span></span>
+          }}><OperatorIcon operation="table.source" /></button><span role="tooltip" id="import-tooltip">Import CSV</span></span>
           <button disabled={!materialized() || !!selectedProgram()} onClick={() => {
             const table = materialized()?.table;
             if (table && !selectedProgram()) download(table);
           }}>Export CSV</button>
-          <button disabled={!materialized() || !!selectedProgram()} onClick={() => { if (!tableVisible()) props.setLayout('both'); openGroup?.(); }}>Group by</button>
+          <button disabled={!materialized() || !!selectedProgram()} onClick={() => { if (!tableVisible()) props.setLayout('both'); openGroup?.(); }}><OperatorIcon operation="table.group-by" />Group by</button>
           <button aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}>
             {tableVisible() ? 'Minimize table editor' : 'Restore table editor'}
           </button>

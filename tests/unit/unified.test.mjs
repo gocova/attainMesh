@@ -81,6 +81,16 @@ test('project program operator bindings depend on the selected table lineage', (
   assert.deepEqual([...result.outputs.get('revenue').column.values], [50, 400]);
   assert.deepEqual([...execute(root.id).outputs.get('revenue').column.values], [250, 1500]);
 
+  const pinnedNodes = nodes.map(node => node.id === 'projected' ? {
+    ...node, execution: { ...node.execution, tableInput: { ...node.execution.tableInput, revision: selected.id } },
+  } : node);
+  const pinned = { ...project, programs: [{ ...project.programs[0], nodes: pinnedNodes }] };
+  const pinnedPlan = compileProjectExecution(pinned, table.id, root.id);
+  assert.deepEqual(pinnedPlan.plan.diagnostics, []);
+  assert.equal(pinnedPlan.plan.nodes.filter(node => node.id === root.nodeId).length, 1);
+  const pinnedResult = executeUnified(pinnedPlan.plan, new Map([[pinnedPlan.sourceId, { kind: 'table', table: pinnedPlan.sourceTable }], ['ratio', ratio]]));
+  assert.deepEqual([...pinnedResult.outputs.get('revenue').column.values], [50, 400]);
+
   const disconnected = { ...project, programs: [{ ...project.programs[0], edges: edges.slice(0, 1) }] };
   assert.ok(compileProjectExecution(disconnected, table.id, selected.id).plan.diagnostics.some(d => d.code === 'invalid-input-binding'));
   const incompatible = { ...project, programs: [{ ...project.programs[0], edges: [

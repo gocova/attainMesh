@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from 'solid-js';
 import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, ProgramId, Project, TableId } from '../model/project.ts';
-import { operatorCatalog, tableCommandDraft } from './operator-catalog.ts';
+import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
+import { OperatorIcon } from './operator-icons.tsx';
 
 type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);
@@ -18,21 +19,29 @@ for (const operation of ['allocate', 'group.sum']) {
   settings[operation + '.table'] = { tableRelationship: { target: { id: '', keys: [] }, sourceKey: '', targetKey: '',
     ...(operation === 'allocate' ? { weight: '' } : {}), missing: 'error' } };
 }
-type Connection = { table: TableId } | { node: NodeId; port: PortId };
+type Connection = { table: TableId; revision?: string } | { node: NodeId; port: PortId };
 type Save = (node: Node, program: Program, edges: readonly Edge[]) => void;
+
+function compatibleOutput(input: Port, output: Port) {
+  return output.direction === 'output' && (input.type === 'table'
+    ? output.type === 'table'
+    : output.type === 'money' || output.type === 'ratio');
+}
 
 export default function OperatorInspector(props: {
   project: Project;
   operation: string;
   id: NodeId;
   activeTable?: TableId;
+  selectedRevision?: string;
+  upstream?: NodeId;
   node?: Node;
   save: Save;
   cancel?: () => void;
 }) {
   const existing = props.project.programs.find(program => program.nodes.some(node => node.id === props.id));
   const operation = props.operation;
-  const label = operatorCatalog.find(item => item.operation === operation)?.label ?? operation;
+  const label = operatorDetails(operation)?.label ?? operation;
   const command = tableCommandDraft(operation);
   const defaults = command ? { command } : settings[operation];
   const inputs = props.node?.ports.filter(port => port.direction === 'input') ?? [];
@@ -47,8 +56,18 @@ export default function OperatorInspector(props: {
   }));
   const outputPort = props.node?.ports.find(port => port.direction === 'output') ??
     { id: 'out' as PortId, label: 'Output', direction: 'output' as const, type: tableOutput(operation) ? 'table' as const : 'ratio' as const };
+  const upstreamProgram = props.project.programs.find(program => program.nodes.some(node => node.id === props.upstream) &&
+    (operation !== 'generator.draw' || program.kind === 'stochastic') &&
+    (operation !== 'publish' || program.kind !== 'policy') &&
+    (operation !== 'consume' || program.kind === 'policy'));
+  const upstream = upstreamProgram?.nodes.find(node => node.id === props.upstream);
+  const matches = inputPorts.flatMap(input => (upstream?.ports ?? [])
+    .filter(output => compatibleOutput(input, output))
+    .map(output => ({ input: input.id, output: output.id })));
+  const uniqueMatch = matches.length === 1 ? matches[0] : undefined;
+  const tablePorts = inputPorts.filter(port => port.type === 'table');
   const [name, setName] = createSignal(props.node?.label ?? label);
-  const [programId, setProgramId] = createSignal(existing?.id ?? props.project.programs.find(program =>
+  const [programId, setProgramId] = createSignal(existing?.id ?? (matches.length ? upstreamProgram?.id : undefined) ?? props.project.programs.find(program =>
     program.kind === (operation === 'generator.draw' ? 'stochastic' : operation === 'consume' ? 'policy' : 'commercial'))?.id ?? '');
   const [kind, setKind] = createSignal<Program['kind']>(operation === 'generator.draw' ? 'stochastic' : operation === 'consume' ? 'policy' : 'commercial');
   const [output, setOutput] = createSignal(outputPort.type);
@@ -57,13 +76,28 @@ export default function OperatorInspector(props: {
   const [stream, setStream] = createSignal(props.node?.execution?.generator?.stream ?? props.id);
   const [message, setMessage] = createSignal('');
   const [bindings, setBindings] = createSignal(inputPorts.map(port => {
-    if (props.node?.execution?.tableInput?.port === port.id) return JSON.stringify({ table: props.node.execution.tableInput.table });
+    const tableInput = props.node?.execution?.tableInput;
+    if (tableInput?.port === port.id) return JSON.stringify({ table: tableInput.table, revision: tableInput.revision });
     const edge = existing?.edges.find(edge => edge.to.node === props.id && edge.to.port === port.id);
     if (edge) return JSON.stringify(edge.from);
-    return !props.node && port.type === 'table' && props.activeTable ? JSON.stringify({ table: props.activeTable }) : '';
+    if (props.node) return '';
+    if (upstream && uniqueMatch?.input === port.id) return JSON.stringify({ node: upstream.id, port: uniqueMatch.output });
+    if (matches.length || tablePorts.length !== 1 || port.type !== 'table' || !props.activeTable) return '';
+    return JSON.stringify({ table: props.activeTable, revision: props.selectedRevision });
   }));
+  const tableRevisions = (table: TableId) => props.project.tableGraph?.revisions.filter(revision => revision.tableId === table) ?? [];
   const currentProgram = () => props.project.programs.find(program => program.id === programId());
   const newProgramId = crypto.randomUUID() as ProgramId;
+  function changeProgram(id: string) {
+    setProgramId(id);
+    const program = currentProgram();
+    setBindings(current => current.map(value => {
+      if (!value) return value;
+      const binding: Connection = JSON.parse(value);
+      return 'table' in binding || program?.nodes.some(node => node.id === binding.node) ? value : '';
+    }));
+  }
+
   function apply() {
     try {
       const params = JSON.parse(parameters()) as NonNullable<Node['execution']>['params'];
@@ -77,11 +111,11 @@ export default function OperatorInspector(props: {
         const binding: Connection = JSON.parse(bindings()[index]);
         if ('table' in binding) {
           if (tableInput) throw new Error('Connect additional tables through a Table view node.');
-          tableInput = { port: port.id, table: binding.table };
+          tableInput = { port: port.id, table: binding.table, ...(binding.revision ? { revision: binding.revision } : {}) };
           return { ...port, type: 'table' };
         }
         const from = program.nodes.find(node => node.id === binding.node)?.ports.find(item => item.id === binding.port && item.direction === 'output');
-        if (!from) throw new Error('Select an output in this program.');
+        if (!from || !compatibleOutput(port, from)) throw new Error(`Choose a compatible output in this program for ${port.label}.`);
         const previous = program.edges.find(edge => edge.to.node === props.id && edge.to.port === port.id &&
           edge.from.node === binding.node && edge.from.port === binding.port);
         edges.push(previous ?? { id: crypto.randomUUID() as EdgeId, from: binding, to: { node: props.id, port: port.id } });
@@ -103,10 +137,10 @@ export default function OperatorInspector(props: {
   }
 
   return <section class="group-inspector" aria-label="Operator settings">
-    <h2>{label}</h2>
+    <h2 class="operator-label"><OperatorIcon operation={operation} />{label}</h2>
     <label>Node name <input value={name()} autofocus onInput={event => setName(event.currentTarget.value)} /></label>
     <Show when={!existing}>
-      <label>Program <select value={programId()} onChange={event => setProgramId(event.currentTarget.value)}>
+      <label>Program <select value={programId()} onChange={event => changeProgram(event.currentTarget.value)}>
         <option value="">New program</option>
         <For each={props.project.programs}>{program => <option value={program.id}>{program.kind} · {program.nodes[0]?.label ?? program.id}</option>}</For>
       </select></label>
@@ -114,17 +148,24 @@ export default function OperatorInspector(props: {
         <option value="commercial">Commercial</option><option value="stochastic">Stochastic</option><option value="policy">Policy</option>
       </select></label></Show>
     </Show>
+    <Show when={upstream && currentProgram()?.id === upstreamProgram?.id && matches.length > 1}>
+      <p class="muted">Choose a connection from {upstream!.label}.</p>
+    </Show>
     <For each={inputPorts}>{(port, index) => <label>{port.label}
       <select value={bindings()[index()]} onChange={event => {
         const value = event.currentTarget.value;
         setBindings(current => current.map((old, position) => position === index() ? value : old));
       }}>
         <option value="">Select input</option>
-        <Show when={port.type === 'table'}><For each={props.project.tables}>{table =>
+        <Show when={port.type === 'table'}><For each={props.project.tables}>{table => <>
           <option value={JSON.stringify({ table: table.id })}>{table.label} (table)</option>
+          <For each={tableRevisions(table.id)}>{(revision, position) =>
+            <option value={JSON.stringify({ table: table.id, revision: revision.id })}>{table.label} · Revision {position() + 1}</option>
+          }</For>
+        </>
         }</For></Show>
         <For each={currentProgram()?.nodes.filter(node => node.id !== props.id)}>{node =>
-          <For each={node.ports.filter(item => item.direction === 'output' && (port.type === 'table' ? item.type === 'table' : item.type !== 'table'))}>{item =>
+          <For each={node.ports.filter(item => compatibleOutput(port, item))}>{item =>
             <option value={JSON.stringify({ node: node.id, port: item.id })}>{node.label} · {item.label}</option>
           }</For>
         }</For>

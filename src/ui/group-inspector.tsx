@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, InputTable } from '../model/project.ts';
 import { applyTableCommand, type TableCommand } from '../model/table.ts';
+import { OperatorIcon } from './operator-icons.tsx';
 
 type Group = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregate = Group['aggregates'][number];
@@ -27,7 +28,7 @@ export default function GroupInspector(props: {
     setAggregates(current => current.map(item => item.id === id ? { ...item, ...change } : item));
   }
   return <section class="group-inspector" aria-label="Group by settings">
-    <h2>Group by</h2>
+    <h2 class="operator-label"><OperatorIcon operation="table.group-by" />Group by</h2>
     <label>Group key name <input value={keyLabel()} onInput={event => setKeyLabel(event.currentTarget.value)} /></label>
     <fieldset><legend>Grouping columns</legend><For each={props.input.columns}>{column =>
       <label><input type="checkbox" checked={keys().includes(column.id)} onChange={event =>

@@ -9,6 +9,7 @@ import FilterInspector from './filter-inspector.tsx';
 import type { tableCommandDraft } from './operator-catalog.ts';
 import type { TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
+import { OperatorIcon } from './operator-icons.tsx';
 
 function TableCommandEditor(props: {
   command: TableCommand | NonNullable<ReturnType<typeof tableCommandDraft>>;
@@ -19,7 +20,7 @@ function TableCommandEditor(props: {
   const [parameters, setParameters] = createSignal(JSON.stringify(props.command, null, 2));
   const [message, setMessage] = createSignal('');
   return <section class="group-inspector" aria-label="Table operator settings">
-    <h2>{props.command.kind.replaceAll('-', ' ')}</h2>
+    <h2 class="operator-label"><OperatorIcon operation={`table.${props.command.kind}`} />{props.command.kind.replaceAll('-', ' ')}</h2>
     <label>Table parameters (JSON)<textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
     <details><summary>Input columns</summary><For each={props.input.columns}>{column =>
       <p>{column.label} ({column.id})</p>
@@ -53,6 +54,7 @@ export default function Inspector(props: {
   replayWorld: () => void;
   group?: { key: string; input: InputTable; command?: Extract<TableCommand, { kind: 'group-by' }> };
   tableOperator?: ComponentProps<typeof TableCommandEditor> & { key: string; inputLabel: string };
+  tableInputPicker?: { selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
   filterHandoff?: (output?: InputTable) => void;
   operator?: ComponentProps<typeof OperatorInspector>;
   saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
@@ -74,6 +76,15 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={props.replayWorld}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>
+    <Show when={props.tableInputPicker}>{picker =>
+      <div class="group-inspector operator-input-picker">
+        <label>Input revision <select value={picker().selected} onChange={event => picker().change(event.currentTarget.value)}>
+          <option value="">Select a table revision</option>
+          <For each={picker().options}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
+        </select></label>
+        <Show when={!picker().selected}><button onClick={() => picker().cancel()}>Cancel</button></Show>
+      </div>
+    }</Show>
     <Show when={props.tableOperator?.key} keyed>{_key => {
       const command = props.tableOperator!.command;
       return command.kind === 'filter'
@@ -84,8 +95,8 @@ export default function Inspector(props: {
     <Show when={props.group?.key} keyed>{_key => <GroupInspector input={props.group!.input}
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? undefined : props.cancelGroup} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
-      <Show when={props.node} fallback={<Show when={!props.group && !props.operator && !props.tableOperator}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
-        <p class="eyebrow">NODE</p><h2>{node().label}</h2><p class="muted">{node().operation}</p>
+      <Show when={props.node} fallback={<Show when={!props.group && !props.operator && !props.tableOperator && !props.tableInputPicker}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
+        <p class="eyebrow">NODE</p><h2 class="operator-label"><OperatorIcon operation={node().operation} />{node().label}</h2><p class="muted">{node().operation}</p>
         <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
       </>}</Show>
     }>

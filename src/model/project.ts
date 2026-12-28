@@ -54,7 +54,7 @@ export interface Node {
   readonly execution?: {
     readonly params?: Omit<NonNullable<UnifiedNode['params']>, 'generator'>;
     readonly generator?: GeneratorBinding;
-    readonly tableInput?: { readonly port: PortId; readonly table: TableId };
+    readonly tableInput?: { readonly port: PortId; readonly table: TableId; readonly revision?: string };
   };
   readonly id: NodeId;
   readonly label: string;

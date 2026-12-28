@@ -56,7 +56,7 @@ test('group preview, export, read-only descendants and sibling revision', async 
   await cell(grid, 1, 0).dblclick(); await expect(grid.locator('revogr-edit')).toHaveCount(0);
   await pasteCells(page, grid, 1, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await expect(cell(grid, 1, 0)).toHaveText('a|b'); await expect(path.getByRole('button')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: '+ New row' })).toHaveCount(0); await expect(grid.getByRole('button', { name: /Remove row/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New row' })).toHaveCount(0); await expect(grid.getByRole('button', { name: /Remove row/ })).toHaveCount(0);
   await grid.getByRole('button', { name: 'Actions Team' }).click(); await page.getByRole('button', { name: 'Move right' }).click();
   await pasteCells(page, grid, 2, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await grid.getByRole('button', { name: 'Filter Team' }).click();
@@ -79,7 +79,7 @@ test('group preview, export, read-only descendants and sibling revision', async 
 test('integrated source, filter, calculation and grouping share revisions', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const grid = await setup(page), path = page.getByRole('navigation', { name: 'Current path' });
-  await page.getByRole('button', { name: '+ New row' }).click(); await page.getByLabel('New row ID').fill('007'); await page.getByLabel('New row Team').fill('a|b'); await page.getByLabel('New row Zone').fill('c'); await page.getByLabel('New row Amount').fill('5'); await page.getByLabel('New row Factor').fill('1'); await page.getByRole('button', { name: 'Save row' }).click();
+  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('007'); await page.getByLabel('New row Team').fill('a|b'); await page.getByLabel('New row Zone').fill('c'); await page.getByLabel('New row Amount').fill('5'); await page.getByLabel('New row Factor').fill('1'); await page.getByRole('button', { name: 'Save row' }).click();
   await editCell(grid, 3, 0, '12');
   await grid.getByRole('button', { name: 'Sort ID' }).click(); await grid.getByRole('button', { name: 'Sort ID' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('007');

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { InputTable } from '../model/project.ts';
 import { applyTableCommand, parseTypedValue, type TableCommand } from '../model/table.ts';
+import { OperatorIcon } from './operator-icons.tsx';
 
 type FilterCommand = Extract<TableCommand, { kind: 'filter' }>;
 
@@ -65,7 +66,7 @@ export default function FilterInspector(props: {
   }
 
   return <section class="group-inspector filter-inspector" aria-labelledby="filter-settings">
-    <h2 id="filter-settings">Filter settings</h2>
+    <h2 id="filter-settings" class="operator-label"><OperatorIcon operation="table.filter" />Filter settings</h2>
     <dl><dt>Input</dt><dd>{props.inputLabel}</dd></dl>
     <form onSubmit={apply} onInput={() => setError('')} onKeyDown={event => { if (event.key === 'Escape') cancel(); }}>
       <label>Column <select value={columnId()} onChange={event => {

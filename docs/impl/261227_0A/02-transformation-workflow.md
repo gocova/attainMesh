@@ -20,7 +20,7 @@ No baked-in company logic, parallel editor model, or policy comparison release g
 
 Use the same serialized project and operator configuration across views. Preserve selection and world context, expose lineage, and allow changing upstream inputs without losing valid downstream configuration.
 
-Review the proposed selected-output default for toolbar operators as a design decision. Include historical table revisions, multiple compatible ports, missing inputs, and source operators. Capture the upstream selection before opening a draft whenever the approved default applies.
+Preserve the toolbar input default when extending authoring. Verify historical table revisions, multiple compatible ports, missing inputs, and source operators. Capture the upstream selection before opening a draft and prefill only a unique compatible match. Keep its binding editable in the Inspector.
 
 ## Acceptance
 

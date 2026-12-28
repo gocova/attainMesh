@@ -19,7 +19,7 @@ test('import, edit, validate and round-trip a mapped roster', async ({ page, con
   await pasteCells(page, grid, 0, 0, '30\nbad'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Expected a finite money'); await expect(cell(grid, 0, 0)).toHaveText('10');
   await editCell(grid, 1, 1, '001'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Duplicate keys'); await expect(cell(grid, 1, 1)).toHaveText('002');
   await editCell(grid, 0, 0, '+005'); await expect(cell(grid, 0, 0)).toHaveText('5');
-  await table.getByRole('button', { name: '+ New row' }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
+  await table.getByRole('button', { name: 'New row' }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
   await addBlankColumn(page, 'Extra');
   await grid.getByRole('button', { name: 'Actions Extra' }).click(); await table.getByLabel('Rename Extra').fill('Flag'); await table.getByLabel('Rename Extra').press('Tab'); await grid.getByRole('button', { name: 'Actions Flag' }).click(); await table.getByLabel('Change type Flag').selectOption('boolean');
   await editCell(grid, 3, 0, 'true'); await expect(cell(grid, 3, 0)).toHaveText('true');
