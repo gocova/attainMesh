@@ -2,14 +2,14 @@
 
 ## Baseline and decisions
 
-The source baseline is commit `d654b29` (scaffold) plus `7d1186e` (shell). Increment 01 is accepted. Increment 02 is implemented and verified, with acceptance pending in the [historical ledger](../../261226_01/STATUS.md#increment-02-evidence). The current production entry points have project/draft and run contracts, a selectable graph, a read-only table, and fixture results. Later v0.4 prompts are pending where there is no delivered implementation or gate evidence. Partial rows identify existing groundwork.
+The source baseline is commit `d654b29` (scaffold) plus `7d1186e` (shell). Increment 01 is accepted. Increment 02 is implemented and verified, with acceptance pending in the [historical ledger](../../261226_01/STATUS.md#increment-02-evidence). The baseline production entry points had project/draft and run contracts, a selectable graph, a read-only table, and fixture results. Later v0.4 prompts are pending where there is no delivered implementation or gate evidence. Partial rows identify existing groundwork.
 
 | v0.4 requirement | v0.5 decision | Verification |
 |---|---|---|
 | Visual-first SolidJS workbench and fixture boundary | Retain the accepted stack and shell. Introduce real editing and execution incrementally via the same draft and service boundaries. | Existing unit/browser regressions and [baseline prompt](../../261227_01/01-migration-baseline.md). |
 | D8, generic user-authored commercial rules | Retain. Synthetic scenarios are independent oracles. | [Commercial authoring](../../261227_0A/02-transformation-workflow.md). |
 | D10, f64/i64 precision and single production evaluator | Retain 64-bit semantics, checked conversions and ownership, with explicit typed arrays. Defer fixed ABI, VM, bytecode and mandatory AssemblyScript/WASM bridge. | [Columnar core](../../261227_01/02-columnar-core.md), including checks for alignment, shape, validity, and buffer ownership. |
-| Versioned stochastic, commercial and policy boundaries | Retain provider and publication requirements. Implement all three layers with the same operator registry. The current code has model concepts but no production provider to reuse. | [Providers](../../261227_07/01-stochastic-providers.md), [commercial operators](../../261227_0A/01-commercial-operators.md), [policy comparison](../../261227_0D/01-policy-and-results.md). |
+| Versioned stochastic, commercial and policy boundaries | Retain provider and publication requirements. Implement all three layers with the same operator registry. The baseline had model concepts to reuse. Set 07 Prompt 01 implements the stochastic boundary. | [Provider evidence](../../261227_07/STATUS.md#prompt-01-completion-ledger), [commercial operators](../../261227_0A/01-commercial-operators.md), [policy comparison](../../261227_0D/01-policy-and-results.md). |
 | v0.4 independent numerical and authoring oracles | Carry forward §11.2 monetary outputs, §11.3 technical checks applicable to carried-forward behavior, and §11.5 Quick, sparse-column, generator and generic modeling checks. Reuse the formulas and expected values while adapting fixtures to column and world identities. | [Deterministic goldens](../../../initial_specs/attainmesh-spec-v0.4.md#112-golden-deterministic-fixture-monetary-units) and [product fixtures](../../../initial_specs/attainmesh-spec-v0.4.md#115-new-product-acceptance-fixtures-independent-of-the-original-regression). |
 | v0.4 standalone kernel milestone and benchmark | Replace the prerequisite VM milestone with an early typed DAG gate, then a measured 40 × 10,000 browser simulation and release check. Retain lightweight bundle and interaction targets. | [Core](../../261227_01/02-columnar-core.md), [worker and replay](../../261227_07/02-worker-and-replay.md), [release](../../261227_0D/02-operational-release.md). |
 | Advanced reporting and optional providers | Review remaining historical reporting scope explicitly. The v0.5 release requires operational totals/ratios, specified percentiles, and paired comparisons. Optional v0.4 experiments remain deferred. | [Policy and results](../../261227_0D/01-policy-and-results.md) and open decisions below. |
@@ -17,6 +17,8 @@ The source baseline is commit `d654b29` (scaffold) plus `7d1186e` (shell). Incre
 ## v0.4 prompt crosswalk
 
 Each row identifies the previous requirement and prompt, its current implementation status, and its disposition. A successor is the linked v0.5 increment where the carried-forward requirement is tested. Deferred rows have no v0.5 acceptance gate.
+
+[Set 07 Prompt 01 evidence](../../261227_07/STATUS.md#prompt-01-independent-review) covers the Inspector, named providers, asset reuse, source overrides, addressed streams, and the independent router and Quick Gaussian checks. The statuses below retain the historical acceptance gates. The Quick commercial and compensation walkthrough, snapshot invalidation and replay, and the worker gate remain with their owning prompts.
 
 | Previous prompt | Requirement | Status | Decision and rationale | v0.5 successor and verification |
 |---|---|---|---|---|

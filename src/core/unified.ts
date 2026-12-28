@@ -1,11 +1,14 @@
+import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
 import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
-import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
+import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
 export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
-export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId } }
+export interface GeneratorScope { readonly seed: string; readonly worlds: Axis }
+interface GeneratorInput extends GeneratorScope { readonly resolved: ResolvedGenerator }
+export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput } }
 interface UnifiedOperator {
   infer(node: UnifiedNode, inputs: readonly UnifiedSchema[]): UnifiedSchema | undefined;
   validate(node: UnifiedNode, inputs: readonly UnifiedSchema[]): readonly CoreDiagnostic[];
@@ -74,6 +77,45 @@ const projection: UnifiedOperator = {
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
   },
 };
+const generatorDraw: UnifiedOperator = {
+  infer(node, inputs) {
+    const table = getTable(inputs[0]), config = node.params?.generator;
+    if (!table || !config) return;
+    return {
+      kind: 'column',
+      column: { type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
+        entity: { id: table.tableId, keys: table.rows }, world: config.worlds },
+    };
+  },
+  validate(node, inputs) {
+    const config = node.params?.generator;
+    const table = getTable(inputs[0]);
+    if (node.inputs.length !== 1 || !table || !config?.resolved) {
+      return [error(node, 'invalid-generator-binding', 'A generator needs a resolved asset, a world scope and one source table.')];
+    }
+    const { seed, worlds } = config;
+    if (typeof seed !== 'string' || !seed || !validAxis(worlds)) {
+      return [error(node, 'invalid-generator-scope', 'Specify a seed and a world axis with unique nonempty keys.')];
+    }
+    if (!validAxis({ id: table.tableId, keys: table.rows })) {
+      return [error(node, 'invalid-generator-source', 'Generator source rows need unique nonempty identities.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema) {
+    const input = inputs[0];
+    if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected generator source table and numeric output.');
+    const config = node.params!.generator!;
+    const draws = input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
+    const { values, validity } = allocateColumnBuffers(schema.column);
+    let offset = 0;
+    for (const world of config.worlds.keys) {
+      for (const draw of draws) values[offset++] = draw(world, 0);
+    }
+    validity.fill(1);
+    return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
+  },
+};
 function numericAdapter(name: string): UnifiedOperator {
   const operator = numericOperators.get(name)!;
   const numericNode = (node: UnifiedNode): DagNode => ({ id: node.id, operator: name, inputs: node.inputs, params: { source: node.params?.source, schema: node.params?.schema } });
@@ -103,7 +145,7 @@ function numericAdapter(name: string): UnifiedOperator {
 }
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
-  ['table.source', tableSource], ['table.column', projection],
+  ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw],
   ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {

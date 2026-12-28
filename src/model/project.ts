@@ -1,4 +1,5 @@
 import type { UnifiedNode } from '../core/unified.ts';
+import type { GeneratorAsset, GeneratorBinding } from './generator.ts';
 import type { TableGraph } from './table-graph.ts';
 
 declare const idBrand: unique symbol;
@@ -51,7 +52,8 @@ export interface Port {
 export interface Node {
   /** The operation names the operator and program edges wire the remaining inputs. */
   readonly execution?: {
-    readonly params?: UnifiedNode['params'];
+    readonly params?: Omit<NonNullable<UnifiedNode['params']>, 'generator'>;
+    readonly generator?: GeneratorBinding;
     readonly tableInput?: { readonly port: PortId; readonly table: TableId };
   };
   readonly id: NodeId;
@@ -77,6 +79,7 @@ export interface Program {
 }
 export interface Project {
   readonly tableGraph?: TableGraph;
+  readonly generators?: readonly GeneratorAsset[];
   readonly id: ProjectId;
   readonly label: string;
   readonly tables: readonly InputTable[];

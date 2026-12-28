@@ -29,7 +29,7 @@ test('empty-state CSV import selects and exports exactly one source locally', as
   await expect(cell(grid, 0, 0)).toHaveText('001');
   await page.getByRole('button', { name: 'Expand project tree' }).click();
   const tree = page.getByRole('complementary', { name: 'Project tree' });
-  await expect(tree.getByRole('button')).toHaveText(['roster']);
+  await expect(tree.getByRole('group', { name: 'Data tables' }).getByRole('button')).toHaveText(['roster']);
   await expect(tree.getByRole('button', { name: 'roster' })).toHaveAttribute('aria-current', 'true');
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();

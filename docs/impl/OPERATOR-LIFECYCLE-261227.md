@@ -49,6 +49,12 @@ Calculation metadata prevents writes to computed columns through range edits or 
 
 `table.group-by` infers a grouped grain, a generated text key, grouping columns and typed aggregate columns before execution. Its value-derived row identities are dynamic. Execution checks that they are unique and reinfers downstream operators on the materialized rows. An empty grouped output still has the inferred schema and a row set at the grouped grain. Row count is a dimensionless ratio with whole-number values. Sum and average retain numeric units, ignore nulls and return null for all-null groups. Accumulation scales on intermediate overflow, and a non-finite final aggregate fails the command atomically. The grouped grain blocks direct row and range writes through later transforms. See the [Prompt 05 review](261227_06/STATUS.md#prompt-05-independent-review) for replay and browser evidence.
 
+## Set 07 stochastic draw operator
+
+`generator.draw` takes a table input and a canonical generator asset reference from a stochastic program. Project compilation resolves the asset, stable binding and stream, source overrides, and caller-supplied seed and world axis. Inference produces a non-nullable Float64 ratio with the selected table's entity identities and the requested world identities. Downstream schema inference uses realized rows when the input table's row set is dynamic.
+
+Execution prepares a sampler for each source before filling the world-major value and validity buffers. The source table remains borrowed, and generator outputs own their numeric buffers. World and source axes require unique nonempty identities. The Inspector's bounded preview uses the same sampler and stable address for the selected source. The [stage ledger](261227_07/STATUS.md#prompt-01-completion-ledger) records the stream and override contracts. The [independent review](261227_07/STATUS.md#prompt-01-independent-review) verifies the draw operator through downstream money arithmetic.
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

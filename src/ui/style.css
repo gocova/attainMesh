@@ -121,3 +121,31 @@ caption { font-weight: 700; }
 .group-aggregate label { display: grid; }
 .spreadsheet-grid revo-grid { display: block; height: 100%; width: 100%; }
 .spreadsheet-grid .spreadsheet-cell-edit { width: 100%; max-width: none; height: 100%; resize: none; padding: 4px 6px; font: inherit; }
+.generator-inspector { width: 350px; }
+.generator-editor { display: grid; gap: 12px; margin-top: 14px; }
+.generator-editor label { display: grid; gap: 3px; font-size: 12px; }
+.generator-editor :is(input:not([type=checkbox]), select) { min-width: 0; width: 100%; font: inherit; padding: 6px; color: inherit; background: white; border: 1px solid #cbd8dd; border-radius: 5px; }
+.generator-editor :is(input, select):focus-visible { outline: 3px solid #46a4c3; }
+.generator-editor input[type=checkbox] { justify-self: start; }
+.generator-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.generator-fields small { color: #526776; }
+.distribution-fields { min-width: 0; margin: 10px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+.distribution-fields legend { font-weight: 650; font-size: 12px; }
+.distribution-fields .generator-fields { margin-top: 8px; }
+.generator-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.generator-error { color: #9a271d; }
+.generator-preview { padding-top: 10px; border-top: 1px solid var(--line); }
+.generator-preview h3 { margin-top: 0; }
+.generator-preview dd { margin-left: 0; overflow-wrap: anywhere; }
+.distribution-histogram { display: grid; grid-template-columns: repeat(16, 1fr); align-items: end; gap: 2px; height: 74px; border-bottom: 1px solid var(--teal); background: #eff7f7; }
+.distribution-histogram span { background: var(--teal); }
+.routing-chart { position: relative; margin: 10px 8px 0; height: 34px; }
+.routing-segments { display: flex; height: 100%; overflow: hidden; border-radius: 5px; }
+.routing-segments .under { background: #db9e51; }
+.routing-segments .core { background: #61aca2; }
+.routing-segments .over { background: #8d8ace; }
+.routing-handle { position: absolute; padding: 0; width: 12px; height: 16px; transform: translateX(-50%); border: 2px solid #223849; background: white; cursor: ew-resize; touch-action: none; }
+.routing-handle.handle-0 { top: 1px; }
+.routing-handle.handle-1 { bottom: 1px; }
+.route-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; }
+@media (max-width: 960px) { .generator-inspector { width: 100%; } }

@@ -1,7 +1,9 @@
 import { render } from '@solidjs/web';
 import { createSignal, lazy, Show } from 'solid-js';
-import type { Draft, InputTable, NodeId, Program, TableId } from '../model/project.ts';
-import { createSampleDraft, fixtureService, sampleRequest } from '../services/fixture.ts';
+import type { Draft, GeneratorId, InputTable, NodeId, Program, TableId } from '../model/project.ts';
+import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
+import { defaultDistribution } from '../core/generators.ts';
+import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
 import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import type { TableCommand } from '../model/table.ts';
 import type { WorkspaceLayout } from './table-workspace.tsx';
@@ -10,6 +12,7 @@ import './style.css';
 
 const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
+type GeneratorInspection = { kind: 'asset'; id: GeneratorId } | { kind: 'binding'; id: NodeId };
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
   const [activeTable, setActiveTable] = createSignal<TableId>();
@@ -19,6 +22,7 @@ function App() {
   const [quick, setQuick] = createSignal(true);
   const [selected, setSelected] = createSignal<NodeId>();
   const [treeOpen, setTreeOpen] = createSignal(false);
+  const [generatorInspection, setGeneratorInspection] = createSignal<GeneratorInspection>();
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [resultsOpen, setResultsOpen] = createSignal(false);
   const [response, setResponse] = createSignal<RunResponse>();
@@ -33,6 +37,7 @@ function App() {
     if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision) &&
         !window.confirm('Replace the current project and its edits with the synthetic sample?')) return;
     setSelected(undefined);
+    setGeneratorInspection(undefined);
     setTableSelection({}); setPathTips({}); setActiveTable(undefined);
     setLayout('both');
     commitDraft(sample);
@@ -54,13 +59,36 @@ function App() {
 
   function selectTable(table: TableId | undefined) {
     setActiveTable(table);
+    setGeneratorInspection(undefined);
     setSelected(undefined);
     setLayout(current => current === 'node' ? 'both' : current);
   }
 
   function selectProgram(node: NodeId) {
+    setGeneratorInspection(undefined);
     setSelected(node);
     setLayout('both');
+    if (programNodes().some(item => item.id === node && item.operation === 'generator.draw')) setInspectorOpen(true);
+  }
+
+  function editGenerator(command: GeneratorCommand) {
+    const current = draft();
+    if (!current) throw new Error('Load a project first.');
+    const next = commitGeneratorCommand(current, command);
+    if (next !== current) commitDraft(next);
+  }
+
+  function inspectGenerator(inspection: GeneratorInspection) {
+    setGeneratorInspection(inspection);
+    setInspectorOpen(true);
+  }
+
+  function createGenerator() {
+    const id = crypto.randomUUID() as GeneratorId;
+    editGenerator({ kind: 'save-generator', asset: {
+      id, label: 'New generator', distribution: defaultDistribution('gaussian'),
+    } });
+    inspectGenerator({ kind: 'asset', id });
   }
 
   function openTable(table = activeTable()) {
@@ -72,6 +100,7 @@ function App() {
     const node = program.nodes.find(node => node.id === selected()) ?? program.nodes[0];
     if (node) selectProgram(node.id);
     else {
+      setGeneratorInspection(undefined);
       setSelected(undefined);
       setLayout('both');
     }
@@ -144,7 +173,25 @@ function App() {
     if (result?.status === 'cancelled') return 'Example request cancelled.';
     return 'No results yet. Load the sample and show its fixture result.';
   };
-  const selectedNode = () => draft()?.project.programs.flatMap(program => program.nodes).find(node => node.id === selected());
+  const programNodes = () => draft()?.project.programs.flatMap(program => program.nodes) ?? [];
+  const selectedNode = () => programNodes().find(node => node.id === selected());
+  const binding = () => {
+    const inspection = generatorInspection();
+    if (inspection?.kind === 'asset') return;
+    const node = inspection ? programNodes().find(item => item.id === inspection.id) : selectedNode();
+    return node?.operation === 'generator.draw' ? node : undefined;
+  };
+  const assetId = () => {
+    const inspection = generatorInspection();
+    return inspection?.kind === 'asset' ? inspection.id : binding()?.references.find(ref => ref.kind === 'generator')?.id;
+  };
+  const generatorSources = () => {
+    const current = draft(), table = binding()?.execution?.tableInput?.table;
+    if (!current || !table) return [];
+    const view = (getTableRevision(current, table, tableSelection()[table]) ?? getTableRevision(current, table))?.table;
+    return view?.rows.map(row => ({ id: row.key, label: String(row.cells[view.keyColumn] ?? row.key) })) ?? [];
+  };
+  const quickStarter = () => programNodes().find(node => node.id === quickGeneratorNode);
 
   return <div class="app">
     <header class="topbar"><a class="brand" href="#quick" onClick={() => setQuick(true)}><span class="logo">A</span> attainMesh</a>
@@ -157,11 +204,19 @@ function App() {
       <Show when={treeOpen()}><aside id="project-tree" class="side-panel tree" aria-label="Project tree">
         <div class="panel-title"><strong>Project</strong></div>
         <Show when={draft()} fallback={<p class="muted">Load a sample to browse its assets.</p>}>{loaded => <>
-          <p class="tree-heading">DATA TABLES</p>
-          {loaded().project.tables.map(table => <button class="tree-item"
-            aria-current={!quick() && !selected() && activeTable() === table.id ? 'true' : undefined}
-            onClick={() => openTable(table.id)}>{table.label}</button>)}
-          <p class="tree-heading">GENERATORS</p><p class="empty">No generators</p>
+          <div role="group" aria-labelledby="data-tables-heading">
+            <p class="tree-heading" id="data-tables-heading">DATA TABLES</p>
+            {loaded().project.tables.map(table => <button class="tree-item"
+              aria-current={!quick() && !selected() && activeTable() === table.id ? 'true' : undefined}
+              onClick={() => openTable(table.id)}>{table.label}</button>)}
+          </div>
+          <p class="tree-heading">GENERATORS</p>
+          <Show when={loaded().project.generators?.length} fallback={<p class="empty">No generators</p>}>
+            {loaded().project.generators?.map(asset => <button class="tree-item"
+              aria-current={inspectorOpen() && assetId() === asset.id ? 'true' : undefined}
+              aria-controls="inspector" onClick={() => inspectGenerator({ kind: 'asset', id: asset.id })}>{asset.label}</button>)}
+          </Show>
+          <button class="tree-item" onClick={createGenerator}>Add generator</button>
           <p class="tree-heading">PROGRAMS</p>
           {loaded().project.programs.map(program => <button class="tree-item"
             aria-current={!quick() && program.nodes.some(node => node.id === selected()) ? 'true' : undefined}
@@ -193,6 +248,12 @@ function App() {
             }</Show>
             {draft()!.project.tables.map(table => <p>Table: {table.label} · key {table.columns.find(column => column.id === table.keyColumn)?.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
+          <Show when={quickStarter()}>{starter =>
+            <section class="card"><h2>Quick starter distribution</h2>
+              <p class="muted">{draft()?.project.generators?.find(asset => starter().references.some(ref => ref.kind === 'generator' && ref.id === asset.id))?.label} · Editable attainment assumptions</p>
+              <button aria-controls="inspector" onClick={() => inspectGenerator({ kind: 'binding', id: starter().id })}>Edit starter generator</button>
+            </section>
+          }</Show>
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
@@ -212,7 +273,8 @@ function App() {
           </div>
         </section>
       </main>
-      <Show when={inspectorOpen()}><Inspector node={selectedNode()} /></Show>
+      <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
+        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} /></Show>
     </div>
   </div>;
 }

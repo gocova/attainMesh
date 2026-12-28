@@ -66,6 +66,7 @@ test('display names and object key order leave the synthetic fixture eligible', 
     project: {
       ...draft.project,
       label: 'Renamed sample',
+      generators: draft.project.generators.map(asset => ({ ...asset, label: 'Renamed generator' })),
       tables: [{
         ...table,
         label: 'Renamed roster',

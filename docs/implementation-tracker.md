@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_07 · Prompt 01
+
+**Status** — Implemented and independently verified. Prompt 02 worker and replay remains pending.
+
+**Source** — [Reproducible draws and distribution configuration](impl/261227_07/01-stochastic-providers.md).
+
+- The Inspector edits the Quick Gaussian starter, reusable generator assets, exact route shares, and source-level overrides. Fixed, Gaussian, scaled Beta, shifted Lognormal, Uniform, and hierarchical routing share a versioned sampler with the columnar draw operator.
+- The review made source editing specific to the selected binding, preserved exact keyboard endpoints and signed numeric entry, and added Gaussian theoretical spread, quantiles and support to the preview. It also enforced unique source identities and valid override paths and made the boundary tests call the production router.
+- Typecheck, production build, 41 affected unit and service cases, and 14 affected headless Chrome cases passed. Browser performance, worker and replay, and historical acceptance remain open. JavaScript bundle measurement was skipped at the user's request during implementation and was outside this review.
+
+**Evidence** — [Completion ledger](impl/261227_07/STATUS.md#prompt-01-completion-ledger) and [independent review](impl/261227_07/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_06 · Prompt 05
 
-**Status** — Implemented and independently verified. Set 07 has not started.
+**Status** — Implemented and independently verified.
 
 **Source** — [Grouped views and integrated verification](impl/261227_06/05-group-by.md).
 
@@ -52,7 +64,7 @@ This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-26122
 
 ## v0.5 · Set 261227_05 · Prompt 02
 
-**Status** — Executed and independently verified. [Set 07](impl/261227_07/README.md) has not started.
+**Status** — Executed and independently verified.
 
 **Source** — [Prompt 02, edit table views with spreadsheet interactions](impl/261227_05/02-spreadsheet-table-editor.md).
 

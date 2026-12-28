@@ -1,6 +1,10 @@
-import type { ColumnId, Draft, InputTable, NodeId, PortId, ProgramId, Project, ProjectId, Revision, RowKey, ScenarioId, TableId } from '../model/project.ts';
+import { defaultDistribution } from '../core/generators.ts';
+import type { ColumnId, Draft, GeneratorId, InputTable, NodeId, PortId, ProgramId, Project, ProjectId, Revision, RowKey, ScenarioId, TableId } from '../model/project.ts';
 import { hasDraftErrors, matchesDraft, type JobId, type RunIdentity, type RunRequest, type RunService } from './run.ts';
 
+export const quickGeneratorId = 'quick-gaussian' as GeneratorId;
+export const quickGeneratorNode = 'sample-attainment' as NodeId;
+const sourcePort = 'source-table' as PortId;
 const scenarioId = 'synthetic-base' as ScenarioId;
 const tableId = 'synthetic-roster' as TableId;
 const idColumn = 'source-id' as ColumnId;
@@ -15,6 +19,7 @@ export function createSampleDraft(): Draft {
       label: 'Synthetic sample',
       scenarios: [{ id: scenarioId, label: 'Synthetic base' }],
       policies: [],
+      generators: [{ id: quickGeneratorId, label: 'Quick Gaussian starter', distribution: defaultDistribution('gaussian') }],
       tables: [{
         id: tableId,
         label: 'Sample sources',
@@ -34,9 +39,28 @@ export function createSampleDraft(): Draft {
         nodes: [{
           id: 'sample-source' as NodeId,
           label: 'Quota source',
-          operation: 'source',
-          ports: [{ id: 'quota-value' as PortId, label: 'Quota', type: 'money', direction: 'output' }],
+          operation: 'table.column',
+          ports: [
+            { id: sourcePort, label: 'Sources', type: 'table', direction: 'input' },
+            { id: 'quota-value' as PortId, label: 'Quota', type: 'money', direction: 'output' },
+          ],
           references: [{ kind: 'table', id: tableId }],
+          execution: { params: { column: quotaColumn }, tableInput: { port: sourcePort, table: tableId } },
+        }],
+        edges: [],
+      }, {
+        id: 'sample-stochastic' as ProgramId,
+        kind: 'stochastic',
+        nodes: [{
+          id: quickGeneratorNode,
+          label: 'Attainment generator',
+          operation: 'generator.draw',
+          ports: [
+            { id: sourcePort, label: 'Sources', type: 'table', direction: 'input' },
+            { id: 'attainment-value' as PortId, label: 'Attainment', type: 'ratio', direction: 'output' },
+          ],
+          references: [{ kind: 'generator', id: quickGeneratorId }],
+          execution: { generator: { stream: 'attainment' }, tableInput: { port: sourcePort, table: tableId } },
         }],
         edges: [],
       }],
@@ -61,6 +85,7 @@ function fixtureSignature(project: Project): string {
   const { tableGraph: _tableGraph, ...fixtureProject } = withoutLabel(project);
   const content = {
     ...fixtureProject,
+    generators: project.generators?.map(withoutLabel),
     tables: project.tables.map(tableContent),
     scenarios: project.scenarios.map(withoutLabel),
     programs: project.programs.map(program => ({

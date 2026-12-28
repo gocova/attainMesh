@@ -74,6 +74,11 @@ const size = (schema: ColumnSchema) => width(schema) * (schema.world?.keys.lengt
 const numeric = { type: 'number', storage: 'float64' } as const;
 const hasSourceName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0;
 
+export function validAxis(axis: Axis | undefined): axis is Axis {
+  return !!axis && typeof axis.id === 'string' && !!axis.id && Array.isArray(axis.keys) &&
+    new Set(axis.keys).size === axis.keys.length && Array.from(axis.keys).every(key => typeof key === 'string' && !!key);
+}
+
 function shapeErrors(node: DagNode, schema: ColumnSchema): CoreDiagnostic[] {
   const errors: CoreDiagnostic[] = [];
   if (schema.type !== numeric.type || schema.storage !== numeric.storage ||
@@ -83,8 +88,7 @@ function shapeErrors(node: DagNode, schema: ColumnSchema): CoreDiagnostic[] {
   for (const role of ['entity', 'world'] as const) {
     const axis = schema[role];
     if (axis === undefined) continue;
-    if (!axis || typeof axis.id !== 'string' || !axis.id || !Array.isArray(axis.keys) ||
-        new Set(axis.keys).size !== axis.keys.length || Array.from(axis.keys).some(key => typeof key !== 'string' || !key)) {
+    if (!validAxis(axis)) {
       errors.push(error(node, 'invalid-axis', `The ${role} axis requires an identity and unique nonempty keys.`));
     }
   }

@@ -12,6 +12,10 @@ Generate reproducible draws and configure distributions.
 
 Implement fixed, Gaussian, Beta, Lognormal, and Uniform providers and hierarchical probability routing with stable branch streams. Add reusable generator assets, source-level parameter overrides, and an editable distribution preview including exact numeric controls.
 
+## Authoring surface
+
+Use the Inspector for generator asset parameters and source overrides. The project tree opens reusable asset defaults. Quick and the stochastic graph node open the same editor with their generator binding, including asset assignment and source overrides. See the [implemented contracts](STATUS.md#prompt-01-completion-ledger) and [independent review](STATUS.md#prompt-01-independent-review).
+
 ## Out of scope
 
 No worker orchestration, full policy execution, or optional fitting and correlation.
@@ -26,4 +30,4 @@ Use fixed draws, analytically derived moments and thresholds with stated toleran
 
 ## Completion report
 
-Record the change, commands and results, limitations, and remaining gate items in the stage STATUS.md.
+Record the change, commands and results, limitations, and remaining gate items in the [stage ledger](STATUS.md).

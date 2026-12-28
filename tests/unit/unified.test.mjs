@@ -87,7 +87,10 @@ test('project program operator bindings depend on the selected table lineage', (
     edges[0], { ...edges[1], from: edges[0].from },
   ] }] };
   assert.ok(compileProjectExecution(incompatible, table.id, selected.id).plan.diagnostics.some(d => d.code === 'invalid-program-edge'));
-  const unsupported = { ...project, programs: [...project.programs, edited.project.programs[0]] };
+  const legacy = { id: 'legacy', kind: 'commercial', nodes: [
+    { id: 'legacy-source', operation: 'source', label: 'Legacy source', ports: [], references: [] },
+  ], edges: [] };
+  const unsupported = { ...project, programs: [...project.programs, legacy] };
   assert.ok(compileProjectExecution(unsupported, table.id, selected.id).plan.diagnostics.some(d => d.code === 'unsupported-program-node'));
   assert.equal(unsupported.programs[1].nodes[0].operation, 'source');
 });

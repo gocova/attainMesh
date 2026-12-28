@@ -1,7 +1,8 @@
+import { resolveGenerator } from './generator.ts';
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Project, Revision, RowKey, TableId } from './project.ts';
 import { divisionWarnings, sameColumn, type TableCommand } from './table.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
-import { executeUnified, planUnified, schemaForTable, type UnifiedNode } from '../core/unified.ts';
+import { executeUnified, planUnified, schemaForTable, type GeneratorScope, type UnifiedNode } from '../core/unified.ts';
 
 export interface RowSet { readonly keys: readonly RowKey[] }
 export interface ColumnVersion { readonly id: string; readonly column: Column; readonly values: readonly (Cell | undefined)[] }
@@ -92,7 +93,7 @@ export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
-export function compileProjectExecution(project: Project, tableId: TableId, revisionId: string) {
+export function compileProjectExecution(project: Project, tableId: TableId, revisionId: string, scope?: GeneratorScope) {
   if (!project.tableGraph) throw new Error('Project has no table lineage.');
   const { nodes, ...lineage } = resolveTableLineage(project.tableGraph, tableId, revisionId);
   const diagnostics: CoreDiagnostic[] = [];
@@ -130,7 +131,20 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
           inputs.push(selectedTable ? lineage.outputNode : incoming[0].from.node);
         }
       }
-      downstream.push({ id: node.id, operator: node.operation, inputs, params: node.execution.params });
+      let params: UnifiedNode['params'] = node.execution.params;
+      if (node.operation === 'generator.draw') {
+        try {
+          if (program.kind !== 'stochastic') throw new Error('Only stochastic programs can draw fresh generator values.');
+          const outputs = node.ports.filter(port => port.direction === 'output');
+          if (outputs.length !== 1 || outputs[0].type !== 'ratio') throw new Error('A generator needs one ratio output port.');
+          if (!scope) throw new Error('Specify a seed and world axis for stochastic execution.');
+          params = { ...params, generator: { ...scope, resolved: resolveGenerator(project, node) } };
+        } catch (cause) {
+          report(node.id, 'invalid-generator-binding', cause instanceof Error ? cause.message : 'Invalid generator binding.');
+          continue;
+        }
+      }
+      downstream.push({ id: node.id, operator: node.operation, inputs, params });
     }
   }
   const plan = planUnified([...nodes, ...downstream]);
