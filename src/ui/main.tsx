@@ -105,7 +105,7 @@ function App() {
     const input = getTableRevision(current, table, tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     if (revisedOutput !== undefined && revisedOutput !== input.id) throw new Error('The selected revision changed; reopen the editor.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column' });
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by' });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);

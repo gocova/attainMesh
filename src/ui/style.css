@@ -115,5 +115,9 @@ caption { font-weight: 700; }
 .filter-draft label { display: grid; }
 .column-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px; background: #f2f8f7; }
 .column-draft label { display: grid; }
+.group-draft { padding: 12px; margin: 8px 0; background: #f2f8f7; border-radius: 7px; }
+.group-draft fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid var(--line); }
+.group-aggregate { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 10px 0; }
+.group-aggregate label { display: grid; }
 .spreadsheet-grid revo-grid { display: block; height: 100%; width: 100%; }
 .spreadsheet-grid .spreadsheet-cell-edit { width: 100%; max-width: none; height: 100%; resize: none; padding: 4px 6px; font: inherit; }

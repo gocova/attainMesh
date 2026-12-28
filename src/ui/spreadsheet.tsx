@@ -111,6 +111,7 @@ export default function Spreadsheet(props: Props) {
   }
   async function paste(event: CustomEvent<{ dataText: string; event: ClipboardEvent }>) {
     event.preventDefault(); event.detail.event.preventDefault();
+    if (props.table.grain === 'group') { props.report('Grouped views are read-only.'); return; }
     const initialVersion = version, tableId = props.table.id, revision = props.revision;
     const rows = props.rows, columns = props.table.columns.map(column => column.id);
     try {
@@ -129,6 +130,8 @@ export default function Spreadsheet(props: Props) {
     void pending.finally(() => { if (pendingClear === pending) pendingClear = undefined; });
   }
   function start(event: CustomEvent<{ rowIndex: number; prop: string; model: unknown }>) {
+    if (props.table.grain === 'group') { event.preventDefault(); props.report('Grouped views are read-only.'); return; }
+    if (props.table.columns.find(column => column.id === event.detail.prop)?.calculation) { event.preventDefault(); props.report('Calculated columns are read-only.'); return; }
     if (pendingClear) {
       event.preventDefault();
       const pending = pendingClear, expectedVersion = version, rowIndex = event.detail.rowIndex, prop = event.detail.prop;
@@ -181,7 +184,10 @@ export default function Spreadsheet(props: Props) {
       event.preventDefault(); original.preventDefault();
     } else if (original.key === 'F2') {
       event.preventDefault(); original.preventDefault();
-      const column = props.table.columns[focus.x]; if (column) void grid.setCellEdit(focus.y, column.id);
+      const column = props.table.columns[focus.x];
+      if (props.table.grain === 'group') props.report('Grouped views are read-only.');
+      else if (column?.calculation) props.report('Calculated columns are read-only.');
+      else if (column) void grid.setCellEdit(focus.y, column.id);
     } else if (original.key === 'Tab') {
       event.preventDefault(); original.preventDefault();
       const count = props.table.columns.length, index = focus.y * count + focus.x + (original.shiftKey ? -1 : 1);
@@ -210,7 +216,7 @@ export default function Spreadsheet(props: Props) {
     previousRevision = state.revision;
     previousRows = state.rows;
     grid.columns = state.table.columns.map((column, index) => ({
-      prop: column.id, name: column.label, size: index === state.table.columns.length - 1 ? 250 : 150, readonly: !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
+      prop: column.id, name: column.label, size: index === state.table.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
       columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
       columnTemplate: h => h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (dragged?.revision === props.revision) props.moveColumn(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
         h('span', { draggable: true, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),

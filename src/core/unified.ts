@@ -2,7 +2,7 @@ import type { Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../m
 import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[]; readonly dynamicRows?: boolean }
+export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
 export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId } }
@@ -14,18 +14,19 @@ interface UnifiedOperator {
 }
 export interface UnifiedPlan { readonly nodes: readonly UnifiedNode[]; readonly schemas: ReadonlyMap<NodeId, UnifiedSchema>; readonly diagnostics: readonly CoreDiagnostic[]; readonly registry: ReadonlyMap<string, UnifiedOperator> }
 const error = (node: UnifiedNode, code: string, message: string): CoreDiagnostic => ({ severity: 'error', code, message, node: node.id });
-export const schemaForTable = (table: InputTable): TableSchema => ({ kind: 'table', tableId: table.id, columns: table.columns, keyColumn: table.keyColumn, rows: table.rows.map(row => row.key) });
+export const schemaForTable = (table: InputTable): TableSchema => ({ kind: 'table', tableId: table.id, columns: table.columns, keyColumn: table.keyColumn, rows: table.rows.map(row => row.key), grain: table.grain });
 function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind === 'column' && b.kind === 'column') return sameColumnSchema(a.column, b.column);
-  if (a.kind === 'table' && b.kind === 'table' && a.dynamicRows) {
+  if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain || a.keyColumn !== b.keyColumn ||
+      a.columns.length !== b.columns.length || !a.columns.every((column, index) => sameColumn(column, b.columns[index]))) return false;
+  if (a.dynamicRows) {
+    if (a.rowSetKind === 'grouped') return new Set(b.rows).size === b.rows.length;
     const indexes = new Map(a.rows.map((row, index) => [row, index]));
     let last = -1;
     for (const row of b.rows) { const next = indexes.get(row); if (next === undefined || next <= last) return false; last = next; }
-    return a.tableId === b.tableId && a.keyColumn === b.keyColumn && a.columns.length === b.columns.length && a.columns.every((column, index) => sameColumn(column, b.columns[index]));
+    return true;
   }
-  return a.kind === 'table' && b.kind === 'table' && a.tableId === b.tableId && a.keyColumn === b.keyColumn &&
-    a.columns.length === b.columns.length && a.columns.every((column, index) => sameColumn(column, b.columns[index])) &&
-    a.rows.length === b.rows.length && a.rows.every((row, index) => row === b.rows[index]);
+  return a.rows.length === b.rows.length && a.rows.every((row, index) => row === b.rows[index]);
 }
 const getTable = (s?: UnifiedSchema): TableSchema | undefined => s?.kind === 'table' ? s : undefined;
 const tableSource: UnifiedOperator = {
@@ -103,7 +104,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['table.source', tableSource], ['table.column', projection],
-  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
+  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
   const diagnostics: CoreDiagnostic[] = [], byId = new Map<NodeId, UnifiedNode>(), ordered: UnifiedNode[] = [];

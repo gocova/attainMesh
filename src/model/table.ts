@@ -96,6 +96,7 @@ export type TableCommand =
   | { kind: 'remove-row'; rowId: RowKey }
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
+  | { kind: 'group-by'; keys: readonly ColumnId[]; keyColumn: ColumnId; keyLabel: string; aggregates: readonly { readonly id: ColumnId; readonly label: string; readonly operation: 'count' | 'sum' | 'average'; readonly column?: ColumnId }[] }
   | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType; currency?: string; initializeNulls?: boolean }
   | ({ kind: 'calculate-column'; id: ColumnId; label: string } & Calculation)
   | { kind: 'rename-column'; id: ColumnId; label: string }
@@ -105,6 +106,7 @@ interface TableStructure {
   readonly columns: readonly Column[];
   readonly keyColumn: ColumnId;
   readonly rows: readonly RowKey[];
+  readonly grain?: 'group';
 }
 
 export function sameColumn(a: Column, b: Column): boolean {
@@ -170,6 +172,7 @@ function calculateRows(rows: InputTable['rows'], columns: readonly Column[]): In
 /** Validate references and derive row and column metadata without touching values. */
 export function describeTableCommand<T extends TableStructure>(input: T, command: TableCommand): T {
   let { columns, rows } = input;
+  if (input.grain === 'group' && ['range', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
   if (command.kind === 'range') {
     const width = command.values[0]?.length;
     if (!width || command.values.some(row => row.length !== width)) throw new Error('Enter a rectangular range.');
@@ -204,7 +207,31 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
       if (typeof command.value !== expected || (typeof command.value === 'number' && !Number.isFinite(command.value))) throw new Error('Filter value does not match the column type.');
       if (col.type === 'boolean' && command.operator !== 'eq' && command.operator !== 'ne') throw new Error('Boolean filters support equality only.');
     }
-    return { ...input, dynamicRows: true };
+    return { ...input, dynamicRows: true, rowSetKind: 'subset' };
+  } else if (command.kind === 'group-by') {
+    if (!command.keys.length || new Set(command.keys).size !== command.keys.length) throw new Error('Choose one or more distinct grouping columns.');
+    const groups = command.keys.map(id => columns.find(col => col.id === id));
+    if (groups.some(col => !col)) throw new Error('Grouping column not found.');
+    if (!command.aggregates.length) throw new Error('Add at least one aggregation.');
+    const ids = [command.keyColumn, ...command.keys, ...command.aggregates.map(aggregate => aggregate.id)];
+    if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('Output column IDs must be distinct.');
+    const output: Column[] = [{ id: command.keyColumn, label: command.keyLabel, type: 'text' }, ...groups.map(col => {
+      const { calculation: _calculation, ...group } = col!;
+      return group;
+    })];
+    for (const aggregate of command.aggregates) {
+      if (!['count', 'sum', 'average'].includes(aggregate.operation)) throw new Error('Choose a valid aggregation.');
+      if (aggregate.operation === 'count') {
+        if (aggregate.column !== undefined) throw new Error('Row count does not take an input column.');
+        output.push({ id: aggregate.id, label: aggregate.label, type: 'ratio' });
+      } else {
+        const source = columns.find(col => col.id === aggregate.column);
+        if (!source || (source.type !== 'money' && source.type !== 'ratio')) throw new Error('Sum and average require a numeric column.');
+        output.push(source.type === 'money' ? { id: aggregate.id, label: aggregate.label, type: 'money', currency: source.currency } : { id: aggregate.id, label: aggregate.label, type: 'ratio' });
+      }
+    }
+    if (output.some(col => !col.label.trim()) || new Set(output.map(col => col.label)).size !== output.length) throw new Error('Output column names must be nonempty and unique.');
+    return { ...input, columns: output, keyColumn: command.keyColumn, rows: [], grain: 'group', dynamicRows: true, rowSetKind: 'grouped' };
   } else if (command.kind === 'add-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
     columns = [...columns, column(command.id, command)];
@@ -239,7 +266,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
 }
 
 export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
-  const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn };
+  const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn, grain: table.grain };
   const { columns } = describeTableCommand(input, command);
   let rows = table.rows;
   switch (command.kind) {
@@ -298,6 +325,56 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
         }
       });
       break;
+    case 'group-by': {
+      type Measure = { total: number; scale: number; count: number };
+      type Bucket = { values: (Cell | null)[]; count: number; measures: Measure[] };
+      const buckets = new Map<string, Bucket>();
+      const groupingColumns = command.keys.map(id => table.columns.find(column => column.id === id)!);
+      for (const row of rows) {
+        const values = command.keys.map(id => row.cells[id] ?? null);
+        values.forEach((value, index) => {
+          if (value === null) return;
+          const type = groupingColumns[index].type;
+          const expected = type === 'money' || type === 'ratio' ? 'number' : type === 'text' ? 'string' : 'boolean';
+          if (typeof value !== expected || (typeof value === 'number' && !Number.isFinite(value))) throw new Error('Grouping values must match their column types and be finite.');
+        });
+        const key = `group:${JSON.stringify(groupingColumns.map((column, index) => [column.id, column.type, column.type === 'money' ? column.currency : null, values[index]]))}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = { values, count: 0, measures: command.aggregates.map(() => ({ total: 0, scale: 1, count: 0 })) };
+          buckets.set(key, bucket);
+        }
+        const group = bucket;
+        group.count++;
+        command.aggregates.forEach((aggregate, index) => {
+          if (aggregate.operation === 'count') return;
+          const value = row.cells[aggregate.column!];
+          if (value == null) return;
+          if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Aggregation inputs must be finite numbers.');
+          const measure = group.measures[index];
+          const total = measure.total + value / measure.scale;
+          if (Number.isFinite(total)) measure.total = total;
+          else {
+            // Scale by a power of two so a finite mean or later cancellation can still be represented.
+            measure.scale *= 2;
+            measure.total = measure.total / 2 + value / measure.scale;
+          }
+          measure.count++;
+        });
+      }
+      rows = [...buckets].map(([key, bucket]) => {
+        const cells: Partial<Record<ColumnId, Cell>> = { [command.keyColumn]: key };
+        command.keys.forEach((id, index) => { cells[id] = bucket.values[index]; });
+        command.aggregates.forEach((aggregate, index) => {
+          const { total, scale, count } = bucket.measures[index];
+          const value = aggregate.operation === 'count' ? bucket.count : count === 0 ? null : (aggregate.operation === 'average' ? total / count : total) * scale;
+          if (value !== null && !Number.isFinite(value)) throw new Error('Aggregation produced a non-finite result.');
+          cells[aggregate.id] = value;
+        });
+        return { key: key as RowKey, cells };
+      });
+      break;
+    }
     case 'remove-column':
       rows = rows.map(row => {
         const cells = { ...row.cells };
@@ -319,7 +396,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
     const end = command.row + command.values.length;
     rows = [...rows.slice(0, command.row), ...calculateRows(rows.slice(command.row, end), columns), ...rows.slice(end)];
   }
-  const result = { ...table, columns, rows };
+  const result = { ...table, columns, rows, ...(command.kind === 'group-by' ? { keyColumn: command.keyColumn, grain: 'group' as const } : {}) };
   validate(result);
   return result;
 }

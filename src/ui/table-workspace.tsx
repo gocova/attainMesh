@@ -25,6 +25,8 @@ export default function TableWorkspace(props: Props) {
   let openImport: ((trigger: HTMLElement) => void) | undefined;
   let editFilter: (() => void) | undefined;
   let editCalculation: (() => void) | undefined;
+  let openGroup: (() => void) | undefined;
+  let editGroup: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
   const tableNodes = createMemo(() => graph()?.nodes.filter(node => node.tableId === props.activeTable) ?? []);
@@ -98,6 +100,9 @@ export default function TableWorkspace(props: Props) {
           <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}>Edit selected calculation</button>
           </Show>
+          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'group-by'}>
+            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}>Edit selected grouping</button>
+          </Show>
           <Show when={tableNodes().length} fallback={<p class="muted">Import or load a table to see its lineage.</p>}>
             <div class="lineage-scroll"><div class="lineage-canvas" style={{ width: `${width()}px` }}>
               <svg aria-hidden="true" width={width()} height="155" viewBox={`0 0 ${width()} 155`}>
@@ -116,6 +121,7 @@ export default function TableWorkspace(props: Props) {
                   <strong>{label(node.operation)} revision {index() + 1}</strong>
                   <small>{parent() === undefined ? 'Table source' : `Input: revision ${parent()! + 1}`}</small>
                   {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
+                  {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
                 </button>;
               }}</For>
             </div></div>
@@ -132,6 +138,7 @@ export default function TableWorkspace(props: Props) {
             const table = materialized()?.table;
             if (table && !selectedProgram()) download(table);
           }}>Export CSV</button>
+          <button disabled={!materialized() || !!selectedProgram()} onClick={() => { if (!tableVisible()) props.setLayout('both'); openGroup?.(); }}>Group by</button>
           <button aria-controls="workspace-table-body" aria-expanded={tableVisible() ? "true" : "false"} onClick={() => props.setLayout(tableVisible() ? 'node' : 'both')}>
             {tableVisible() ? 'Minimize table editor' : 'Restore table editor'}
           </button>
@@ -145,7 +152,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerEditCalculation={open => { editCalculation = open; }} registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
+          <TableEditor registerGroup={open => { openGroup = open; }} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }} registerEditFilter={open => { editFilter = open; }} registerImport={open => { openImport = open; }} focusTable={() => {
             if (!tableSelector?.isConnected) return false;
             tableSelector.focus();
             return true;

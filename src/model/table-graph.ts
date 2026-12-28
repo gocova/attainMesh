@@ -26,6 +26,7 @@ export interface TableGraph { readonly nodes: readonly TableNode[]; readonly rev
 export function isSourceEditLineage(graph: TableGraph, tableId: TableId, revisionId: string): boolean {
   const seen = new Set<string>();
   let revision = graph.revisions.find(item => item.tableId === tableId && item.id === revisionId);
+  if (revision?.table.grain === 'group') return false;
   while (revision && !seen.has(revision.id)) {
     seen.add(revision.id);
     const node = graph.nodes.find(item => item.tableId === tableId && item.output === revision!.id);
@@ -39,7 +40,7 @@ export function isSourceEditLineage(graph: TableGraph, tableId: TableId, revisio
 const equalArray = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 function snapshot(table: InputTable, id: string, nodeId: NodeId, parent?: TableRevision): TableRevision {
   const keys = table.rows.map(row => row.key);
-  const rowSet = parent && equalArray(parent.rowSet.keys, keys) ? parent.rowSet : { keys };
+  const rowSet = parent && table.grain === parent.table.grain && equalArray(parent.rowSet.keys, keys) ? parent.rowSet : { keys };
   const columns = table.columns.map(column => {
     const values = table.rows.map(row => row.cells[column.id]);
     const previous = parent?.columns.find(entry => entry.column.id === column.id);
@@ -135,7 +136,7 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
   const plan = planUnified([...nodes, ...downstream]);
   return { ...lineage, plan: { ...plan, diagnostics: [...diagnostics, ...plan.diagnostics] } };
 }
-export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter?: boolean; replaceCalculation?: boolean }): Draft {
+export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean }): Draft {
   const graph = draft.project.tableGraph;
   const selected = graph?.revisions.find(revision => revision.id === selectedId && revision.tableId === tableId);
   if (!graph || !selected) throw new Error('Selected table revision does not exist.');
@@ -152,6 +153,15 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     input = parent;
     if (command.label === previous.label && command.left === previous.left && command.right === previous.right && command.operation === previous.operation) return draft;
   }
+  if (options?.replaceGroup) {
+    const parent = graph.revisions.find(revision => revision.id === selected.parent && revision.tableId === tableId);
+    if (previous?.kind !== 'group-by' || command.kind !== 'group-by' || !parent) throw new Error('The selected grouping input is unavailable.');
+    input = parent;
+    if (command.keyColumn === previous.keyColumn && command.keyLabel === previous.keyLabel && command.keys.length === previous.keys.length && command.keys.every((key, index) => key === previous.keys[index]) && command.aggregates.length === previous.aggregates.length && command.aggregates.every((item, index) => {
+      const old = previous.aggregates[index];
+      return item.id === old.id && item.label === old.label && item.operation === old.operation && item.column === old.column;
+    })) return draft;
+  }
   const inputId = input.id;
   if ((command.kind === 'add-row' || command.kind === 'remove-row') && !isSourceEditLineage(graph, tableId, inputId)) throw new Error('Edit rows in the source lineage.');
   if (command.kind === 'filter' && previous?.kind === 'filter' && command.column === previous.column && command.operator === previous.operator && command.value === previous.value) return draft;
@@ -161,7 +171,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     throw new Error('Duplicate graph identity.');
   }
   // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
-  const stored: TableCommand = command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : command.kind === 'add-row' && command.values ? { ...command, values: { ...command.values } } : command.kind === 'select' ? { ...command, columns: [...command.columns] } : { ...command };
+  const stored: TableCommand = command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : command.kind === 'add-row' && command.values ? { ...command, values: { ...command.values } } : command.kind === 'select' ? { ...command, columns: [...command.columns] } : command.kind === 'group-by' ? { ...command, keys: [...command.keys], aggregates: command.aggregates.map(item => ({ ...item })) } : { ...command };
   const plan = planUnified([
     { id: input.nodeId, operator: 'table.source', inputs: [], params: { source: input.id, tableSchema: schemaForTable(input.table) } },
     { id: nodeId, operator: `table.${stored.kind}`, inputs: [input.nodeId], params: { command: stored } },
@@ -173,7 +183,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
   const table = output.table;
   const revision = snapshot(table, revisionId, nodeId, input);
-  if (stored.kind !== 'filter' && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)) return draft;
+  if (stored.kind !== 'filter' && stored.kind !== 'group-by' && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)) return draft;
   const node: TableNode = { id: nodeId, tableId, input: inputId, output: revisionId, operation: stored.kind, command: stored };
   const otherDiagnostics = draft.diagnostics.filter(d => d.code !== 'division-by-zero' || !d.location || !('table' in d.location) || d.location.table !== tableId);
   return { ...draft, revision: (draft.revision + 1) as Revision, diagnostics: [...otherDiagnostics, ...divisionWarnings(table)],

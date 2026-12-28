@@ -2,9 +2,21 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_06 · Prompt 05
+
+**Status** — Implemented and independently verified. Set 07 has not started.
+
+**Source** — [Grouped views and integrated verification](impl/261227_06/05-group-by.md).
+
+- The table toolbar previews and publishes replayable grouped views with stable typed-tuple identities and named count, sum and average outputs. Revising a grouping branches from its original input. Grouped views support sorting, export and further transforms while retaining their direct-write protections.
+- The review fixed finite aggregates that failed on intermediate overflow, row-set sharing across grains on empty input, and numeric input resets when switching between Sum and Average. It strengthened the browser checks for unchanged lineage, source exports and display order.
+- Typecheck, production build, 31 affected unit and service tests, and 23 affected headless Chrome cases passed. Cold JavaScript measured 32,315 gzip bytes and all distinct JavaScript measured 151,078 gzip bytes, within both budgets. Large-table latency and memory, screen-reader, touch, other browsers, host clipboard and historical acceptance remain open.
+
+**Evidence** — [Completion ledger](impl/261227_06/STATUS.md#prompt-05-completion-ledger) and [independent review](impl/261227_06/STATUS.md#prompt-05-independent-review).
+
 ## v0.5 · Set 261227_06 · Prompt 04
 
-**Status** — Executed and independently verified. Prompt 05 remains pending.
+**Status** — Executed and independently verified.
 
 **Source** — [Typed blank and calculated columns](impl/261227_06/04-add-columns.md).
 

@@ -1,6 +1,6 @@
 # Set 06 status
 
-Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02 and 03 are implemented and [independently reviewed](#prompts-02-and-03-independent-review). Prompt 04 is implemented and [independently verified](#prompt-04-independent-review). Prompt 05 remains pending. Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
+Prompt 01 is implemented and [independently verified](#prompt-01-independent-review). Prompts 02 and 03 are implemented and [independently reviewed](#prompts-02-and-03-independent-review). Prompt 04 is implemented and [independently verified](#prompt-04-independent-review). Prompt 05 is implemented and [independently verified](#prompt-05-independent-review). Both [Set 05 workspace](../261227_05/STATUS.md#prompt-01-independent-review) and [spreadsheet](../261227_05/STATUS.md#prompt-02-independent-review) reviews serve as prerequisites. Their open acceptance items and limitations carry forward.
 
 | Prompt | Implementation and acceptance |
 |---|---|
@@ -8,9 +8,36 @@ Prompt 01 is implemented and [independently verified](#prompt-01-independent-rev
 | [02 · Grid sorting and source rows](02-grid-sorting-and-rows.md) | Implemented and independently verified |
 | [03 · SELECT and FILTER](03-select-and-filter.md) | Implemented and independently verified |
 | [04 · Blank and calculated columns](04-add-columns.md) | Implemented and independently verified |
-| [05 · GROUP BY and integrated verification](05-group-by.md) | Pending |
+| [05 · GROUP BY and integrated verification](05-group-by.md) | Implemented and independently verified |
 
 For each completed increment, record prerequisite results, reused components, decisions affecting contracts, commands and observed outputs, remaining gates, and the next prompt.
+
+## Prompt 05 implementation plan
+
+- [x] Reuse the typed table registry, immutable revisions and filter/calculation preview-and-revision flow. Define GROUP BY parameters with ordered key IDs, named aggregate specifications and stable output IDs; infer output columns, units and a distinct row grain without relying on display sorting.
+- [x] Implement typed tuple grouping, deterministic first-seen ordering, collision-free stable group identities and unique text keys. Count every row; sum/average numeric non-null values, preserve units and return null for all-null groups. Validate configuration and support empty input and replay.
+- [x] Enforce grouped-view read-only cell and row writes at the shared command boundary and in the grid through downstream transforms, while retaining sorting, export and further transformations. Add a labeled Group by assistant with schema/sample preview and original-input sibling revision from the node.
+- [x] Add independent model expectations and integrated browser coverage for grouping, identities, invalid/cancelled actions, revision navigation, source edits, sorting, SELECT, FILTER, calculations, results dock and export. Run applicable Yarn model/service and full browser checks, build and bundle measurement; record actual results and open limitations in this ledger and active docs. Stop before Set 07 without committing.
+
+Prompt 04 is independently verified as recorded below. Historical acceptance, screen-reader, touch, host clipboard, other-browser and large-table performance limitations carry forward.
+
+## Prompt 05 completion ledger
+
+- The table toolbar opens a Group by configuration with ordered grouping columns, named row-count/sum/average aggregations, inferred output schema and a five-row preview. One `group-by` command stores grouping IDs, aggregation parameters and output IDs. Editing a selected grouping uses its original input and creates a sibling; an unchanged revision does not publish. Invalid configurations and cancellation leave lineage unchanged.
+- Groups are emitted in first-seen input-revision order, independent of grid sort. A generated unique text key and row ID encode each grouping column's ID, type, currency where applicable, and typed value in an escaped JSON tuple. Null and empty text and delimiter-bearing values are distinct. Count includes every row and is represented as a dimensionless `ratio` in the current numeric schema, with whole-number values. Sum and average preserve numeric units, ignore nulls, retain zero and return null for an all-null group. Empty input produces the inferred schema and no rows. Non-finite grouping or aggregate values are rejected.
+- Grouped grain is inferred before execution and carried through later table transforms. Its row set is dynamic and validated for unique output identities; downstream operators are reinferred against materialized rows. Grouped cells and row actions are read-only at the command boundary and in the grid, including after SELECT and FILTER, while sorting, export and further transforms remain available. The grid's explicit F2 path required an additional guard discovered during browser verification.
+- Independent expected groups for the model fixture were `(a|b,c) → count 2, sum 10, average 5`, `(a,b|c) → 1,20,20`, `("",x) → 1,0,0`, and `(null,x) → 2,null,null`. Tests check exact CSV, unique identities, numeric/boolean keys, changed-source replay and downstream numeric projection, invalid configuration, empty input, branch retention and blocked writes. The integrated Chrome case imports a local CSV, inserts and edits a row, sorts, reorders, filters, calculates and groups; it inspects each revision, checks source and grouped exports, and toggles the results dock while retaining both editors. Existing shell and CSV regressions check lazy grid loading and local requests.
+- The implementation pass reported 38/38 unit and service cases, 24/24 headless Chrome cases, a clean typecheck and production build, and bundle measurements of 32,227 gzip bytes cold JS and 150,954 gzip bytes across distinct JS. The review below records the results after corrections.
+
+## Prompt 05 independent review
+
+- Confirmed that preview, commit and replay use the shared operator registry, GROUP BY creates an immutable output, and editing a grouping branches from its original input. The numeric projection test checks downstream validity and values after replaying against changed data. The grouped grain survives subsequent transforms and blocks direct writes in the model and grid. The production diff contains no test-only paths or hooks. The labeled sample fixture service carries forward from earlier sets.
+- Fixed false aggregation failures caused by intermediate overflow. The accumulator scales on overflow and checks finiteness on the final result, preserving a finite mean and a finite sum when later values cancel. A genuinely non-finite sum still fails atomically. Empty grouped revisions now own a row set at their new grain, and a grouped table used as a graph source still hides row actions.
+- Switching between Sum and Average retains the selected input. Applying or cancelling grouping returns focus to its opener. Grouped views show their read-only state in place of paste instructions, and paste is rejected before clipboard range parsing. An unchanged grouping leaves its node and revision intact.
+- The model expectations distinguish delimiter collisions, null from empty text, zero from null, and typed keys. The browser checks verify the selected aggregate input, disabled Apply for duplicate names, no publication on cancel and unchanged edits, and stable model order through display sorting. The integrated workflow checks hand-calculated preview rows, an exact original CSV, the grouped export, and breadcrumb, graph and dock behavior.
+- Review checks passed with `yarn typecheck`, `yarn build`, `git diff HEAD --check`, and `node --experimental-strip-types --test tests/unit/{group-by,table,table-graph,unified,calculated-column,fixture}.test.mjs` (31/31). Headless Chrome passed 23/23 affected cases with `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 --grep-invert 'fixture remains local and labeled'`. The standalone numeric kernel tests and fixture-only browser case were outside the review scope.
+- `yarn measure:bundle` measured **32,315 gzip bytes cold JS** and **151,078 gzip bytes across distinct JS**, below the 100 KiB and 250 KiB limits. The shell check confirmed Quick still skips the lazy grid, and the workspace import case verified local CSV processing.
+- Preview computes all groups to validate and count them and displays at most five rows. Large-table latency and memory, screen-reader behavior, touch, other browsers, host clipboard interoperability, and historical acceptance remain open. The app still shows a labeled fixture result. Set 07 has not started.
 
 ## Prompt 04 implementation plan
 
