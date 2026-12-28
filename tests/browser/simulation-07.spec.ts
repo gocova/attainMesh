@@ -1,0 +1,130 @@
+import { expect, test } from '@playwright/test';
+
+test('worker completes, replays a world, cancels and invalidates on edit', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  await expect(page.getByText(/10000 worlds ·/)).toBeVisible();
+  await page.getByRole('button', { name: 'View graph' }).click();
+  await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Attainment generator/ }).click();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const world = inspector.getByLabel('World index');
+  await expect(world).toHaveValue('9999');
+  await world.fill('10000');
+  await expect(inspector.getByText('Enter a world index from 0 to 9999.')).toBeVisible();
+  await world.fill('123');
+  await expect(inspector.getByText(/Selected node sample-attainment:/)).toBeVisible();
+  const value = await inspector.getByText(/Selected node sample-attainment:/).textContent();
+  await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Quota source/ }).click();
+  await expect(world).toHaveValue('123');
+  await expect(inspector.getByText(/Selected node sample-source:/)).toContainText('500, 750');
+  await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Attainment generator/ }).click();
+  await expect(inspector.getByText(/Selected node sample-attainment:/)).toHaveText(value!);
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await page.getByLabel('World count').fill('100000');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByLabel('World count')).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel simulation' }).click();
+  await expect(page.getByText('Simulation cancelled.')).toBeVisible();
+  await expect(page.getByText(/100000 worlds ·/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await page.getByRole('button', { name: 'Edit starter generator' }).click();
+  await inspector.getByLabel('Center', { exact: true }).fill('1.1');
+  await inspector.getByRole('button', { name: 'Save generator', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Run simulation' })).toBeEnabled();
+  await expect(inspector.getByRole('region', { name: 'World replay' })).toHaveCount(0);
+});
+
+test('an obsolete worker completion cannot restore a run after a committed edit', async ({ page }) => {
+  await page.addInitScript(() => {
+    const BrowserWorker = window.Worker;
+    window.Worker = class extends BrowserWorker {
+      postMessage(message: unknown) {
+        const receive = this.onmessage;
+        this.onmessage = event => {
+          if (event.data.kind !== 'complete') { receive?.call(this, event); return; }
+          Object.assign(window, { releaseStaleCompletion: () => receive?.call(this, event) });
+        };
+        super.postMessage(message);
+      }
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await page.waitForFunction(() => 'releaseStaleCompletion' in window);
+  await page.getByRole('button', { name: 'Edit starter generator' }).click();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await inspector.getByLabel('Center', { exact: true }).fill('1.1');
+  await inspector.getByRole('button', { name: 'Save generator', exact: true }).click();
+  await page.evaluate(() => (window as unknown as { releaseStaleCompletion: () => void }).releaseStaleCompletion());
+  await expect(page.getByText('Simulation complete.')).toHaveCount(0);
+  await expect(inspector.getByRole('region', { name: 'World replay' })).toHaveCount(0);
+});
+
+test('40 sources over 10000 worlds and replay across batch sizes', async ({ page }) => {
+  test.setTimeout(120000);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
+  for (let index = 3; index <= 40; index++) {
+    await page.getByRole('button', { name: '+ New row' }).click();
+    await page.getByLabel('New row Source ID').fill(String(index).padStart(3, '0'));
+    await page.getByLabel('New row Quota').fill('100');
+    await page.getByRole('button', { name: 'Save row' }).click();
+  }
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await page.evaluate(() => {
+    const state = { ticks: 0, maxDelay: 0, previous: performance.now() };
+    const timer = setInterval(() => {
+      const now = performance.now();
+      state.maxDelay = Math.max(state.maxDelay, now - state.previous);
+      state.previous = now;
+      state.ticks++;
+    }, 10);
+    Object.assign(window, { finishSimulationTiming: () => { clearInterval(timer); return state; } });
+  });
+  const start = Date.now();
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  const duration = Date.now() - start;
+  const metrics = page.getByText(/10000 worlds ·/);
+  await expect(metrics).toContainText('peak column buffers 92520 bytes');
+  const metric = await metrics.textContent();
+  const timing = await page.evaluate(() => (window as unknown as { finishSimulationTiming: () => unknown }).finishSimulationTiming());
+  await page.getByRole('button', { name: 'Inspect simulation world' }).click();
+  await page.getByRole('button', { name: 'View graph' }).click();
+  const nodeEditor = page.getByRole('region', { name: 'Node editor' });
+  await nodeEditor.getByRole('button', { name: /Attainment generator/ }).click();
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(inspector.getByLabel('World index')).toHaveValue('9999');
+  const output = inspector.getByText(/Selected node sample-attainment:/);
+  await expect(output).toBeVisible();
+  await expect(inspector.getByText('From completed batch')).toBeVisible();
+  const values = await output.textContent();
+  expect(values!.split(',')).toHaveLength(40);
+  await inspector.getByRole('button', { name: 'Replay world' }).click();
+  await expect(inspector.getByText('From world replay')).toBeVisible();
+  await expect(output).toHaveText(values!);
+  await nodeEditor.getByRole('button', { name: /Quota source/ }).click();
+  const quota = inspector.getByText(/Selected node sample-source:/);
+  await expect(quota).toContainText('500, 750, 100');
+  const quotaValues = await quota.textContent();
+  await inspector.getByRole('button', { name: 'Replay world' }).click();
+  await expect(inspector.getByText('From world replay')).toBeVisible();
+  await expect(quota).toHaveText(quotaValues!);
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await page.getByLabel('Batch size').fill('71');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  await expect(metrics).toContainText('peak column buffers 25920 bytes');
+  await page.getByRole('button', { name: 'View graph' }).click();
+  await nodeEditor.getByRole('button', { name: /Attainment generator/ }).click();
+  await expect(inspector.getByText('From completed batch')).toBeVisible();
+  await expect(output).toHaveText(values!);
+  await inspector.getByRole('button', { name: 'Replay world' }).click();
+  await expect(inspector.getByText('From world replay')).toBeVisible();
+  await expect(output).toHaveText(values!);
+  console.log(JSON.stringify({ durationMs: duration, metric, timing }));
+});

@@ -83,7 +83,7 @@ function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: strin
       ? { id: node.id, operator: 'table.source', inputs: [], params: { source: source.id, tableSchema: schemaForTable(source.table) } }
       : { id: node.id, operator: `table.${node.operation}`, inputs: [chain[index - 1].nodeId], params: { command: node.command } };
   });
-  return { nodes, sourceId: source.id, sourceTable: source.table, outputNode: input.nodeId };
+  return { nodes, sourceId: source.id, sourceTable: source.table, outputNode: input.nodeId, revisionIds: chain.map(revision => revision.id) };
 }
 
 /** Compile persisted table operations and downstream operators as one dependency plan. */
@@ -92,16 +92,28 @@ export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId
   return { ...lineage, plan: planUnified([...nodes, ...downstream]) };
 }
 
+export function captureProjectExecution(project: Project, tableId: TableId, revisionId: string) {
+  if (!project.tableGraph) throw new Error('Project has no table lineage.');
+  const lineage = resolveTableLineage(project.tableGraph, tableId, revisionId);
+  const generators = new Set(project.programs.flatMap(program => program.nodes
+    .flatMap(node => node.references.flatMap(ref => ref.kind === 'generator' ? [ref.id] : []))));
+  return { ...lineage, programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
+}
+
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
 export function compileProjectExecution(project: Project, tableId: TableId, revisionId: string, scope?: GeneratorScope) {
-  if (!project.tableGraph) throw new Error('Project has no table lineage.');
-  const { nodes, ...lineage } = resolveTableLineage(project.tableGraph, tableId, revisionId);
+  return planProjectExecution(captureProjectExecution(project, tableId, revisionId), scope);
+}
+
+export function planProjectExecution(snapshot: ReturnType<typeof captureProjectExecution>, scope?: GeneratorScope, target?: NodeId) {
+  const { nodes, programs, generators, ...lineage } = snapshot;
+  const tableId = lineage.sourceTable.id;
   const diagnostics: CoreDiagnostic[] = [];
   const report = (node: NodeId, code: string, message: string) => {
     diagnostics.push({ severity: 'error', code, message, node });
   };
   const downstream: UnifiedNode[] = [];
-  for (const program of project.programs) {
+  for (const program of programs) {
     const byId = new Map(program.nodes.map(node => [node.id, node]));
     for (const edge of program.edges) {
       const source = byId.get(edge.from.node)?.ports.find(port => port.id === edge.from.port);
@@ -138,7 +150,7 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
           const outputs = node.ports.filter(port => port.direction === 'output');
           if (outputs.length !== 1 || outputs[0].type !== 'ratio') throw new Error('A generator needs one ratio output port.');
           if (!scope) throw new Error('Specify a seed and world axis for stochastic execution.');
-          params = { ...params, generator: { ...scope, resolved: resolveGenerator(project, node) } };
+          params = { ...params, generator: { ...scope, resolved: resolveGenerator({ generators }, node) } };
         } catch (cause) {
           report(node.id, 'invalid-generator-binding', cause instanceof Error ? cause.message : 'Invalid generator binding.');
           continue;
@@ -147,8 +159,24 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
       downstream.push({ id: node.id, operator: node.operation, inputs, params });
     }
   }
-  const plan = planUnified([...nodes, ...downstream]);
-  return { ...lineage, plan: { ...plan, diagnostics: [...diagnostics, ...plan.diagnostics] } };
+  let definitions = [...nodes, ...downstream];
+  let relevant = diagnostics;
+  if (target !== undefined) {
+    const byId = new Map(definitions.map(node => [node.id, node]));
+    if (!byId.has(target)) throw new Error('The selected node is unavailable in this run.');
+    const required = new Set<NodeId>();
+    const pending = [target];
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (required.has(id)) continue;
+      required.add(id);
+      pending.push(...byId.get(id)?.inputs ?? []);
+    }
+    definitions = definitions.filter(node => required.has(node.id));
+    relevant = diagnostics.filter(item => required.has(item.node));
+  }
+  const plan = planUnified(definitions);
+  return { ...lineage, plan: { ...plan, diagnostics: [...relevant, ...plan.diagnostics] } };
 }
 export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean }): Draft {
   const graph = draft.project.tableGraph;

@@ -23,7 +23,7 @@ export interface ResolvedGenerator {
   readonly bySource: ReadonlyMap<RowKey, Distribution>;
 }
 
-export function resolveGenerator(project: Project, node: Node): ResolvedGenerator {
+export function resolveGenerator(project: Pick<Project, 'generators'>, node: Node): ResolvedGenerator {
   const config = node.execution?.generator;
   const refs = node.references.filter(ref => ref.kind === 'generator');
   if (node.operation !== 'generator.draw' || refs.length !== 1 || !config?.stream || typeof config.stream !== 'string') {

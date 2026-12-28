@@ -55,6 +55,10 @@ Calculation metadata prevents writes to computed columns through range edits or 
 
 Execution prepares a sampler for each source before filling the world-major value and validity buffers. The source table remains borrowed, and generator outputs own their numeric buffers. World and source axes require unique nonempty identities. The Inspector's bounded preview uses the same sampler and stable address for the selected source. The [stage ledger](261227_07/STATUS.md#prompt-01-completion-ledger) records the stream and override contracts. The [independent review](261227_07/STATUS.md#prompt-01-independent-review) verifies the draw operator through downstream money arithmetic.
 
+## Set 07 worker execution
+
+The browser worker receives a structured-cloned execution snapshot with the selected lineage and referenced generator assets. It uses the unified registry and checks the cumulative column buffer budget against each resolved output schema before execution. Structured cloning preserves ownership of live authoring buffers. A completed run retains bounded previews from the last world. The Inspector can replay one world for a selected node and its upstream dependencies from the same versioned snapshot. See the [worker review](261227_07/STATUS.md#prompt-02-independent-review) for bounds and measurements.
+
 ## Acceptance
 
 - Every registered operator supplies all three functions and each is independently testable.

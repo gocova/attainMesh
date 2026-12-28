@@ -172,12 +172,15 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
   }
   return { nodes: ordered, schemas, diagnostics, registry: resolved };
 }
-export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
+export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: {
+  readonly columnBytes: number; readonly tableRows: number;
+}): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
   if (plan.diagnostics.some(d => d.severity === 'error')) return { outputs: new Map(), diagnostics: plan.diagnostics };
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
   const dynamic = new Set<NodeId>();
   const warnings: CoreDiagnostic[] = [];
+  let columnBytes = 0;
   let current: UnifiedNode | undefined;
   try {
     for (const node of plan.nodes) {
@@ -199,7 +202,16 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       }
       if (!expected) throw new Error('Runtime output schema is unresolved.');
       if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
+      if (limits && expected.kind === 'column') {
+        const { entity, world } = expected.column;
+        const length = (entity?.keys.length ?? 1) * (world?.keys.length ?? 1);
+        columnBytes += length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT);
+        if (columnBytes > limits.columnBytes) throw new Error('Batch exceeds the column buffer budget. Reduce batch size.');
+      }
       const result = operator.execute(node, inputValues, expected, prepared.get(node.id));
+      if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {
+        throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
+      }
       const command = node.params?.command;
       if (result.kind === 'table' && (command?.kind === 'calculate-column' || command?.kind === 'range' || command?.kind === 'add-row')) {
         const diagnostics = divisionWarnings(result.table, command.kind === 'calculate-column' ? command.id : undefined);

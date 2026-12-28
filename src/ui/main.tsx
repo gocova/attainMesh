@@ -1,5 +1,5 @@
 import { render } from '@solidjs/web';
-import { createSignal, lazy, Show } from 'solid-js';
+import { createEffect, createSignal, lazy, Show } from 'solid-js';
 import type { Draft, GeneratorId, InputTable, NodeId, Program, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
@@ -7,12 +7,15 @@ import { commitGeneratorCommand, type GeneratorCommand } from '../model/generato
 import { commitTableCommand, getTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import type { TableCommand } from '../model/table.ts';
 import type { WorkspaceLayout } from './table-workspace.tsx';
-import { acceptsResponse, type JobId, type RunResponse } from '../services/run.ts';
+import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
+import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
 import './style.css';
 
 const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
 type GeneratorInspection = { kind: 'asset'; id: GeneratorId } | { kind: 'binding'; id: NodeId };
+type SimulationResult = { manifest: SimulationManifest; elapsed: number; peakBytes: number; lastWorld: readonly ReplayValue[] };
+type WorldPreview = { value: ReplayValue; origin: 'batch' | 'replay' };
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
   const [activeTable, setActiveTable] = createSignal<TableId>();
@@ -27,6 +30,17 @@ function App() {
   const [resultsOpen, setResultsOpen] = createSignal(false);
   const [response, setResponse] = createSignal<RunResponse>();
   const [running, setRunning] = createSignal(false);
+  const [simulation, setSimulation] = createSignal<SimulationResult>();
+  const [simulationRunning, setSimulationRunning] = createSignal(false);
+  const [progress, setProgress] = createSignal(0);
+  const [batchSize, setBatchSize] = createSignal(256);
+  const [worldCount, setWorldCount] = createSignal(10000);
+  const [world, setWorld] = createSignal(0);
+  const [replay, setReplay] = createSignal<WorldPreview>();
+  const [replayError, setReplayError] = createSignal('');
+  const [simulationMessage, setSimulationMessage] = createSignal('');
+  let simulationController: AbortController | undefined;
+  let replayController: AbortController | undefined;
   let active: ReturnType<typeof sampleRequest> | undefined;
   let controller: AbortController | undefined;
   let nextJob = 0;
@@ -45,6 +59,15 @@ function App() {
 
   function commitDraft(next: Draft) {
     controller?.abort();
+    simulationController?.abort();
+    replayController?.abort();
+    simulationController = undefined;
+    replayController = undefined;
+    setSimulationRunning(false);
+    setSimulation(undefined);
+    setReplay(undefined);
+    setReplayError('');
+    setSimulationMessage('');
     active = undefined;
     setRunning(false);
     setResponse(undefined);
@@ -165,6 +188,63 @@ function App() {
     }
   }
 
+  async function runSimulation() {
+    const current = draft(), table = activeTable(), revision = simulationInput();
+    if (!current || !table || simulationRunning()) return;
+    if (!revision) return;
+    let manifest: SimulationManifest;
+    try { manifest = makeManifest(current, table, revision.id, worldCount(), batchSize()); }
+    catch (cause) { setSimulationMessage(cause instanceof Error ? cause.message : 'Invalid run.'); return; }
+    simulationController?.abort();
+    replayController?.abort();
+    const task = new AbortController();
+    simulationController = task;
+    setSimulation(undefined); setReplay(undefined); setProgress(0);
+    setSimulationRunning(true); setSimulationMessage('');
+    try {
+      const result = await workerTask({ kind: 'run', manifest }, task.signal, value => {
+        if (simulationController === task) setProgress(value);
+      });
+      const latest = draft();
+      if (simulationController !== task || task.signal.aborted || !latest || !matchesDraft(manifest, latest)) return;
+      setWorld(manifest.count - 1);
+      setSimulation({ manifest, elapsed: result.elapsed, peakBytes: result.peakBytes, lastWorld: result.lastWorld });
+      setSimulationMessage('Simulation complete.');
+    } catch (cause) {
+      if (simulationController === task) setSimulationMessage(task.signal.aborted ? 'Simulation cancelled.' : cause instanceof Error ? cause.message : 'Simulation failed.');
+    } finally {
+      if (simulationController === task) {
+        simulationController = undefined;
+        setSimulationRunning(false);
+      }
+    }
+  }
+
+  function showWorld(result: SimulationResult | undefined, target: NodeId | undefined, selectedWorld: number, useCache = true) {
+    replayController?.abort();
+    replayController = undefined;
+    setReplay(undefined);
+    setReplayError('');
+    if (!result || !target) return;
+    if (!Number.isInteger(selectedWorld) || selectedWorld < 0 || selectedWorld >= result.manifest.count) {
+      setReplayError(`Enter a world index from 0 to ${result.manifest.count - 1}.`);
+      return;
+    }
+    if (useCache && selectedWorld === result.manifest.count - 1) {
+      const cached = result.lastWorld.find(value => value.node === target);
+      if (cached) { setReplay({ value: cached, origin: 'batch' }); return; }
+    }
+    const task = new AbortController();
+    replayController = task;
+    void workerTask({ kind: 'replay', manifest: result.manifest, world: selectedWorld, target }, task.signal).then(reply => {
+      if (replayController === task && !task.signal.aborted) setReplay({ value: reply.value, origin: 'replay' });
+    }).catch(cause => {
+      if (replayController === task && !task.signal.aborted) setReplayError(cause instanceof Error ? cause.message : 'Replay failed.');
+    }).finally(() => {
+      if (replayController === task) replayController = undefined;
+    });
+  }
+
   const status = () => {
     const result = response();
     if (running()) return 'Loading the fixed example…';
@@ -192,6 +272,16 @@ function App() {
     return view?.rows.map(row => ({ id: row.key, label: String(row.cells[view.keyColumn] ?? row.key) })) ?? [];
   };
   const quickStarter = () => programNodes().find(node => node.id === quickGeneratorNode);
+  const simulationInput = () => {
+    const current = draft(), table = activeTable();
+    return current && table ? getTableRevision(current, table, tableSelection()[table]) : undefined;
+  };
+  const replayTarget = () => {
+    if (quick()) return binding()?.id ?? simulation()?.manifest.defaultNode;
+    return selectedNode()?.id ?? simulationInput()?.nodeId ?? simulation()?.manifest.defaultNode;
+  };
+  createEffect(() => ({ result: inspectorOpen() ? simulation() : undefined, target: replayTarget(), selectedWorld: world() }),
+    ({ result, target, selectedWorld }) => showWorld(result, target, selectedWorld));
 
   return <div class="app">
     <header class="topbar"><a class="brand" href="#quick" onClick={() => setQuick(true)}><span class="logo">A</span> attainMesh</a>
@@ -254,6 +344,19 @@ function App() {
               <button aria-controls="inspector" onClick={() => inspectGenerator({ kind: 'binding', id: starter().id })}>Edit starter generator</button>
             </section>
           }</Show>
+          <section class="card"><h2>Simulation</h2>
+            <Show when={simulationInput()}>{revision => <p>Input {revision().table.label} · {revision().table.rows.length} rows</p>}</Show>
+            <label>World count <input type="number" min="1" max="100000" value={worldCount()} disabled={simulationRunning()} onInput={event => setWorldCount(event.currentTarget.valueAsNumber)} /></label>
+            <label>Batch size <input type="number" min="1" max="1024" value={batchSize()} disabled={simulationRunning()} onInput={event => setBatchSize(event.currentTarget.valueAsNumber)} /></label>
+            <button onClick={() => void runSimulation()} disabled={simulationRunning() || !simulationInput()}>Run simulation</button>
+            <Show when={simulationRunning()}><button onClick={() => simulationController?.abort()}>Cancel simulation</button>
+              <p role="status">Processed {progress()} of {worldCount()} worlds</p></Show>
+            <p aria-live="polite">{simulationMessage()}</p>
+            <Show when={simulation()}>{result => <>
+              <p>{result().manifest.count} worlds · {result().elapsed.toFixed(1)} ms · peak column buffers {result().peakBytes} bytes</p>
+              <button onClick={() => setInspectorOpen(true)} aria-controls="inspector">Inspect simulation world</button>
+            </>}</Show>
+          </section>
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
@@ -274,7 +377,9 @@ function App() {
         </section>
       </main>
       <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} /></Show>
+        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator}
+        simulation={simulation()?.manifest} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
+        replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
     </div>
   </div>;
 }

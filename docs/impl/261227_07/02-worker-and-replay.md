@@ -26,4 +26,4 @@ Run 40 entities over 10,000 worlds in the browser, capture time, memory and resp
 
 ## Completion report
 
-Record the change, commands and results, limitations, and remaining gate items in the stage STATUS.md.
+Record the change, commands and results, limitations, and remaining gate items in the [stage ledger](STATUS.md#prompt-02-independent-review).
