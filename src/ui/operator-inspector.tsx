@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, ProgramId, Project, TableId } from '../model/project.ts';
 import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon } from './operator-icons.tsx';
@@ -39,52 +39,62 @@ export default function OperatorInspector(props: {
   save: Save;
   cancel?: () => void;
 }) {
-  const existing = props.project.programs.find(program => program.nodes.some(node => node.id === props.id));
-  const operation = props.operation;
-  const label = operatorDetails(operation)?.label ?? operation;
-  const command = tableCommandDraft(operation);
-  const defaults = command ? { command } : settings[operation];
-  const inputs = props.node?.ports.filter(port => port.direction === 'input') ?? [];
-  const inputTypes: PortType[] = binary.has(operation) ? ['ratio', 'ratio']
-    : operation === 'select' ? ['ratio', 'ratio', 'ratio']
-    : operation === 'table.lookup' ? ['table', 'table']
-    : operation === 'allocate.table' || operation === 'group.sum.table' ? ['money', 'table']
-    : ['allocate', 'lookup', 'group.sum', 'publish'].includes(operation) ? ['money']
-    : operation.startsWith('table.') || operation === 'generator.draw' || operation === 'source' ? ['table'] : [];
-  const inputPorts = props.node ? inputs : inputTypes.map((type, index): Port => ({
-    id: `in-${index + 1}` as PortId, label: `Input ${index + 1}`, type, direction: 'input',
-  }));
-  const outputPort = props.node?.ports.find(port => port.direction === 'output') ??
-    { id: 'out' as PortId, label: 'Output', direction: 'output' as const, type: tableOutput(operation) ? 'table' as const : 'ratio' as const };
-  const upstreamProgram = props.project.programs.find(program => program.nodes.some(node => node.id === props.upstream) &&
-    (operation !== 'generator.draw' || program.kind === 'stochastic') &&
-    (operation !== 'publish' || program.kind !== 'policy') &&
-    (operation !== 'consume' || program.kind === 'policy'));
-  const upstream = upstreamProgram?.nodes.find(node => node.id === props.upstream);
-  const matches = inputPorts.flatMap(input => (upstream?.ports ?? [])
+  const existing = createMemo(() => props.project.programs.find(program => program.nodes.some(node => node.id === props.id)));
+  const label = () => operatorDetails(props.operation)?.label ?? props.operation;
+  const defaults = createMemo(() => {
+    const command = tableCommandDraft(props.operation);
+    return command ? { command } : settings[props.operation];
+  });
+  const inputPorts = createMemo(() => {
+    if (props.node) return props.node.ports.filter(port => port.direction === 'input');
+    const operation = props.operation;
+    const inputTypes: PortType[] = binary.has(operation) ? ['ratio', 'ratio']
+      : operation === 'select' ? ['ratio', 'ratio', 'ratio']
+      : operation === 'table.lookup' ? ['table', 'table']
+      : operation === 'allocate.table' || operation === 'group.sum.table' ? ['money', 'table']
+      : ['allocate', 'lookup', 'group.sum', 'publish'].includes(operation) ? ['money']
+      : operation.startsWith('table.') || operation === 'generator.draw' || operation === 'source' ? ['table'] : [];
+    return inputTypes.map((type, index): Port => ({
+      id: `in-${index + 1}` as PortId, label: `Input ${index + 1}`, type, direction: 'input',
+    }));
+  });
+  const outputPort = () => props.node?.ports.find(port => port.direction === 'output') ??
+    { id: 'out' as PortId, label: 'Output', direction: 'output' as const, type: tableOutput(props.operation) ? 'table' as const : 'ratio' as const };
+  const upstreamProgram = createMemo(() => props.project.programs.find(program => program.nodes.some(node => node.id === props.upstream) &&
+    (props.operation !== 'generator.draw' || program.kind === 'stochastic') &&
+    (props.operation !== 'publish' || program.kind !== 'policy') &&
+    (props.operation !== 'consume' || program.kind === 'policy')));
+  const upstream = () => upstreamProgram()?.nodes.find(node => node.id === props.upstream);
+  const matches = createMemo(() => inputPorts().flatMap(input => (upstream()?.ports ?? [])
     .filter(output => compatibleOutput(input, output))
-    .map(output => ({ input: input.id, output: output.id })));
-  const uniqueMatch = matches.length === 1 ? matches[0] : undefined;
-  const tablePorts = inputPorts.filter(port => port.type === 'table');
-  const [name, setName] = createSignal(props.node?.label ?? label);
-  const [programId, setProgramId] = createSignal(existing?.id ?? (matches.length ? upstreamProgram?.id : undefined) ?? props.project.programs.find(program =>
-    program.kind === (operation === 'generator.draw' ? 'stochastic' : operation === 'consume' ? 'policy' : 'commercial'))?.id ?? '');
-  const [kind, setKind] = createSignal<Program['kind']>(operation === 'generator.draw' ? 'stochastic' : operation === 'consume' ? 'policy' : 'commercial');
-  const [output, setOutput] = createSignal(outputPort.type);
-  const [parameters, setParameters] = createSignal(JSON.stringify(props.node?.execution?.params ?? defaults ?? {}, null, 2));
-  const [generator, setGenerator] = createSignal(props.node?.references.find(ref => ref.kind === 'generator')?.id ?? props.project.generators?.[0]?.id ?? '');
-  const [stream, setStream] = createSignal(props.node?.execution?.generator?.stream ?? props.id);
+    .map(output => ({ input: input.id, output: output.id }))));
+  const defaultKind = () => props.operation === 'generator.draw' ? 'stochastic' : props.operation === 'consume' ? 'policy' : 'commercial';
+  const [name, setName] = createSignal(() => props.node?.label ?? label());
+  const [programId, setProgramId] = createSignal<string>(() => existing()?.id ?? (matches().length ? upstreamProgram()?.id : undefined) ??
+    props.project.programs.find(program => program.kind === defaultKind())?.id ?? '');
+  const [kind, setKind] = createSignal<Program['kind']>(defaultKind);
+  const [output, setOutput] = createSignal(() => outputPort().type);
+  const [parameters, setParameters] = createSignal(() => JSON.stringify(props.node?.execution?.params ?? defaults() ?? {}, null, 2));
+  const [generator, setGenerator] = createSignal<string>(() => props.node?.references.find(ref => ref.kind === 'generator')?.id ?? props.project.generators?.[0]?.id ?? '');
+  const [stream, setStream] = createSignal(() => props.node?.execution?.generator?.stream ?? props.id);
   const [message, setMessage] = createSignal('');
-  const [bindings, setBindings] = createSignal(inputPorts.map(port => {
-    const tableInput = props.node?.execution?.tableInput;
-    if (tableInput?.port === port.id) return JSON.stringify({ table: tableInput.table, revision: tableInput.revision });
-    const edge = existing?.edges.find(edge => edge.to.node === props.id && edge.to.port === port.id);
-    if (edge) return JSON.stringify(edge.from);
-    if (props.node) return '';
-    if (upstream && uniqueMatch?.input === port.id) return JSON.stringify({ node: upstream.id, port: uniqueMatch.output });
-    if (matches.length || tablePorts.length !== 1 || port.type !== 'table' || !props.activeTable) return '';
-    return JSON.stringify({ table: props.activeTable, revision: props.selectedRevision });
-  }));
+  const [bindings, setBindings] = createSignal(() => {
+    const ports = inputPorts();
+    const upstreamNode = upstream();
+    const connections = matches();
+    const uniqueMatch = connections.length === 1 ? connections[0] : undefined;
+    const singleTablePort = ports.filter(port => port.type === 'table').length === 1;
+    return ports.map(port => {
+      const tableInput = props.node?.execution?.tableInput;
+      if (tableInput?.port === port.id) return JSON.stringify({ table: tableInput.table, revision: tableInput.revision });
+      const edge = existing()?.edges.find(edge => edge.to.node === props.id && edge.to.port === port.id);
+      if (edge) return JSON.stringify(edge.from);
+      if (props.node) return '';
+      if (upstreamNode && uniqueMatch?.input === port.id) return JSON.stringify({ node: upstreamNode.id, port: uniqueMatch.output });
+      if (connections.length || !singleTablePort || port.type !== 'table' || !props.activeTable) return '';
+      return JSON.stringify({ table: props.activeTable, revision: props.selectedRevision });
+    });
+  });
   const tableRevisions = (table: TableId) => props.project.tableGraph?.revisions.filter(revision => revision.tableId === table) ?? [];
   const currentProgram = () => props.project.programs.find(program => program.id === programId());
   const newProgramId = crypto.randomUUID() as ProgramId;
@@ -100,13 +110,14 @@ export default function OperatorInspector(props: {
 
   function apply() {
     try {
+      const operation = props.operation;
       const params = JSON.parse(parameters()) as NonNullable<Node['execution']>['params'];
       if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('Parameters must be a JSON object.');
       if (!name().trim()) throw new Error('Enter a node name.');
       const program = currentProgram() ?? { id: newProgramId, kind: kind(), nodes: [], edges: [] };
       const edges: Edge[] = [];
       let tableInput: NonNullable<Node['execution']>['tableInput'];
-      const ports = inputPorts.map((port, index): Port => {
+      const ports = inputPorts().map((port, index): Port => {
         if (!bindings()[index]) throw new Error(`Connect ${port.label}.`);
         const binding: Connection = JSON.parse(bindings()[index]);
         if ('table' in binding) {
@@ -124,7 +135,7 @@ export default function OperatorInspector(props: {
       if (operation === 'generator.draw' && (!generator() || !stream().trim())) throw new Error('Choose a generator and stream.');
       props.save({
         id: props.id, label: name().trim(), operation,
-        ports: [...ports, { ...outputPort, type: output() }],
+        ports: [...ports, { ...outputPort(), type: output() }],
         references: operation === 'generator.draw'
           ? [...props.node?.references.filter(ref => ref.kind !== 'generator') ?? [], { kind: 'generator', id: generator() as GeneratorId }]
           : props.node?.references ?? [],
@@ -137,9 +148,9 @@ export default function OperatorInspector(props: {
   }
 
   return <section class="group-inspector" aria-label="Operator settings">
-    <h2 class="operator-label"><OperatorIcon operation={operation} />{label}</h2>
+    <h2 class="operator-label"><OperatorIcon operation={props.operation} />{label()}</h2>
     <label>Node name <input value={name()} autofocus onInput={event => setName(event.currentTarget.value)} /></label>
-    <Show when={!existing}>
+    <Show when={!existing()}>
       <label>Program <select value={programId()} onChange={event => changeProgram(event.currentTarget.value)}>
         <option value="">New program</option>
         <For each={props.project.programs}>{program => <option value={program.id}>{program.kind} · {program.nodes[0]?.label ?? program.id}</option>}</For>
@@ -148,10 +159,10 @@ export default function OperatorInspector(props: {
         <option value="commercial">Commercial</option><option value="stochastic">Stochastic</option><option value="policy">Policy</option>
       </select></label></Show>
     </Show>
-    <Show when={upstream && currentProgram()?.id === upstreamProgram?.id && matches.length > 1}>
-      <p class="muted">Choose a connection from {upstream!.label}.</p>
-    </Show>
-    <For each={inputPorts}>{(port, index) => <label>{port.label}
+    <Show when={currentProgram()?.id === upstreamProgram()?.id && matches().length > 1 && upstream()}>{node =>
+      <p class="muted">Choose a connection from {node().label}.</p>
+    }</Show>
+    <For each={inputPorts()}>{(port, index) => <label>{port.label}
       <select value={bindings()[index()]} onChange={event => {
         const value = event.currentTarget.value;
         setBindings(current => current.map((old, position) => position === index() ? value : old));
@@ -172,18 +183,18 @@ export default function OperatorInspector(props: {
       </select>
     </label>}</For>
     <label>Output type <select value={output()} onChange={event => setOutput(event.currentTarget.value as PortType)}>
-      <For each={tableOutput(operation) ? ['table'] : numericTypes}>{type => <option value={type}>{type}</option>}</For>
+      <For each={tableOutput(props.operation) ? ['table'] : numericTypes}>{type => <option value={type}>{type}</option>}</For>
     </select></label>
-    <Show when={operation === 'generator.draw'}>
+    <Show when={props.operation === 'generator.draw'}>
       <label>Generator <select value={generator()} onChange={event => setGenerator(event.currentTarget.value)}>
         <option value="">Select generator</option>
         <For each={props.project.generators}>{asset => <option value={asset.id}>{asset.label}</option>}</For>
       </select></label>
       <label>Stream ID <input value={stream()} onInput={event => setStream(event.currentTarget.value)} /></label>
     </Show>
-    <Show when={operation === 'publish' || defaults || Object.keys(props.node?.execution?.params ?? {}).length}>
+    <Show when={props.operation === 'publish' || defaults() || Object.keys(props.node?.execution?.params ?? {}).length}>
       <label>Parameters (JSON) <textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
-      <Show when={operation.startsWith('table.') || operation === 'source'}>
+      <Show when={props.operation.startsWith('table.') || props.operation === 'source'}>
         <details><summary>Table and column IDs</summary><For each={props.project.tables}>{table =>
           <p>{table.label} ({table.id}) · {table.columns.map(column => `${column.label} (${column.id})`).join(', ')}</p>
         }</For></details>
@@ -191,6 +202,6 @@ export default function OperatorInspector(props: {
     </Show>
     <p role="status" aria-label="Operator configuration">{message()}</p>
     <button onClick={apply}>Apply operator</button>
-    <Show when={props.cancel}><button onClick={props.cancel}>Cancel</button></Show>
+    <Show when={props.cancel}><button onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

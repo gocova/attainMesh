@@ -6,9 +6,9 @@ import {
   type CsvPreview, type Mapping, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
-import { isSourceEditLineage, tableChildren, type TableRevision } from '../model/table-graph.ts';
+import { isSourceEditLineage, type TableRevision } from '../model/table-graph.ts';
 
-type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; selectRevision: (table: TableId, revision: string) => void; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditCalculation: (open: () => void) => void; registerGroup: (open: () => void) => void; registerEditGroup: (open: () => void) => void; focusTable: () => boolean };
+type Props = { activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; commit: (draft: Draft) => void; revision?: TableRevision; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; registerImport: (open: (trigger: HTMLElement) => void) => void; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditCalculation: (open: () => void) => void; registerGroup: (open: () => void) => void; registerEditGroup: (open: () => void) => void; focusTable: () => boolean };
 type GroupCommand = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregation = GroupCommand['aggregates'][number];
 type GroupDraft = Omit<GroupCommand, 'kind'> & { revision: string; editing: boolean };
@@ -379,7 +379,6 @@ export default function TableEditor(props: Props) {
       {tableId => {
         const selectedRevision = () => props.revision?.tableId === tableId ? props.revision : undefined;
         const selectedTable = () => selectedRevision()?.table ?? props.draft!.project.tables.find(table => table.id === tableId)!;
-        const children = () => selectedRevision() && props.draft?.project.tableGraph ? tableChildren(props.draft.project.tableGraph, selectedRevision()!.id) : [];
         const appliedFilters = () => {
           const graph = props.draft?.project.tableGraph;
           const filters: Extract<TableCommand, { kind: 'filter' }>[] = [];
@@ -394,13 +393,9 @@ export default function TableEditor(props: Props) {
           return filters;
         };
         return <>
-          <div class="table-toolbar" aria-label="Revision navigation">
-            <button disabled={!selectedRevision()?.parent} onClick={() => props.selectRevision(tableId, selectedRevision()!.parent!)}>Undo revision</button>
-            <button disabled={children().length !== 1} onClick={() => props.selectRevision(tableId, children()[0].id)}>Redo revision</button>
-            <Show when={selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId]}>
-              <span>Historical preview. Current results use the latest committed revision.</span>
-            </Show>
-          </div>
+          <Show when={selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId]}>
+            <div class="table-toolbar">Historical preview. Current results use the latest committed revision.</div>
+          </Show>
           <EditableTable registerGroup={props.registerGroup} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} revision={selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
         </>;
       }}

@@ -14,9 +14,9 @@ export default function FilterInspector(props: {
   handoff?: (output?: InputTable) => void;
 }) {
   const initialValue = () => String(props.command.value ?? '');
-  const [columnId, setColumnId] = createSignal(props.command.column);
-  const [operator, setOperator] = createSignal(props.command.operator);
-  const [value, setValue] = createSignal(initialValue());
+  const [columnId, setColumnId] = createSignal(() => props.command.column);
+  const [operator, setOperator] = createSignal(() => props.command.operator);
+  const [value, setValue] = createSignal(initialValue);
   const [error, setError] = createSignal('');
   const column = () => props.input.columns.find(item => item.id === columnId());
   const needsValue = () => operator() !== 'is-null' && operator() !== 'not-null';

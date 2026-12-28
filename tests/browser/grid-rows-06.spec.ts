@@ -39,7 +39,8 @@ test('column sorting and source-row drafts preserve lineage and identities', asy
   await grid.getByRole('button', { name: 'Remove row 005' }).click(); await expect(path.getByRole('button')).toHaveCount(5);
   await expect(grid.getByRole('button', { name: 'Remove row 005' })).toHaveCount(0);
   await expect(grid.getByRole('button', { name: 'Remove row 002' })).toBeVisible();
-  await page.getByRole('button', { name: 'Undo revision' }).click(); await expect(grid.getByRole('button', { name: 'Remove row 005' })).toBeVisible();
+  await path.getByRole('button', { name: 'Edit: add-row', exact: true }).click();
+  await expect(grid.getByRole('button', { name: 'Remove row 005' })).toBeVisible();
   await grid.getByRole('button', { name: 'Sort Flag' }).click();
   await grid.getByRole('button', { name: 'Actions Flag' }).click(); await page.getByRole('button', { name: 'Remove column Flag' }).click();
   await pasteCells(page, grid, 1, 0, '6\n7');

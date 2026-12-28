@@ -186,7 +186,7 @@ function SourceEditor(props: {
   asset: GeneratorAsset; binding: Node; source: RowKey; label: string; commit: (command: GeneratorCommand) => void;
 }) {
   const saved = () => props.binding.execution?.generator?.overrides?.find(item => item.source === props.source)?.fields ?? [];
-  const [fields, setFields] = createSignal<readonly ParameterOverride[]>(saved());
+  const [fields, setFields] = createSignal<readonly ParameterOverride[]>(saved);
   const [message, setMessage] = createSignal('');
   function edit(entry: ParameterOverride) {
     setMessage('');
@@ -227,8 +227,8 @@ export default function GeneratorEditor(props: {
   sources: readonly GeneratorSourceOption[];
   commit: (command: GeneratorCommand) => void;
 }) {
-  const [name, setName] = createSignal(props.asset.label);
-  const [distribution, setDistribution] = createSignal(props.asset.distribution);
+  const [name, setName] = createSignal(() => props.asset.label);
+  const [distribution, setDistribution] = createSignal(() => props.asset.distribution);
   const [source, setSource] = createSignal<RowKey>();
   const [feedback, setFeedback] = createSignal<{ text: string; error?: boolean }>();
   const validation = createMemo(() => {

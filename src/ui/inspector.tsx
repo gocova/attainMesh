@@ -17,7 +17,7 @@ function TableCommandEditor(props: {
   save: (command: TableCommand) => InputTable | void;
   cancel?: () => void;
 }) {
-  const [parameters, setParameters] = createSignal(JSON.stringify(props.command, null, 2));
+  const [parameters, setParameters] = createSignal(() => JSON.stringify(props.command, null, 2));
   const [message, setMessage] = createSignal('');
   return <section class="group-inspector" aria-label="Table operator settings">
     <h2 class="operator-label"><OperatorIcon operation={`table.${props.command.kind}`} />{props.command.kind.replaceAll('-', ' ')}</h2>
@@ -33,7 +33,7 @@ function TableCommandEditor(props: {
         setMessage('Operator saved.');
       } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
     }}>Apply table operator</button>
-    <Show when={props.cancel}><button onClick={props.cancel}>Cancel</button></Show>
+    <Show when={props.cancel}><button onClick={() => props.cancel?.()}>Cancel</button></Show>
     <p role="status" aria-label="Table operator configuration">{message()}</p>
   </section>;
 }
@@ -60,6 +60,10 @@ export default function Inspector(props: {
   saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
   cancelGroup: () => void;
 }) {
+  const filterCommand = () => {
+    const command = props.tableOperator?.command;
+    return command?.kind === 'filter' ? command : undefined;
+  };
   return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}`} aria-label="Inspector">
     <div class="panel-title"><strong>Inspector</strong></div>
     <Show when={props.simulation}>{run => <section aria-label="World replay">
@@ -73,7 +77,7 @@ export default function Inspector(props: {
         <Show when={result().value.values && result().value.values!.length < result().value.rows}>
           <p>Showing {result().value.values!.length} of {result().value.rows} rows</p>
         </Show>
-        <Show when={result().origin === 'batch'}><button onClick={props.replayWorld}>Replay world</button></Show>
+        <Show when={result().origin === 'batch'}><button onClick={() => props.replayWorld()}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>
     <Show when={props.tableInputPicker}>{picker =>
@@ -85,12 +89,11 @@ export default function Inspector(props: {
         <Show when={!picker().selected}><button onClick={() => picker().cancel()}>Cancel</button></Show>
       </div>
     }</Show>
-    <Show when={props.tableOperator?.key} keyed>{_key => {
-      const command = props.tableOperator!.command;
-      return command.kind === 'filter'
-        ? <FilterInspector {...props.tableOperator!} command={command} handoff={props.filterHandoff} />
-        : <TableCommandEditor {...props.tableOperator!} />;
-    }}</Show>
+    <Show when={props.tableOperator?.key} keyed>{_key =>
+      <Show when={filterCommand()} fallback={<TableCommandEditor {...props.tableOperator!} />}>{command =>
+        <FilterInspector {...props.tableOperator!} command={command()} handoff={props.filterHandoff} />
+      }</Show>
+    }</Show>
     <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node])} keyed>{_id => <OperatorInspector {...props.operator!} />}</Show>
     <Show when={props.group?.key} keyed>{_key => <GroupInspector input={props.group!.input}
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? undefined : props.cancelGroup} />}</Show>

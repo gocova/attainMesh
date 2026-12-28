@@ -11,10 +11,11 @@ export default function GroupInspector(props: {
   save: (command: Group) => void;
   cancel?: () => void;
 }) {
-  const [keys, setKeys] = createSignal<readonly ColumnId[]>(props.command?.keys ?? []);
-  const [keyColumn] = createSignal(props.command?.keyColumn ?? crypto.randomUUID() as ColumnId);
-  const [keyLabel, setKeyLabel] = createSignal(props.command?.keyLabel ?? 'Group key');
-  const [aggregates, setAggregates] = createSignal<readonly Aggregate[]>(props.command?.aggregates ?? [
+  const configuredCommand = createMemo(() => props.command);
+  const [keys, setKeys] = createSignal<readonly ColumnId[]>(() => configuredCommand()?.keys ?? []);
+  const keyColumn = createMemo(() => configuredCommand()?.keyColumn ?? crypto.randomUUID() as ColumnId);
+  const [keyLabel, setKeyLabel] = createSignal(() => configuredCommand()?.keyLabel ?? 'Group key');
+  const [aggregates, setAggregates] = createSignal<readonly Aggregate[]>(() => configuredCommand()?.aggregates ?? [
     { id: crypto.randomUUID() as ColumnId, label: 'Count', operation: 'count' },
   ]);
   const [message, setMessage] = createSignal('');
@@ -59,6 +60,6 @@ export default function GroupInspector(props: {
       try { props.save(command); setMessage('Grouping saved.'); }
       catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save grouping.'); }
     }}>Apply grouping</button>
-    <Show when={props.cancel}><button onClick={props.cancel}>Cancel</button></Show>
+    <Show when={props.cancel}><button onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

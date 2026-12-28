@@ -269,7 +269,7 @@ export default function TableWorkspace(props: Props) {
             tableSelector.focus();
             return true;
           }} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft} commit={props.commit}
-            revision={materialized()} selectRevision={props.selectRevision} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
+            revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
         </div>
       </section>
     </div>
