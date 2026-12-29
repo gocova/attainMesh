@@ -124,6 +124,13 @@ export function visibleCell(row: InputTable['rows'][number], column: ColumnId): 
   return row.generatedCells?.includes(column) ? null : row.cells[column];
 }
 
+export function compareCells(left: Cell | undefined, right: Cell | undefined, direction: 'ascending' | 'descending'): number {
+  if (left == null) return right == null ? 0 : 1;
+  if (right == null) return -1;
+  const comparison = left < right ? -1 : left > right ? 1 : 0;
+  return direction === 'ascending' ? comparison : -comparison;
+}
+
 export function exportCsv(table: InputTable): string {
   const columns = visibleColumns(table);
   return [columns.map(c => quote(c.label)).join(','), ...table.rows.map(row => columns.map(c => {
@@ -145,6 +152,7 @@ export type TableCommand =
   | { kind: 'remove-row'; rowIds: readonly RowKey[] }
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
+  | { kind: 'sort-rows'; keys: readonly { readonly column: ColumnId; readonly direction: 'ascending' | 'descending' }[] }
   | { kind: 'group-by'; keys: readonly ColumnId[]; keyColumn: ColumnId; keyLabel: string; aggregates: readonly { readonly id: ColumnId; readonly label: string; readonly operation: 'count' | 'sum' | 'average'; readonly column?: ColumnId }[] }
   | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType; currency?: string; initializeNulls?: boolean }
   | GenerateColumn
@@ -157,6 +165,20 @@ interface TableStructure {
   readonly keyColumn?: ColumnId;
   readonly rows: readonly RowKey[];
   readonly grain?: 'group';
+}
+
+export function validateSortKeys(input: ColumnLayout, keys: Extract<TableCommand, { kind: 'sort-rows' }>['keys']) {
+  if (!Array.isArray(keys) || !keys.length) throw new Error('Choose at least one sort key.');
+  const columns = new Map(visibleColumns(input).map(column => [column.id, column]));
+  const seen = new Set<ColumnId>();
+  for (const [index, key] of keys.entries()) {
+    const column = columns.get(key?.column);
+    if (!column) throw new Error(`Sort key ${index + 1}: choose an available column.`);
+    if (column.worldVarying) throw new Error(`Sort key ${index + 1} (${column.label}) varies across worlds. Choose a shared column.`);
+    if (seen.has(column.id)) throw new Error(`Sort key ${index + 1} (${column.label}) is already in use.`);
+    if (key.direction !== 'ascending' && key.direction !== 'descending') throw new Error(`Sort key ${index + 1}: choose a direction.`);
+    seen.add(column.id);
+  }
 }
 
 export function availableName(used: Set<string>, base: string): string {
@@ -341,6 +363,9 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'select') {
     if (command.columns.length !== columns.length || new Set(command.columns).size !== columns.length || command.columns.some(id => !columns.some(col => col.id === id))) throw new Error('Column order must contain every column exactly once.');
     if (command.columns.some((id, i) => id !== columns[i].id)) columns = command.columns.map(id => columns.find(col => col.id === id)!);
+  } else if (command.kind === 'sort-rows') {
+    validateSortKeys(input, command.keys);
+    return { ...input, dynamicRows: true, rowSetKind: 'permutation' };
   } else if (command.kind === 'filter') {
     const col = columns.find(item => item.id === command.column);
     if (!col) throw new Error('Filter column not found.');
@@ -525,6 +550,15 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       rows = rows.filter(row => remaining.has(row.key));
       break;
     }
+    case 'sort-rows':
+      rows = [...rows].sort((a, b) => {
+        for (const key of command.keys) {
+          const comparison = compareCells(visibleCell(a, key.column), visibleCell(b, key.column), key.direction);
+          if (comparison) return comparison;
+        }
+        return 0;
+      });
+      break;
     case 'filter':
       rows = rows.filter(row => {
         const value = row.cells[command.column], target = command.value;

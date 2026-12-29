@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0E · Prompt 04
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Commit Sort rows as a graph operation](impl/261227_0E-draw_node_improvement/04-sort-rows.md).
+
+- The Inspector commits an ordered list of typed sort keys and directions to table lineage. Nulls sort last, ties preserve input order, and generated values stay attached to row identities in replay and downstream projection. CSV export follows committed shared-row order. Grid header sorting affects only the display.
+- Sort and filter share row-index maps across compatible generated columns. The spreadsheet reuses one evaluated result for paging within the selected world. Review fixed delayed replies blocking newer pages and unified the grid and graph comparison rules.
+- Typecheck, production build, 74 affected unit tests, and 33 affected Chrome tests passed. The local before-and-after benchmark reproduced exact replay and reduced peak backing storage from 184,320 to 92,320 bytes for a 40-row, 10,000-world sort. Median subsequent page replies fell from 72.43 to 0.61 ms for 5,000 input rows.
+- [Prompt 05](impl/261227_0E-draw_node_improvement/05-concat.md) remains pending.
+
+**Evidence** — [Stage ledger and independent review](impl/261227_0E-draw_node_improvement/STATUS.md#prompt-04-independent-review).
+
 ## v0.5 · Set 261227_0E · Prompt 03
 
 **Status** — Implemented and independently verified.

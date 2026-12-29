@@ -2,6 +2,15 @@
 
 This ledger records the approved stage plan and the evidence for each completed prompt. See the [stage plan](README.md).
 
+## Prompt 04 implementation plan (historical)
+
+1. Use CodeGraph and source inspection to trace typed grid comparison, revision commands, registry execution, world-column buffer ownership, Inspector authoring, CSV export and replay.
+2. Add a persisted stable-ID multi-key sort command with typed, null-last, stable comparisons; infer and execute the same row permutation across shared rows and every world buffer, rejecting world-varying keys.
+3. Integrate Sort rows into the operator palette and shared Inspector with Input A, ordered keys, directions, validation, Apply and Cancel; retain generator parameter editing in the Inspector and grid sorting as presentation only.
+4. Verify independent expected mixed-type order, identities, world values, invalid and cancelled authoring, downstream/export order and worker replay using focused tests and browser evidence. Run appropriate Yarn checks, record actual performance and limitations, skip bundle sizing, and leave Prompt 05 untouched.
+
+CodeGraph initially reported 86 indexed files and an up-to-date index before implementation began.
+
 ## Prompt 01 initial implementation plan (historical)
 
 1. Map the canonical project, workspace spreadsheet, validation, and snapshot/replay paths with CodeGraph and source inspection; preserve existing project compatibility.
@@ -14,8 +23,54 @@ This ledger records the approved stage plan and the evidence for each completed 
 | [01 · Project variables](01-project-variables.md) | Complete and independently verified. |
 | [02 · Generate column](02-generate-column.md) | Complete and independently verified. |
 | [03 · World preview](03-world-preview.md) | Complete and independently verified. |
-| [04 · Sort rows](04-sort-rows.md) | Pending |
+| [04 · Sort rows](04-sort-rows.md) | Complete and independently verified. |
 | [05 · Concat](05-concat.md) | Pending |
+
+## Prompt 04 completion ledger (initial implementation)
+
+- [x] **Model and export:** Sort rows is a table operator with ordered, distinct stable column IDs and directions. Typed comparisons keep nulls last in both directions and retain input order for ties. Independent unit expectations cover negative and zero numbers, leading-zero and empty text, booleans, nulls, mixed directions and ties, including the exported CSV sequence. One Apply publishes a node and revision even when order is unchanged; invalid keys publish neither.
+- [x] **Inspector and grid:** The palette opens the Inspector with Input A, ordered key controls and Apply/Cancel. The Inspector identifies the individual world-varying key as incompatible. Chrome checked invalid and cancelled drafts, a two-key mixed-direction Apply, one additional graph node, and CSV order after header sorting. The unit test checks the matching revision count. Header sorting remains a grid presentation setting. Generator parameters remain editable in the Inspector, as already specified by the operator editor addendum.
+- [x] **Replay and downstream:** A sorted table keeps the original row identities and applies the same permutation to each generated value and validity buffer. The unit test compares two worlds against their unsorted row-addressed values, an individual-world replay, the downstream numeric projection and its entity axis, and the buffer budget boundary. Chrome compared row identities and values in draft and completed worker previews. The benchmark compared all 40 rows of world 37 across batch sizes 256 and 97.
+- [x] **Verification:** CodeGraph started with 86 indexed files, guided exploration and affected-test discovery, and was synced after implementation. `yarn typecheck`, `yarn test` (83/83), `yarn build`, and `git diff --check` passed. After adding the downstream assertion, the focused generated-column unit file passed 6/6 and typecheck passed again. The Chrome suite `world-preview-0e.spec.ts generated-column-0e.spec.ts operator-inspector-0a.spec.ts grid-operations-06.spec.ts table-transforms.spec.ts` passed 19/19 in 22.6 seconds. The initial sandboxed browser attempt could not bind localhost; the permitted run succeeded. Dedicated bundle sizing was skipped.
+- [x] **Performance:** With 40 rows, one generated column, 10,000 worlds and batch size 256, the sorted browser benchmark reported 82.0 ms worker time and 184,320 peak column-buffer bytes. Selecting world 37 through verified grid rendering took 116 ms including Playwright overhead. The additional buffer is the reordered world column; the execution budget accounts for the copy. This is a single observed run, not a statistical performance characterization.
+
+World-varying sort keys are deliberately unsupported. CSV export follows the committed shared-row order; generated values remain available through world preview rather than materialized into the authoring CSV. Saved run snapshots remain session-local. Prompt 05 remains pending and was not implemented.
+
+## Prompt 04 independent review
+
+The memory follow-up shares typed row-index maps and reuses a single evaluated world for spreadsheet paging. A sort or filter composes its logical rows into the original backing offsets. This avoids copying each generated column for every world. The buffer budget and worker metrics include the shared maps.
+
+- Reused the grid comparator for committed sorting and kept indexed diagnostics for invalid and duplicate keys. Browser checks cover reopening saved keys, cancelling the edit, and sorting the grid without altering CSV order.
+- Fixed same-world paging so a delayed reply cannot hold up a newer page. The worker correlates page replies and errors by request ID. Changing the world, target, or snapshot releases the retained result. A payload error leaves the evaluated output available for neighboring pages.
+- The regression tests exercise the production worker and registry. They check shared backing buffers, composed maps, validity, projection, and one-world replay. Browser instrumentation holds an obsolete page reply while a later page renders. No test-only code was found in the production diff.
+
+### Review commands
+
+```sh
+yarn typecheck
+yarn build
+yarn node --experimental-strip-types --test tests/unit/{columnar,unified,table,table-graph,generated-column,generators,simulation,allocation-0a,calculated-column,group-by}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 \
+  world-preview-0e.spec.ts generated-column-0e.spec.ts operator-inspector-0a.spec.ts grid-operations-06.spec.ts \
+  grid-rows-06.spec.ts table-transforms.spec.ts spreadsheet.spec.ts simulation-07.spec.ts commercial-0a.spec.ts
+git diff --check
+```
+
+Typecheck, the production build, 74 affected unit tests, and 33 affected Chrome tests passed. The Chrome run completed in 37.7 seconds. Prompt 05 remains pending. Dedicated bundle sizing was outside this review.
+
+### Memory and paging measurements
+
+Re-ran the local Node worker harness against the initial copy-based sort and the reviewed implementation. Simulation medians use five measured runs per version after two warm-ups. Paging medians sample pages from five repetitions after one warm-up.
+
+| Workload | Median before → after | Peak backing buffers before → after |
+| --- | --- | --- |
+| 40 rows, 10,000 worlds, one generated column and sort | 72.16 → 67.22 ms | 184,320 → 92,320 B |
+| 2,000 rows, 1,024 worlds, four generated columns, sort and filter | 1,447.13 → 1,136.26 ms | 51,609,600 → 18,446,400 B |
+| 5,000 input rows, four generated columns, sort and filter, subsequent same-world pages | 72.43 → 0.61 ms | 504,000 → 216,000 B |
+
+Both simulations used a batch size of 256. The harness compared final batch previews to single-world replay and compared the first 10 pages of the 4,000-row filtered output, including row identities, order, values, and nulls. The first page took 72.97 → 68.04 ms. Page timings stop at the worker reply. The retained preview holds 196,000 bytes of typed backing storage between pages in this workload, plus table data and metadata. For the larger simulation, median peak process RSS was 274.0 → 165.2 MiB across three fresh processes per version.
+
+Chrome reported 76.4 ms in the worker and 92,320 bytes of peak backing buffers for the sorted 40-row, 10,000-world case. Picker input to verified rendering took 115 ms, including Playwright overhead. All 40 rows of world 37 matched between batch sizes 256 and 97.
 
 ## Prompt 01 initial pass (historical)
 

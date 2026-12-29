@@ -133,8 +133,8 @@ test('table preview worker validates the target tuple and bounds serialized page
   });
   await import('../../src/services/simulation-worker.ts');
   const context = { table: source.id, revision: root.id, target: root.nodeId, world: 2, page: 0 };
-  const send = change => {
-    worker.onmessage({ data: { kind: 'table-preview', manifest, context: { ...context, ...change } } });
+  const send = (change, options = { manifest }) => {
+    worker.onmessage({ data: { kind: 'table-preview', ...options, context: { ...context, ...change } } });
     return reply;
   };
   const first = send({});
@@ -148,4 +148,10 @@ test('table preview worker validates the target tuple and bounds serialized page
   assert.match(send({ world: 4 }).message, /outside this run/);
   assert.match(send({ page: 1 }).message, /payload limit/);
   assert.match(send({ page: 2 }).message, /outside the table output/);
+  const oversized = send({ page: 1 }, { manifest, requestId: 1 });
+  assert.match(oversized.message, /payload limit/);
+  assert.equal(oversized.requestId, 1);
+  assert.equal(oversized.retained, true);
+  assert.match(send({ world: 1 }, { requestId: 2 }).message, /session is unavailable/);
+  assert.deepEqual(send({}, { requestId: 3 }), { ...first, requestId: 3 });
 });

@@ -1,7 +1,7 @@
-import { createEffect, createMemo, createSignal, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Draft } from '../model/project.ts';
 import type { TableRevision } from '../model/table-graph.ts';
-import { makeTablePreviewManifest, tablePreviewLimits, workerTask, type SimulationManifest, type TablePreviewPage } from '../services/simulation.ts';
+import { createTablePreviewSession, makeTablePreviewManifest, tablePreviewLimits, type SimulationManifest, type TablePreviewPage } from '../services/simulation.ts';
 import Spreadsheet from './spreadsheet.tsx';
 
 export interface TablePreviewSettings {
@@ -44,32 +44,43 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
   const [state, setState] = createSignal<{ selection: ReturnType<typeof selection>; value?: TablePreviewPage; error?: string }>();
   const active = () => state()?.selection === selection() ? state() : undefined;
   const pageScope = (current: ReturnType<typeof selection>) => JSON.stringify([
-    current.manifest?.jobId ?? current.draft.revision, current.context.revision, current.context.world,
+    current.draft.project.id, current.manifest?.jobId ?? current.draft.revision, current.count,
+    current.context.table, current.context.revision, current.context.target, current.context.world,
   ]);
   const [pageTotal, setPageTotal] = createSignal<{ scope: string; rows: number }>();
   const total = () => pageTotal()?.scope === pageScope(selection()) ? pageTotal()?.rows : undefined;
+  let session: { scope: string; draft?: Draft; worker: ReturnType<typeof createTablePreviewSession> } | undefined;
+  const closeSession = () => {
+    session?.worker.close();
+    session = undefined;
+  };
+  onCleanup(closeSession);
   createEffect(selection, current => {
-    const controller = new AbortController();
+    const scope = pageScope(current);
+    const draft = current.manifest ? undefined : current.draft;
+    if (session && (session.scope !== scope || session.draft !== draft)) closeSession();
     void (async () => {
       try {
         const { context } = current;
         if (!Number.isInteger(context.world) || context.world < 0 || context.world >= current.count) {
           throw new Error(`Enter a world number from 1 to ${current.count}.`);
         }
-        const manifest = current.manifest ?? makeTablePreviewManifest(current.draft, context.table, context.revision, current.count);
-        const reply = await workerTask({ kind: 'table-preview', manifest, context }, controller.signal);
-        const received = reply.value.context;
+        if (!session) {
+          const manifest = current.manifest ?? makeTablePreviewManifest(current.draft, context.table, context.revision, current.count);
+          session = { scope, draft, worker: createTablePreviewSession(manifest) };
+        }
+        const activeSession = session;
+        const value = await activeSession.worker.page(context);
+        if (session !== activeSession || current !== selection()) return;
+        const received = value.context;
         if (received.table !== context.table || received.revision !== context.revision || received.target !== context.target ||
             received.world !== context.world || received.page !== context.page) throw new Error('The preview reply did not match the selected world.');
-        if (!controller.signal.aborted && current === selection()) {
-          setPageTotal({ scope: pageScope(current), rows: reply.value.totalRows });
-          setState({ selection: current, value: reply.value });
-        }
+        setPageTotal({ scope, rows: value.totalRows });
+        setState({ selection: current, value });
       } catch (cause) {
-        if (!controller.signal.aborted && current === selection()) setState({ selection: current, error: (cause as Error).message });
+        if ((cause as Error).name !== 'AbortError' && current === selection()) setState({ selection: current, error: (cause as Error).message });
       }
     })();
-    return () => controller.abort();
   });
   const offset = () => selection().context.page * tablePreviewLimits.rows;
   const shownRows = createMemo(() => active()?.value?.table.rows.map(row => row.key) ?? []);

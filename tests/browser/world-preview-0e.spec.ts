@@ -1,16 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
-import type { ReplayValue, TablePreviewPage, WorkerRequest } from '../../src/services/simulation';
+import type { ReplayValue, TablePreviewPage, TablePreviewPageRequest, WorkerRequest } from '../../src/services/simulation';
 
-type Probe = { pages: TablePreviewPage[]; held: (() => void)[]; aborted: number[]; batch: readonly ReplayValue[] };
+type Probe = { pages: TablePreviewPage[]; requests: { worker: number; hasManifest: boolean }[]; held: (() => void)[]; holdPage?: number; aborted: number[]; batch: readonly ReplayValue[] };
 async function observeWorker(page: Page) {
   await page.addInitScript(() => {
-    const probe: Probe = { pages: [], held: [], aborted: [], batch: [] };
+    const probe: Probe = { pages: [], requests: [], held: [], aborted: [], batch: [] };
     Object.assign(window, { tablePreviewProbe: probe });
     const BrowserWorker = window.Worker;
+    let nextWorker = 0;
     window.Worker = class extends BrowserWorker {
+      readonly id = ++nextWorker;
       world?: number;
-      postMessage(request: WorkerRequest) {
+      postMessage(request: WorkerRequest | TablePreviewPageRequest) {
         if (request.kind === 'run') {
           const receive = this.onmessage;
           this.onmessage = event => {
@@ -19,12 +21,13 @@ async function observeWorker(page: Page) {
           };
         }
         if (request.kind === 'table-preview') {
+          probe.requests.push({ worker: this.id, hasManifest: !!request.manifest });
           this.world = request.context.world;
           const receive = this.onmessage;
           this.onmessage = event => {
             if (event.data.kind === 'table-preview') {
               probe.pages.push(event.data.value);
-              if (request.context.world === 1) {
+              if (request.context.world === 1 || request.context.page === probe.holdPage) {
                 probe.held.push(() => receive?.call(this, event));
                 return;
               }
@@ -79,6 +82,54 @@ async function run(page: Page, count: number, batch: number) {
   await expect(page.getByText('Simulation complete.')).toBeVisible();
 }
 
+test('sort rows authors a stable revision and replays generated values in committed order', async ({ page }) => {
+  await setup(page, 3, index => ['02', '2', '02'][index]);
+  await generate(page);
+  const nodes = graph(page).locator('.lineage-node');
+  await expect(nodes).toHaveCount(2);
+  await open(page);
+  await expect(preview(page).getByRole('status')).toContainText('Rows 1–3 of 3');
+  const original = await latest(page);
+  await preview(page).getByRole('button', { name: 'Return to table' }).click();
+  await page.getByRole('button', { name: 'Add sort rows', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Table operator settings' });
+  await expect(inspector.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await inspector.getByLabel('Sort key 1').selectOption({ label: 'Draw' });
+  await expect(inspector.getByRole('alert')).toContainText('Sort key 1');
+  await expect(inspector.getByRole('alert')).toContainText('varies across worlds');
+  await inspector.getByRole('button', { name: 'Cancel' }).click();
+  await expect(nodes).toHaveCount(2);
+  await page.getByRole('button', { name: 'Add sort rows', exact: true }).click();
+  await inspector.getByLabel('Sort key 1').selectOption({ label: 'Note' });
+  await inspector.getByLabel('Direction 1').selectOption('descending');
+  await inspector.getByRole('button', { name: 'Add sort key' }).click();
+  await inspector.getByLabel('Sort key 2').selectOption({ label: 'Employee' });
+  await inspector.getByRole('button', { name: 'Apply' }).click();
+  await expect(nodes).toHaveCount(3);
+  await inspector.getByRole('button', { name: 'Edit settings' }).click();
+  await expect(inspector.getByLabel('Input A').locator('option:checked')).toHaveText(/Draw.*Revision 2/);
+  await expect(inspector.getByLabel('Sort key 1').locator('option:checked')).toHaveText('Note');
+  await expect(inspector.getByLabel('Direction 1')).toHaveValue('descending');
+  await inspector.getByRole('button', { name: 'Cancel' }).click();
+  await expect(nodes).toHaveCount(3);
+  await open(page);
+  await expect(preview(page).getByRole('status')).toContainText('Rows 1–3 of 3');
+  const sorted = await latest(page);
+  expect(sorted.table.rows.map(row => row.key)).toEqual([original.table.rows[1].key, original.table.rows[0].key, original.table.rows[2].key]);
+  expect(sorted.table.rows).toEqual([original.table.rows[1], original.table.rows[0], original.table.rows[2]]);
+  await run(page, 3, 2);
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await expect(preview(page)).toContainText('Completed run');
+  await expect.poll(async () => (await latest(page)).table.rows).toEqual(sorted.table.rows);
+  await preview(page).getByRole('button', { name: 'Return to table' }).click();
+  await page.getByRole('button', { name: 'Sort Employee', exact: true }).click();
+  await expect(cell(page.getByRole('treegrid', { name: 'Materialized table' }), 0, 0)).toHaveText('E0');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const csv = Buffer.concat(await (await (await download).createReadStream()).toArray()).toString();
+  expect(csv.split('\r\n').slice(1, 4).map(row => row.split(',')[0])).toEqual(['"E1"', '"E0"', '"E2"']);
+});
+
 test('draft and completed pages preserve full-table rows, identity, and validity across batches', async ({ page }) => {
   await setup(page, 205);
   await generate(page);
@@ -99,6 +150,13 @@ test('draft and completed pages preserve full-table rows, identity, and validity
   await expect(preview(page).getByRole('status')).toContainText('Rows 201–205 of 205');
   await expect(cell(grid(page), 0, 4)).toHaveText('E204');
   await expect(preview(page).getByRole('button', { name: 'Next page' })).toBeDisabled();
+  const requests = await page.evaluate(() =>
+    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.requests.slice(-3));
+  expect(requests).toEqual([
+    { worker: requests[0].worker, hasManifest: true },
+    { worker: requests[0].worker, hasManifest: false },
+    { worker: requests[0].worker, hasManifest: false },
+  ]);
   await preview(page).getByRole('button', { name: 'Return to table' }).click();
   await expect(page.getByRole('button', { name: 'Preview world', exact: true })).toBeFocused();
   await graph(page).getByRole('button', { name: /Source revision 1/ }).click();
@@ -188,12 +246,17 @@ test('a variable edit switches to the draft and the captured table still replays
   await expect(cell(grid(page), 1, 0)).toHaveText('');
 });
 
-test('generated-table benchmark measures picker to rendered world', async ({ page }) => {
+test('sorted generated-table benchmark measures picker to rendered world', async ({ page }) => {
   await setup(page, 40);
   await generate(page);
+  await page.getByRole('button', { name: 'Add sort rows', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Table operator settings' });
+  await inspector.getByLabel('Sort key 1').selectOption({ label: 'Employee' });
+  await inspector.getByLabel('Direction 1').selectOption('descending');
+  await inspector.getByRole('button', { name: 'Apply' }).click();
   await run(page, 10000, 256);
   const metric = await page.getByText(/^10000 worlds ·/).textContent();
-  expect(metric).toContain('92160 bytes');
+  expect(metric).toContain('92320 bytes');
   await page.getByRole('button', { name: 'View table', exact: true }).click();
   await open(page);
   await expect(preview(page).getByRole('status')).toContainText('Rows 1–40 of 40');
@@ -237,6 +300,24 @@ test('an oversized page leaves the other pages reachable', async ({ page }) => {
   await preview(page).getByRole('button', { name: 'Next page' }).click();
   await expect(preview(page).getByRole('status')).toContainText('Rows 201–201 of 201');
   await expect(cell(grid(page), 0, 0)).toHaveText('E200');
+});
+
+test('a delayed page reply cannot block or replace a newer page in the same worker', async ({ page }) => {
+  await setup(page, 205);
+  await open(page);
+  await expect(preview(page).getByRole('status')).toContainText('Rows 1–100 of 205');
+  await page.evaluate(() => { (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.holdPage = 1; });
+  const next = preview(page).getByRole('button', { name: 'Next page' });
+  await next.click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.held.length)).toBe(1);
+  await next.click();
+  await expect(preview(page).getByRole('status')).toContainText('Rows 201–205 of 205');
+  await page.evaluate(() => (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.held[0]());
+  await expect(cell(grid(page), 0, 0)).toHaveText('E200');
+  const requests = await page.evaluate(() => (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.requests);
+  expect(requests.map(request => request.hasManifest)).toEqual([true, false, false]);
+  expect(new Set(requests.map(request => request.worker)).size).toBe(1);
 });
 
 test('reloading the same sample clears the captured table from the replaced project', async ({ page }) => {

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { executeUnified, planUnified } from '../../src/core/unified.ts';
+import { columnOffset, worldView } from '../../src/core/columnar.ts';
 import { commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph, tableExecutionSources } from '../../src/model/table-graph.ts';
 import { makeManifest } from '../../src/services/simulation.ts';
+import { applyTableCommand, exportCsv } from '../../src/model/table.ts';
 
 const table = {
   id: 'roster', label: 'Roster', columns: [
@@ -44,7 +46,51 @@ function run(manifest, worlds, target, extra = [], limits) {
   const plan = extra.length ? planUnified([...compiled.plan.nodes, ...extra]) : compiled.plan;
   return executeUnified(plan, tableExecutionSources(compiled), limits);
 }
-const draws = (run, node, column = 'draw') => [...run.outputs.get(node).worldColumns.get(column).values];
+function columnValues(column) {
+  const rows = column.schema.entity.keys.length;
+  return column.schema.world.keys.flatMap((_, world) => Array.from({ length: rows }, (_, row) => {
+    const index = columnOffset(column, world, row);
+    return column.validity[index] ? column.values[index] : null;
+  }));
+}
+const draws = (run, node, column = 'draw') => columnValues(run.outputs.get(node).worldColumns.get(column));
+
+test('sort commits stable typed order, rejects world keys and replays world buffers by row', () => {
+  const mixed = { id: 'mixed', label: 'Mixed', columns: [
+    { id: 'n', label: 'Number', type: 'ratio' }, { id: 't', label: 'Text', type: 'text' }, { id: 'b', label: 'Bool', type: 'boolean' },
+  ], rows: [
+    { key: 'a', cells: { n: 0, t: '02', b: false } }, { key: 'b', cells: { n: -1, t: '', b: true } },
+    { key: 'c', cells: { n: 0, t: '2', b: false } }, { key: 'd', cells: { n: null, t: 'x', b: true } },
+    { key: 'e', cells: { n: 0, t: '02', b: true } }, { key: 'f', cells: { n: 0, t: '02', b: true } },
+  ] };
+  const command = { kind: 'sort-rows', keys: [{ column: 'n', direction: 'ascending' }, { column: 't', direction: 'descending' }, { column: 'b', direction: 'descending' }] };
+  const sorted = applyTableCommand(mixed, command);
+  assert.deepEqual(sorted.rows.map(row => row.key), ['b', 'c', 'e', 'f', 'a', 'd']);
+  assert.deepEqual(exportCsv(sorted).trim().split('\r\n').slice(1), ['-1,"",true', '0,"2",false', '0,"02",true', '0,"02",true', '0,"02",false', ',"x",true']);
+  assert.deepEqual(applyTableCommand(mixed, { kind: 'sort-rows', keys: [{ column: 'n', direction: 'descending' }] }).rows.map(row => row.key), ['a', 'c', 'e', 'f', 'b', 'd']);
+  const { apply, capture, current } = fixture(undefined, [{ ...volatility, value: 0.4 }]);
+  apply(recipe, 'generate');
+  const before = current();
+  assert.throws(() => apply({ kind: 'sort-rows', keys: [{ column: 'draw', direction: 'ascending' }] }), /Sort key 1.*varies/);
+  assert.equal(current(), before);
+  const old = capture();
+  const result = apply({ kind: 'sort-rows', keys: [{ column: 'expectation', direction: 'descending' }] }, 'sort');
+  assert.deepEqual(result.table.rows.map(row => row.key), ['B', 'A']);
+  assert.equal(current().project.tableGraph.nodes.length, before.project.tableGraph.nodes.length + 1);
+  assert.equal(current().project.tableGraph.revisions.length, before.project.tableGraph.revisions.length + 1);
+  const sortedManifest = capture(), worlds = ['world:0', 'world:1'];
+  const original = draws(run(old, worlds, 'generate'), 'generate');
+  const replay = run(sortedManifest, worlds, 'sort');
+  assert.deepEqual(replay.diagnostics, []);
+  assert.deepEqual(draws(replay, 'sort'), [original[1], original[0], original[3], original[2]]);
+  const downstream = run(sortedManifest, worlds, 'sort', [{ id: 'projection', operator: 'table.column', inputs: ['sort'], params: { column: 'draw' } }]);
+  assert.deepEqual(downstream.diagnostics, []);
+  assert.deepEqual(downstream.outputs.get('projection').column.schema.entity.keys, ['B', 'A']);
+  assert.deepEqual(columnValues(downstream.outputs.get('projection').column), [original[1], original[0], original[3], original[2]]);
+  assert.deepEqual(draws(run(sortedManifest, ['world:1'], 'sort'), 'sort'), [original[3], original[2]]);
+  assert.deepEqual(run(sortedManifest, worlds, 'sort', [], { columnBytes: 44, tableRows: 10 }).diagnostics, []);
+  assert.match(run(sortedManifest, worlds, 'sort', [], { columnBytes: 43, tableRows: 10 }).diagnostics[0].message, /budget/);
+});
 
 test('generate uses captured variables, row values and upstream world buffers, and projects into arithmetic', () => {
   const { apply, capture } = fixture();
@@ -99,8 +145,8 @@ test('invalid recipes fail atomically and filter forwards only matching world co
   apply({ kind: 'filter', column: 'expectation', operator: 'lt', value: 1 }, 'filter');
   const worlds = ['world:0', 'world:1'];
   const filtered = capture();
-  assert.deepEqual(draws(run(filtered, worlds, 'filter', [], { columnBytes: 54, tableRows: 10 }), 'filter'), [0.8, 0.8]);
-  assert.match(run(filtered, worlds, 'filter', [], { columnBytes: 53, tableRows: 10 }).diagnostics[0].message, /budget/);
+  assert.deepEqual(draws(run(filtered, worlds, 'filter', [], { columnBytes: 40, tableRows: 10 }), 'filter'), [0.8, 0.8]);
+  assert.match(run(filtered, worlds, 'filter', [], { columnBytes: 39, tableRows: 10 }).diagnostics[0].message, /budget/);
   apply({ kind: 'edit-cells', edits: [{ rowId: 'A', columnId: 'expectation', value: '0.9' }] }, 'edit');
   const result = run(capture(), worlds, 'edit');
   assert.equal(result.outputs.get('edit').table.rows[0].cells.expectation, 0.9);
@@ -138,4 +184,38 @@ test('a downstream parameter reads the upstream value for its specific row and w
   assert.notDeepEqual(upstream.slice(0, 2), upstream.slice(2, 4));
   assert.deepEqual(draws(batch, 'derived', 'derived'), upstream);
   assert.deepEqual(draws(run(manifest, ['world:1'], 'derived'), 'derived', 'derived'), upstream.slice(2, 4));
+});
+
+test('reordered columns share backing storage and maps across chained row changes', () => {
+  const { apply, capture } = fixture(table.rows, [{ ...volatility, value: 0.3 }]);
+  apply(recipe, 'generate');
+  apply({ ...recipe, id: 'other', label: 'Other' }, 'other');
+  apply({ kind: 'sort-rows', keys: [{ column: 'expectation', direction: 'descending' }] }, 'sort');
+  apply({ ...recipe, id: 'derived', label: 'Derived',
+    distribution: { kind: 'fixed', parameters: { value: 0 } },
+    bindings: [{ kind: 'column', path: [], field: 'value', column: 'draw' }],
+  }, 'derived');
+  apply({ kind: 'filter', column: 'expectation', operator: 'lt', value: 1 }, 'filter');
+  const worlds = ['world:0', 'world:1', 'world:2'];
+  const result = run(capture(), worlds, 'filter', [
+    { id: 'p', operator: 'table.column', inputs: ['filter'], params: { column: 'draw' } },
+    { id: 'two', operator: 'constant', inputs: [], params: { constant: { value: 2, unit: 'ratio' } } },
+    { id: 'scale', operator: 'multiply', inputs: ['p', 'two'] },
+  ]);
+  assert.deepEqual(result.diagnostics, []);
+  const original = result.outputs.get('generate').worldColumns.get('draw');
+  const filtered = result.outputs.get('filter').worldColumns;
+  const draw = filtered.get('draw'), derived = filtered.get('derived');
+  assert.equal(draw.values, original.values);
+  assert.equal(draw.validity, original.validity);
+  assert.equal(draw.rows, filtered.get('other').rows);
+  assert.deepEqual([...draw.rows.indices], [0]);
+  assert.deepEqual([...derived.rows.indices], [1]);
+  const expected = columnValues(original).filter((_, index) => index % 2 === 0);
+  assert.deepEqual(columnValues(draw), expected);
+  assert.deepEqual(columnValues(derived), expected);
+  assert.deepEqual(columnValues(result.outputs.get('scale').column), expected.map(value => value * 2));
+  const viewed = worldView(draw, 'world:1');
+  assert.equal(viewed.values.buffer, original.values.buffer);
+  assert.deepEqual(columnValues(viewed), [expected[1]]);
 });

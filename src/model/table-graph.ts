@@ -451,7 +451,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     throw new Error('Duplicate graph identity.');
   }
   // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
-  const stored: TableCommand = command.kind === 'generate-column' ? structuredClone(command) : command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
+  const stored: TableCommand = command.kind === 'generate-column' || command.kind === 'sort-rows' ? structuredClone(command) : command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
     : command.kind === 'remove-row' && 'rowIds' in command && Array.isArray(command.rowIds)
     ? { ...command, rowIds: [...command.rowIds] }
     : command.kind === 'edit-cells' ? { ...command, edits: command.edits.map(edit => ({ ...edit })) }
@@ -485,7 +485,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
   const table = output.table;
   const revision = snapshot(table, revisionId, nodeId, input);
-  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'group-by' && stored.kind !== 'join'
+  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'sort-rows' && stored.kind !== 'group-by' && stored.kind !== 'join'
       && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)
       && table.rows.every((row, index) => equalArray(row.generatedCells ?? [], input.table.rows[index].generatedCells ?? []))) return draft;
   const label = options?.label ?? (input !== selected ? previousNode?.label : undefined);

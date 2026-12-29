@@ -3,11 +3,12 @@ import type { JSX } from '@solidjs/web';
 import type { ColumnId, InputTable } from '../model/project.ts';
 import type { TableRevision } from '../model/table-graph.ts';
 import { joinTables } from '../model/table-join.ts';
-import { isInternalColumn, resizeColumnSelection, validateResizeSize, visibleCell, visibleColumns, type JoinCommand, type JoinRule, type ResizeCommand } from '../model/table.ts';
+import { isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
-type Command = ResizeCommand | JoinCommand;
+type SortCommand = Extract<TableCommand, { kind: 'sort-rows' }>;
+type Command = ResizeCommand | JoinCommand | SortCommand;
 export type TableTransformSettings = {
   key: string;
   kind: Command['kind'];
@@ -19,7 +20,7 @@ export type TableTransformSettings = {
   cancel: () => void;
 };
 
-const title = (kind: Command['kind']) => kind === 'resize' ? 'Resize Table' : 'Join Tables';
+const title = (kind: Command['kind']) => kind === 'resize' ? 'Resize Table' : kind === 'join' ? 'Join Tables' : 'Sort rows';
 const blankRule = { left: '' as ColumnId, right: '' as ColumnId };
 const labelFor = (props: TableTransformSettings, id?: string) => props.options.find(item => item.revision.id === id)?.label;
 const count = (size: number, singular: string, plural = `${singular}s`) => `${size} ${size === 1 ? singular : plural}`;
@@ -27,6 +28,36 @@ const count = (size: number, singular: string, plural = `${singular}s`) => `${si
 function resizeWidth(input: InputTable | undefined, command: ResizeCommand): number {
   if (!input || command.visibleOnly) return command.columns;
   return command.columns - resizeColumnSelection(input, command).filter(column => isInternalColumn(input, column)).length;
+}
+
+function SortEditor(props: TableTransformSettings & { close: () => void }) {
+  const [input, setInput] = createSignal(() => props.inputA);
+  const [keys, setKeys] = createSignal<SortCommand['keys']>(() => props.command?.kind === 'sort-rows' ? props.command.keys : [{ column: '' as ColumnId, direction: 'ascending' as const }]);
+  const [message, setMessage] = createSignal('');
+  const table = () => props.options.find(option => option.revision.id === input())?.revision.table;
+  const issue = createMemo(() => {
+    const source = table();
+    if (!source) return 'Select Input A.';
+    try { validateSortKeys(source, keys()); return ''; }
+    catch (cause) { return cause instanceof Error ? cause.message : 'Invalid sort keys.'; }
+  });
+  const change = (index: number, update: Partial<SortCommand['keys'][number]>) => setKeys(current => current.map((key, i) => i === index ? { ...key, ...update } : key));
+  return <section class="transform-inspector" aria-label="Table operator settings"><form onSubmit={event => {
+    event.preventDefault();
+    if (issue()) return;
+    try { props.save({ kind: 'sort-rows', keys: keys() }, input(), ''); if (props.command) props.close(); }
+    catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to apply sort.'); }
+  }}>
+    <OperatorInspectorHeader title="Sort rows" cancel={props.close} submit disabled={!!issue()} />
+    <div class="group-inspector transform-fields">
+      <label>Input A <select value={input()} onChange={event => setInput(event.currentTarget.value)}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+      <fieldset><legend>Sort keys</legend><For each={keys().map((_, index) => index)}>{index => <div class="transform-rule">
+        <label>Sort key {index + 1}<select value={keys()[index].column} onChange={event => change(index, { column: event.currentTarget.value as ColumnId })}><option value="">Choose a column</option><For each={table() ? visibleColumns(table()!) : []}>{column => <option value={column.id}>{column.label}</option>}</For></select></label>
+        <label>Direction {index + 1}<select value={keys()[index].direction} onChange={event => change(index, { direction: event.currentTarget.value as 'ascending' | 'descending' })}><option value="ascending">Ascending</option><option value="descending">Descending</option></select></label>
+        <Show when={keys().length > 1}><button type="button" onClick={() => setKeys(current => current.filter((_, i) => i !== index))}>Remove sort key {index + 1}</button></Show>
+      </div>}</For><button type="button" onClick={() => setKeys(current => [...current, { column: '' as ColumnId, direction: 'ascending' }])}>Add sort key</button></fieldset>
+      <Show when={issue()}><p role="alert">{issue()}</p></Show><Show when={message()}><p role="alert">{message()}</p></Show>
+    </div></form></section>;
 }
 
 function TransformEditor(props: TableTransformSettings & { close: () => void }) {
@@ -234,6 +265,8 @@ export default function TableTransformInspector(props: TableTransformSettings & 
       <button type="button" onClick={() => setEditing(true)}>Edit settings</button>
     </section>
   </>}>
-    <TransformEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />
+    <Show when={props.kind === 'sort-rows'} fallback={<TransformEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />}>
+      <SortEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />
+    </Show>
   </Show>;
 }

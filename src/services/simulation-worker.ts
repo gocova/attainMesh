@@ -1,22 +1,27 @@
 import { executeUnified, outputColumns, type UnifiedValue } from '../core/unified.ts';
+import { columnOffset } from '../core/columnar.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { visibleCell, visibleColumns } from '../model/table.ts';
 import type { Cell, ColumnId, NodeId } from '../model/project.ts';
 import { planProjectExecution, tableExecutionSources } from '../model/table-graph.ts';
-import { executionVersion, simulationLimits, tablePreviewLimits, type TablePreviewContext, type TablePreviewPage, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
+import { executionVersion, simulationLimits, tablePreviewLimits, type TablePreviewContext, type TablePreviewPage, type TablePreviewPageRequest, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
 
 function preview(node: NodeId, output: UnifiedValue, worldIndex: number): ReplayValue {
   const column = output.kind === 'column' ? output.column : [...outputColumns(output)].at(-1);
   if (!column && output.kind === 'table') return { node, kind: 'table', rows: output.table.rows.length };
   if (!column) throw new Error('Missing numeric output.');
   const rows = column.schema.entity?.keys.length ?? 1;
-  const start = column.schema.world ? worldIndex * rows : 0;
-  const values = Array.from({ length: Math.min(rows, simulationLimits.previewRows) },
-    (_, index) => column.validity[start + index] ? column.values[start + index] : null);
+  const values = Array.from({ length: Math.min(rows, simulationLimits.previewRows) }, (_, index) => {
+    const offset = columnOffset(column, worldIndex, index);
+    return column.validity[offset] ? column.values[offset] : null;
+  });
   return { node, kind: 'column', rows, values };
 }
 
 function tablePage(context: TablePreviewContext, output: UnifiedValue): TablePreviewPage {
+  if (!Number.isSafeInteger(context.page) || context.page < 0 || context.page >= Math.ceil(simulationLimits.tableRows / tablePreviewLimits.rows)) {
+    throw new Error('This table revision or page is unavailable in the snapshot.');
+  }
   if (output.kind !== 'table') throw new Error('This node has no table output.');
   const { table } = output;
   const columns = visibleColumns(table);
@@ -40,7 +45,8 @@ function tablePage(context: TablePreviewContext, output: UnifiedValue): TablePre
     bytes += encoder.encode(JSON.stringify({ key: source.key, cells: {} })).length + Number(index > start);
     for (const [columnIndex, column] of columns.entries()) {
       const buffer = output.worldColumns?.get(column.id);
-      const cell = buffer ? (buffer.validity[index] ? buffer.values[index] : null) : visibleCell(source, column.id) ?? null;
+      const offset = buffer ? columnOffset(buffer, 0, index) : 0;
+      const cell = buffer ? (buffer.validity[offset] ? buffer.values[offset] : null) : visibleCell(source, column.id) ?? null;
       if (typeof cell === 'string' && cell.length > tablePreviewLimits.bytes - bytes) throw tooLarge();
       bytes += encoder.encode(JSON.stringify(column.id)).length + encoder.encode(JSON.stringify(cell)).length + 1 + Number(columnIndex > 0);
       if (bytes > tablePreviewLimits.bytes) throw tooLarge();
@@ -53,10 +59,22 @@ function tablePage(context: TablePreviewContext, output: UnifiedValue): TablePre
 }
 
 const send = (message: WorkerReply) => self.postMessage(message);
-self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+let retained: { context: TablePreviewContext; output: UnifiedValue } | undefined;
+self.onmessage = (event: MessageEvent<WorkerRequest | TablePreviewPageRequest>) => {
+  const request = event.data;
+  const requestId = request.kind === 'table-preview' ? request.requestId : undefined;
   try {
-    const request = event.data;
     const manifest = request.manifest;
+    if (!manifest) {
+      const { context } = request;
+      if (!retained || context.table !== retained.context.table || context.revision !== retained.context.revision ||
+          context.target !== retained.context.target || context.world !== retained.context.world) {
+        throw new Error('This world preview session is unavailable.');
+      }
+      send({ kind: 'table-preview', value: tablePage(context, retained.output), requestId });
+      return;
+    }
+    retained = undefined;
     if (manifest.executionVersion !== executionVersion || manifest.streamVersion !== streamVersion ||
         manifest.keyEncodingVersion !== keyEncodingVersion) throw new Error('Unsupported simulation version.');
     validateSimulationBounds(manifest.count, manifest.batchSize);
@@ -89,8 +107,10 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (replay) {
         const output = result.outputs.get(replay.target);
         if (!output) throw new Error('The selected node has no output in this run.');
-        if (context) send({ kind: 'table-preview', value: tablePage(context, output) });
-        else send({ kind: 'replay', value: preview(replay.target, output, 0) });
+        if (request.kind === 'table-preview') {
+          if (requestId !== undefined) retained = { context: request.context, output };
+          send({ kind: 'table-preview', value: tablePage(request.context, output), requestId });
+        } else send({ kind: 'replay', value: preview(replay.target, output, 0) });
         return;
       }
 
@@ -103,7 +123,9 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       }
       for (const [node, output] of result.outputs) {
         for (const column of outputColumns(output)) {
-          for (const { buffer } of [column.values, column.validity]) {
+          for (const view of [column.values, column.validity, column.rows?.indices]) {
+            if (!view) continue;
+            const { buffer } = view;
             if (countedBuffers.has(buffer)) continue;
             countedBuffers.add(buffer);
             bytes += buffer.byteLength;
@@ -118,6 +140,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     }
     send({ kind: 'complete', elapsed: performance.now() - start, peakBytes, lastWorld });
   } catch (cause) {
-    send({ kind: 'error', message: cause instanceof Error ? cause.message : 'Simulation failed.' });
+    send({ kind: 'error', message: cause instanceof Error ? cause.message : 'Simulation failed.',
+      ...(requestId !== undefined && { requestId, retained: retained !== undefined }) });
   }
 };

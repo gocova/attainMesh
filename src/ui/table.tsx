@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, lazy, Show, Loading } from
 import type { ColumnId, Draft, InputTable, NodeId, RowKey, TableId, ValueType } from '../model/project.ts';
 import { executeUnified, planUnified, schemaForTable } from '../core/unified.ts';
 import {
-  exportCsv, groupKeyLabel, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
+  compareCells, exportCsv, groupKeyLabel, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import { isSourceEditLineage, type TableRevision } from '../model/table-graph.ts';
@@ -83,12 +83,8 @@ function EditableTable(props: {
     const ids = props.table.rows.map(row => row.key);
     const selected = sort();
     if (!selected) return ids;
-    return ids.sort((a, b) => {
-      const left = visibleCell(rows().get(a)!, selected.column), right = visibleCell(rows().get(b)!, selected.column);
-      if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
-      const result = left < right ? -1 : left > right ? 1 : 0;
-      return selected.direction === 'ascending' ? result : -result;
-    });
+    return ids.sort((a, b) => compareCells(visibleCell(rows().get(a)!, selected.column),
+      visibleCell(rows().get(b)!, selected.column), selected.direction));
   });
   createEffect(() => ({ revision: props.revision, table: props.table }), current => {
     if (previousRevision !== undefined && previousRevision !== current.revision) {

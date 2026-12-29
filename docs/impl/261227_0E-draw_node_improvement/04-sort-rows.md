@@ -27,3 +27,11 @@ The first release accepts sort keys whose values are shared across worlds. Apply
 ## Completion report
 
 Record the model, replay, grid, and export evidence in [STATUS.md](STATUS.md).
+
+## Implementation handoff
+
+Sort rows persists an ordered list of column IDs and directions. The Inspector owns Input A and the sort keys. Applying changed settings to a saved sort creates a branch from the chosen input. Committed sort and grid header sorting use the same comparison rules. Grid header actions affect display order only.
+
+Sort and filter share row-index maps across generated columns with the same backing layout. Numeric projections preserve the logical row and world axes, and downstream operators read values from the mapped rows. CSV export follows the committed shared-row order. Generated values are available in world preview.
+
+Page requests for the same selection reuse one evaluated worker result. A newer page can render while an obsolete reply is still in flight. See the [independent review](STATUS.md#prompt-04-independent-review) for verification and memory measurements.

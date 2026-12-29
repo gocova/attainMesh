@@ -37,13 +37,15 @@ export interface ReplayValue {
   readonly rows: number;
   readonly values?: readonly (number | null)[];
 }
-export type WorkerRequest = { readonly kind: 'table-preview'; readonly manifest: SimulationManifest; readonly context: TablePreviewContext } | { readonly kind: 'run'; readonly manifest: SimulationManifest } |
+type TablePreviewRequest = { readonly kind: 'table-preview'; readonly manifest: SimulationManifest; readonly context: TablePreviewContext; readonly requestId?: number };
+export type WorkerRequest = TablePreviewRequest | { readonly kind: 'run'; readonly manifest: SimulationManifest } |
   { readonly kind: 'replay'; readonly manifest: SimulationManifest; readonly world: number; readonly target: NodeId };
+export type TablePreviewPageRequest = { readonly kind: 'table-preview'; readonly context: TablePreviewContext; readonly requestId: number; readonly manifest?: undefined };
 export type WorkerReply = { readonly kind: 'progress'; readonly completed: number } |
   { readonly kind: 'complete'; readonly elapsed: number; readonly peakBytes: number; readonly lastWorld: readonly ReplayValue[] } |
   { readonly kind: 'replay'; readonly value: ReplayValue } |
-  { readonly kind: 'table-preview'; readonly value: TablePreviewPage } |
-  { readonly kind: 'error'; readonly message: string };
+  { readonly kind: 'table-preview'; readonly value: TablePreviewPage; readonly requestId?: number } |
+  { readonly kind: 'error'; readonly message: string; readonly requestId?: number; readonly retained?: boolean };
 
 export function validateSimulationBounds(count: number, batchSize: number) {
   if (!Number.isInteger(count) || count < 1 || count > 100000 || !Number.isInteger(batchSize) || batchSize < 1 || batchSize > 1024) {
@@ -120,4 +122,68 @@ export function workerTask<Request extends WorkerRequest>(request: Request, sign
     try { worker.postMessage(request); }
     catch (cause) { finish(); reject(cause); }
   });
+}
+
+/** One worker and one evaluated world for the lifetime of a preview selection. */
+export function createTablePreviewSession(manifest: SimulationManifest) {
+  let worker: Worker | undefined;
+  let sentManifest = false;
+  let closed = false;
+  let latestId = 0;
+  let rejectActive: ((error: Error) => void) | undefined;
+  const stop = () => {
+    if (worker) {
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      worker.terminate();
+    }
+    worker = undefined;
+    sentManifest = false;
+  };
+  const cancelled = () => new DOMException('Cancelled', 'AbortError');
+
+  return {
+    page(context: TablePreviewContext): Promise<TablePreviewPage> {
+      return new Promise<TablePreviewPage>((resolve, reject) => {
+        if (closed) { reject(cancelled()); return; }
+        const active = worker ??= new Worker(new URL('./simulation-worker.ts', import.meta.url), { type: 'module' });
+        const requestId = ++latestId;
+        rejectActive?.(cancelled());
+        rejectActive = reject;
+        const fail = (cause: unknown) => {
+          if (worker !== active || requestId !== latestId) return;
+          rejectActive = undefined;
+          stop();
+          reject(cause);
+        };
+        active.onerror = event => fail(new Error(event.message || 'Worker failed.'));
+        active.onmessageerror = () => fail(new Error('Unable to read the simulation worker reply.'));
+        active.onmessage = (event: MessageEvent<WorkerReply>) => {
+          if (worker !== active || requestId !== latestId || (event.data.kind !== 'table-preview' && event.data.kind !== 'error') ||
+              event.data.requestId !== requestId) return;
+          rejectActive = undefined;
+          if (event.data.kind === 'table-preview') {
+            resolve(event.data.value);
+          } else {
+            if (!event.data.retained) stop();
+            reject(new Error(event.data.message));
+          }
+        };
+        // Worker messages are ordered, so subsequent requests can reference the first world immediately.
+        const request: TablePreviewRequest | TablePreviewPageRequest = sentManifest
+          ? { kind: 'table-preview', context, requestId }
+          : { kind: 'table-preview', manifest, context, requestId };
+        try {
+          active.postMessage(request);
+          sentManifest = true;
+        }
+        catch (cause) { fail(cause); }
+      });
+    },
+    close() {
+      closed = true;
+      stop();
+      rejectActive?.(cancelled());
+      rejectActive = undefined;
+    },
+  };
 }

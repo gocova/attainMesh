@@ -21,6 +21,8 @@ interface ColumnBuffers {
 
 export interface ColumnView extends ColumnBuffers {
   readonly schema: ColumnSchema;
+  /** Logical rows mapped to offsets within each physical world. */
+  readonly rows?: { readonly indices: Uint32Array; readonly stride: number };
   /** Published arrays are borrowed for reading, regardless of their origin. */
   readonly ownership: 'inherited' | 'produced';
 }
@@ -71,6 +73,11 @@ function sameAxis(a?: Axis, b?: Axis): boolean {
 
 const width = (schema: ColumnSchema) => schema.entity?.keys.length ?? 1;
 const size = (schema: ColumnSchema) => width(schema) * (schema.world?.keys.length ?? 1);
+const storageWidth = (column: ColumnView) => column.rows?.stride ?? width(column.schema);
+export function columnOffset(column: ColumnView, world: number, entity: number): number {
+  const row = column.schema.entity ? entity : 0;
+  return (column.schema.world ? world * storageWidth(column) : 0) + (column.rows?.indices[row] ?? row);
+}
 const numeric = { type: 'number', storage: 'float64' } as const;
 const hasSourceName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0;
 
@@ -170,14 +177,15 @@ function arithmetic(kind: 'add' | 'subtract' | 'multiply' | 'divide' | 'max' | '
       const { values, validity } = context.allocate(schema);
       const worlds = schema.world?.keys.length ?? 1;
       const entities = width(schema);
-      const aWorldStride = a.schema.world ? width(a.schema) : 0;
-      const bWorldStride = b.schema.world ? width(b.schema) : 0;
+      const aWorldStride = a.schema.world ? storageWidth(a) : 0;
+      const bWorldStride = b.schema.world ? storageWidth(b) : 0;
+      const aRows = a.rows?.indices, bRows = b.rows?.indices;
       const aEntityStride = a.schema.entity ? 1 : 0;
       const bEntityStride = b.schema.entity ? 1 : 0;
       for (let w = 0; w < worlds; w++) {
         for (let e = 0; e < entities; e++) {
-          const ai = w * aWorldStride + e * aEntityStride;
-          const bi = w * bWorldStride + e * bEntityStride;
+          const ai = w * aWorldStride + (aRows ? aRows[e] : e * aEntityStride);
+          const bi = w * bWorldStride + (bRows ? bRows[e] : e * bEntityStride);
           if (a.validity[ai] !== 1 || b.validity[bi] !== 1) continue;
           if (kind === 'divide' && b.values[bi] === 0) continue;
           let value: number;
@@ -226,16 +234,14 @@ const select: Operator = {
   execute(_node, inputs, schema, context) {
     const { values, validity } = context.allocate(schema);
     const entities = width(schema), worlds = schema.world?.keys.length ?? 1;
-    const index = (column: ColumnView, world: number, entity: number) =>
-      (column.schema.world ? world * width(column.schema) : 0) + (column.schema.entity ? entity : 0);
     for (let world = 0; world < worlds; world++) {
       for (let entity = 0; entity < entities; entity++) {
-        const conditionIndex = index(inputs[0], world, entity);
+        const conditionIndex = columnOffset(inputs[0], world, entity);
         if (!inputs[0].validity[conditionIndex]) continue;
         const condition = inputs[0].values[conditionIndex];
         if (condition !== 0 && condition !== 1) throw new Error('Select condition must be 0 or 1.');
         const branch = inputs[condition === 1 ? 1 : 2];
-        const branchIndex = index(branch, world, entity);
+        const branchIndex = columnOffset(branch, world, entity);
         if (!branch.validity[branchIndex]) continue;
         const outputIndex = world * entities + entity;
         values[outputIndex] = branch.values[branchIndex];
@@ -309,19 +315,31 @@ export function sameColumnSchema(a: ColumnSchema, b: ColumnSchema): boolean {
 }
 
 function checkBufferShape(input: ColumnView): void {
-  const length = size(input.schema);
+  const length = storageWidth(input) * (input.schema.world?.keys.length ?? 1);
   if (!(input.values instanceof Float64Array) || !(input.validity instanceof Uint8Array) ||
       input.values.length !== length || input.validity.length !== length) {
     throw new Error('Buffer length or type does not match the column schema.');
   }
+  const rows = input.rows;
+  if (rows && (!input.schema.entity || !Number.isSafeInteger(rows.stride) || rows.stride < 0 ||
+      !(rows.indices instanceof Uint32Array) || rows.indices.length !== width(input.schema) ||
+      rows.indices.some(index => index >= rows.stride) || new Set(rows.indices).size !== rows.indices.length)) {
+    throw new Error('Row indices do not match the column schema or backing buffers.');
+  }
 }
 
 function checkBufferValues(input: ColumnView): void {
-  for (let i = 0; i < input.values.length; i++) {
-    const valid = input.validity[i];
-    if ((valid !== 0 && valid !== 1) || (valid === 0 && !input.schema.nullable) ||
-        (valid === 1 && !Number.isFinite(input.values[i]))) {
-      throw new Error(`Invalid validity or non-finite value at column offset ${i}.`);
+  const entities = width(input.schema);
+  const worlds = input.schema.world?.keys.length ?? 1;
+  const stride = storageWidth(input), indices = input.rows?.indices;
+  for (let world = 0; world < worlds; world++) {
+    for (let entity = 0; entity < entities; entity++) {
+      const i = world * stride + (indices ? indices[entity] : entity);
+      const valid = input.validity[i];
+      if ((valid !== 0 && valid !== 1) || (valid === 0 && !input.schema.nullable) ||
+          (valid === 1 && !Number.isFinite(input.values[i]))) {
+        throw new Error(`Invalid validity or non-finite value at column offset ${i}.`);
+      }
     }
   }
 }
@@ -379,10 +397,11 @@ export function worldView(column: ColumnView, worldId: string): ColumnView {
   const axis = column.schema.world;
   if (!axis) return column;
   const schema = selectWorld(column.schema, worldId);
-  const start = axis.keys.indexOf(worldId) * width(column.schema);
-  const end = start + width(column.schema);
+  const stride = storageWidth(column);
+  const start = axis.keys.indexOf(worldId) * stride;
+  const end = start + stride;
   return {
-    schema, values: column.values.subarray(start, end),
+    schema, rows: column.rows, values: column.values.subarray(start, end),
     validity: column.validity.subarray(start, end), ownership: 'inherited',
   };
 }
