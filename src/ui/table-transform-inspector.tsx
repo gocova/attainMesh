@@ -3,12 +3,13 @@ import type { JSX } from '@solidjs/web';
 import type { ColumnId, InputTable } from '../model/project.ts';
 import type { TableRevision } from '../model/table-graph.ts';
 import { joinTables } from '../model/table-join.ts';
-import { isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
+import { isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type ConcatCommand, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
+import ConcatInspector from './concat-inspector.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 type SortCommand = Extract<TableCommand, { kind: 'sort-rows' }>;
-type Command = ResizeCommand | JoinCommand | SortCommand;
+type Command = ResizeCommand | JoinCommand | SortCommand | ConcatCommand;
 export type TableTransformSettings = {
   key: string;
   kind: Command['kind'];
@@ -20,7 +21,7 @@ export type TableTransformSettings = {
   cancel: () => void;
 };
 
-const title = (kind: Command['kind']) => kind === 'resize' ? 'Resize Table' : kind === 'join' ? 'Join Tables' : 'Sort rows';
+const title = (kind: Command['kind']) => kind === 'resize' ? 'Resize Table' : kind === 'join' ? 'Join Tables' : kind === 'concat' ? 'Concat' : 'Sort rows';
 const blankRule = { left: '' as ColumnId, right: '' as ColumnId };
 const labelFor = (props: TableTransformSettings, id?: string) => props.options.find(item => item.revision.id === id)?.label;
 const count = (size: number, singular: string, plural = `${singular}s`) => `${size} ${size === 1 ? singular : plural}`;
@@ -260,13 +261,14 @@ export default function TableTransformInspector(props: TableTransformSettings & 
     <section class="group-inspector" aria-label="Table operator settings">
       <h2 class="operator-label"><OperatorIcon operation={`table.${props.kind}`} />{title(props.kind)}</h2>
       <p>{props.kind === 'join' ? 'Table A' : 'Input'}: {labelFor(props, props.inputA)}</p>
-      <Show when={props.kind === 'join'}><p>Table B: {labelFor(props, props.inputB)}</p></Show>
+      <Show when={props.kind === 'join' || props.kind === 'concat'}><p>Table B: {labelFor(props, props.inputB)}</p></Show>
       <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(resizeWidth(props.options.find(item => item.revision.id === props.inputA)?.revision.table, command()), 'column')}</p>}</Show>
       <button type="button" onClick={() => setEditing(true)}>Edit settings</button>
     </section>
   </>}>
-    <Show when={props.kind === 'sort-rows'} fallback={<TransformEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />}>
-      <SortEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />
+    <Show when={props.kind === 'concat'} fallback={<Show when={props.kind === 'sort-rows'} fallback={<TransformEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />}>
+      <SortEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} /></Show>}>
+      <ConcatInspector {...props} close={() => props.command ? setEditing(false) : props.cancel()} />
     </Show>
   </Show>;
 }

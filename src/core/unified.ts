@@ -2,11 +2,12 @@ import { compileDistribution } from './generators.ts';
 import { prepareGeneratedColumn, withParameters } from '../model/generated-column.ts';
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Cell, Column, ColumnId, InputTable, NodeId, ProjectVariable, RowKey, TableId } from '../model/project.ts';
-import { applyTableCommand, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, checkTableSize, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, visibleCell, type TableCommand } from '../model/table.ts';
 import { joinColumns, joinTables } from '../model/table-join.ts';
+import { appendKeyCandidate, concatColumns, concatTables } from '../model/table-concat.ts';
 import { allocateColumnBuffers, columnOffset, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly world?: Axis; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' | 'permutation' }
+export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly optionalKeyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly world?: Axis; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' | 'permutation' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 type TableValue = { readonly kind: 'table'; readonly table: InputTable; readonly worldColumns?: ReadonlyMap<ColumnId, ColumnView> };
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | TableValue;
@@ -54,7 +55,8 @@ const error = (node: UnifiedNode, code: string, message: string): CoreDiagnostic
 export const schemaForTable = (table: InputTable): TableSchema => ({ kind: 'table', tableId: table.id, columns: table.columns, keyColumn: table.keyColumn, rows: table.rows.map(row => row.key), grain: table.grain });
 function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind === 'column' && b.kind === 'column') return sameColumnSchema(a.column, b.column);
-  if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain || a.keyColumn !== b.keyColumn ||
+  if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain ||
+      (a.keyColumn !== b.keyColumn && !(a.optionalKeyColumn !== undefined && a.optionalKeyColumn === b.keyColumn)) ||
       a.columns.length !== b.columns.length || !a.columns.every((column, index) => sameColumn(column, b.columns[index]))) return false;
   if (a.world?.id !== b.world?.id || a.world?.keys.length !== b.world?.keys.length ||
       a.world?.keys.some((key, index) => key !== b.world?.keys[index])) return false;
@@ -231,11 +233,79 @@ const tableJoin: UnifiedOperator = {
     return { kind: 'table', table: joinTables(left.table, right.table, command).table };
   },
 };
+const tableConcat: UnifiedOperator = {
+  infer(node, inputs) {
+    const a = getTable(inputs[0]), b = getTable(inputs[1]), command = node.params?.command;
+    if (!a || !b || command?.kind !== 'concat') return;
+    const columns = concatColumns(a, b, command).columns;
+    const world = columns.some(column => column.worldVarying) ? a.world ?? b.world : undefined;
+    if (command.mode === 'columns') return { ...a, columns, world };
+    return { ...a, columns, world, keyColumn: undefined, optionalKeyColumn: appendKeyCandidate(a),
+      dynamicRows: true, rowSetKind: 'joined' };
+  },
+  validate(node, inputs) {
+    try {
+      const a = getTable(inputs[0]), b = getTable(inputs[1]), command = node.params?.command;
+      if (node.inputs.length !== 2 || !a || !b || command?.kind !== 'concat') throw new Error('Concat requires two table inputs.');
+      const columns = concatColumns(a, b, command).columns;
+      if (a.world && b.world && (a.world.id !== b.world.id || a.world.keys.length !== b.world.keys.length || a.world.keys.some((key, i) => key !== b.world!.keys[i]))) throw new Error('Concat inputs must use the same world identities.');
+      if (command.mode === 'columns' && !a.dynamicRows && !b.dynamicRows && a.rows.length !== b.rows.length) throw new Error(`Input A has ${a.rows.length} rows; Input B has ${b.rows.length} rows. Side-by-side concat requires equal row counts.`);
+      if (!a.dynamicRows && !b.dynamicRows) checkTableSize(command.mode === 'append' ? a.rows.length + b.rows.length : a.rows.length, columns.length);
+      return [];
+    } catch (cause) { return [error(node, 'invalid-table-concat', cause instanceof Error ? cause.message : 'Invalid concat.')]; }
+  },
+  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
+    const [a, b] = inputs, command = node.params?.command;
+    if (a?.kind !== 'table' || b?.kind !== 'table' || command?.kind !== 'concat' || schema.kind !== 'table') throw new Error('Concat requires two table inputs.');
+    const table = concatTables(a.table, b.table, command).table;
+    const worldColumns = new Map<ColumnId, ColumnView>();
+    const entity = { id: table.id, keys: table.rows.map(row => row.key) };
+    const mapping = new Map(command.mappings.map(item => [item.left, item.right]));
+    const appended = new Map(command.columns.map(item => [item.output, item.source]));
+    for (const column of table.columns) {
+      if (!column.worldVarying) continue;
+      const left = a.worldColumns?.get(column.id);
+      const rightId = appended.get(column.id) ?? mapping.get(column.id);
+      const right = rightId ? b.worldColumns?.get(rightId) : undefined;
+      if (command.mode === 'columns') {
+        const source = left ?? right;
+        if (!source) throw new Error('Missing generated concat input.');
+        worldColumns.set(column.id, { ...source, schema: { ...source.schema, entity }, ownership: 'inherited' });
+        continue;
+      }
+      const reference = left ?? right;
+      if (!reference || !schema.world) throw new Error('Missing generated concat input.');
+      const columnSchema = { ...reference.schema, entity, world: schema.world, nullable: true };
+      const { values, validity } = allocate(columnSchema);
+      for (let world = 0; world < schema.world.keys.length; world++) {
+        for (let i = 0; i < table.rows.length; i++) {
+          const isA = i < a.table.rows.length, index = isA ? i : i - a.table.rows.length;
+          const source = isA ? left : right;
+          const sourceId = isA ? (appended.has(column.id) ? undefined : column.id) : rightId;
+          const offset = world * table.rows.length + i;
+          if (source) {
+            const from = columnOffset(source, world, index);
+            values[offset] = source.values[from];
+            validity[offset] = source.validity[from];
+          } else if (sourceId !== undefined) {
+            const cell = visibleCell(isA ? a.table.rows[index] : b.table.rows[index], sourceId);
+            if (cell == null) continue;
+            if (typeof cell !== 'number' || !Number.isFinite(cell)) throw new Error(`“${column.label}” needs a finite numeric value at row ${i + 1}.`);
+            values[offset] = cell;
+            validity[offset] = 1;
+          }
+        }
+      }
+      worldColumns.set(column.id, { schema: columnSchema, values, validity, ownership: 'produced' });
+    }
+    return { kind: 'table', table, ...(worldColumns.size && { worldColumns }) };
+  },
+};
 const projection: UnifiedOperator = {
   infer(node, inputs) {
     const table = getTable(inputs[0]), column = table?.columns.find(c => c.id === node.params?.column);
     if (!table || !column || (column.type !== 'money' && column.type !== 'ratio')) return;
-    return { kind: 'column', column: { type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio', nullable: !column.worldVarying, entity: { id: table.tableId, keys: table.rows }, ...(column.worldVarying && { world: table.world }) } };
+    return { kind: 'column', column: { type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio', nullable: !column.worldVarying || !!column.worldNullable, entity: { id: table.tableId, keys: table.rows }, ...(column.worldVarying && { world: table.world }) } };
   },
   validate(node, inputs) { return node.inputs.length === 1 && projection.infer(node, inputs) ? [] : [error(node, 'invalid-projection', 'Select a numeric column from one table input.')]; },
   execute(node, inputs, schema) {
@@ -575,7 +645,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['constant', constant], ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw], ['allocate', allocation], ['group.sum', allocation], ['allocate.table', tableAllocation], ['group.sum.table', tableAllocation], ['lookup', lookup], ['table.lookup', tableLookup], ['table.view', tableView], ['publish', publication], ['consume', publication],
-  ['table.join', tableJoin], ['table.generate-column', generateColumn],
+  ['table.join', tableJoin], ['table.concat', tableConcat], ['table.generate-column', generateColumn],
   ...(['range', 'resize', 'edit-cells', 'add-row', 'remove-row', 'select', 'filter', 'sort-rows', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
@@ -597,7 +667,7 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
     const inputs = node.inputs.map(id => schemas.get(id)).filter((s): s is UnifiedSchema => s !== undefined);
     if (inputs.length !== node.inputs.length) { diagnostics.push(error(node, 'unresolved-input', 'An input schema is unresolved.')); continue; }
     if (inputs.some(input => input.kind === 'table' && input.world) &&
-        op !== tableCommand && op !== generateColumn && op !== tableView && op !== projection && op !== generatorDraw) {
+        op !== tableCommand && op !== tableConcat && op !== generateColumn && op !== tableView && op !== projection && op !== generatorDraw) {
       diagnostics.push(error(node, 'unsupported-world-table', 'This operator cannot consume a table with world-varying columns.'));
       continue;
     }
@@ -657,6 +727,13 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       if (expected.kind === 'column' && !(operator === projection && expected.column.world)) reserve(expected.column);
       if (limits && operator === generateColumn && expected.kind === 'table' && expected.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
+      }
+      if (limits && operator === tableConcat) {
+        const [a, b] = inputValues, command = node.params?.command;
+        if (a.kind === 'table' && b.kind === 'table' && command?.kind === 'concat' &&
+            (command.mode === 'append' ? a.table.rows.length + b.table.rows.length : a.table.rows.length) > limits.tableRows) {
+          throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
+        }
       }
       const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocate, allocateRowIndices);
       if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {

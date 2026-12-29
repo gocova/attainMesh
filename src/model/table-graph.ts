@@ -2,6 +2,7 @@ import { resolveGenerator } from './generator.ts';
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, ProjectVariable, Revision, RowKey, TableId } from './project.ts';
 import { applyTableCommand, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
 import { joinTables } from './table-join.ts';
+import { concatTables } from './table-concat.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import { executeUnified, planUnified, schemaForTable, type GeneratorScope, type UnifiedNode } from '../core/unified.ts';
 
@@ -81,6 +82,7 @@ function restoreKeyVisibility(graph: TableGraph): TableGraph {
       left !== originals.get(left.id) || (right && right !== originals.get(right.id))
     )) {
       const replay = command.kind === 'join' ? right && joinTables(left.table, right.table, command).table
+        : command.kind === 'concat' ? right && concatTables(left.table, right.table, command).table
         : applyTableCommand(left.table, command);
       if (replay) {
         const internal = new Set(replay.columns.filter(column => column.internal).map(column => column.id));
@@ -207,7 +209,7 @@ function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: strin
       throw new Error('Invalid table lineage node.');
     }
     const right = node.inputB ? revisions.get(node.inputB) : undefined;
-    if (node.operation === 'join' ? !right : node.inputB !== undefined) throw new Error('Invalid second table input.');
+    if (node.operation === 'join' || node.operation === 'concat' ? !right : node.inputB !== undefined) throw new Error('Invalid second table input.');
     if (!parent) {
       sources.set(revision.id, revision.table);
       nodes.set(revision.id, { id: node.id, operator: 'table.source', inputs: [], params: { source: revision.id, tableSchema: schemaForTable(revision.table) } });
@@ -225,6 +227,20 @@ function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: strin
 export function tableExecutionSources(lineage: { sources: readonly (readonly [string, InputTable])[]; related?: readonly { sources: readonly (readonly [string, InputTable])[] }[] }) {
   return new Map([...lineage.sources, ...lineage.related?.flatMap(item => item.sources) ?? []]
     .map(([id, table]) => [id, { kind: 'table', table }] as const));
+}
+
+function addRevisionInput(graph: TableGraph, revision: TableRevision, sources: Map<string, InputTable>,
+  definitions: Map<NodeId, UnifiedNode>, replay: boolean) {
+  if (definitions.has(revision.nodeId)) return;
+  if (replay) {
+    const lineage = resolveTableLineage(graph, revision.tableId, revision.id);
+    for (const [id, table] of lineage.sources) sources.set(id, table);
+    for (const node of lineage.nodes) definitions.set(node.id, node);
+  } else {
+    sources.set(revision.id, revision.table);
+    definitions.set(revision.nodeId, { id: revision.nodeId, operator: 'table.source', inputs: [],
+      params: { source: revision.id, tableSchema: schemaForTable(revision.table) } });
+  }
 }
 
 const authoringLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024 };
@@ -441,8 +457,8 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     if (values.size === command.edits.length && command.edits.every(edit => values.get(JSON.stringify([edit.rowId, edit.columnId])) === edit.value)) return draft;
   }
   const inputId = input.id;
-  const right = command.kind === 'join' ? graph.revisions.find(revision => revision.id === options?.inputB) : undefined;
-  if (command.kind === 'join' && !right) throw new Error('Select a revision for Table B.');
+  const right = command.kind === 'join' || command.kind === 'concat' ? graph.revisions.find(revision => revision.id === options?.inputB) : undefined;
+  if ((command.kind === 'join' || command.kind === 'concat') && !right) throw new Error('Select a revision for Table B.');
   if ((command.kind === 'add-row' || command.kind === 'remove-row') && !isSourceEditLineage(graph, tableId, inputId)) throw new Error('Edit rows in the source lineage.');
   if (command.kind === 'filter' && previous?.kind === 'filter' && command.column === previous.column && command.operator === previous.operator && command.value === previous.value) return draft;
   const revisionId = makeId(), nodeId = options?.nodeId ?? makeId() as NodeId;
@@ -451,7 +467,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     throw new Error('Duplicate graph identity.');
   }
   // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
-  const stored: TableCommand = command.kind === 'generate-column' || command.kind === 'sort-rows' ? structuredClone(command) : command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
+  const stored: TableCommand = command.kind === 'generate-column' || command.kind === 'sort-rows' || command.kind === 'concat' ? structuredClone(command) : command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
     : command.kind === 'remove-row' && 'rowIds' in command && Array.isArray(command.rowIds)
     ? { ...command, rowIds: [...command.rowIds] }
     : command.kind === 'edit-cells' ? { ...command, edits: command.edits.map(edit => ({ ...edit })) }
@@ -465,15 +481,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   const sourceTables = new Map<string, InputTable>();
   const definitions = new Map<NodeId, UnifiedNode>();
   for (const revision of inputs) {
-    if (needsGeneration) {
-      const lineage = resolveTableLineage(graph, revision.tableId, revision.id);
-      for (const [id, table] of lineage.sources) sourceTables.set(id, table);
-      for (const node of lineage.nodes) definitions.set(node.id, node);
-    } else {
-      sourceTables.set(revision.id, revision.table);
-      definitions.set(revision.nodeId, { id: revision.nodeId, operator: 'table.source', inputs: [],
-        params: { source: revision.id, tableSchema: schemaForTable(revision.table) } });
-    }
+    addRevisionInput(graph, revision, sourceTables, definitions, needsGeneration);
   }
   definitions.set(nodeId, definition);
   const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
@@ -485,7 +493,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
   const table = output.table;
   const revision = snapshot(table, revisionId, nodeId, input);
-  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'sort-rows' && stored.kind !== 'group-by' && stored.kind !== 'join'
+  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'sort-rows' && stored.kind !== 'group-by' && stored.kind !== 'join' && stored.kind !== 'concat'
       && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)
       && table.rows.every((row, index) => equalArray(row.generatedCells ?? [], input.table.rows[index].generatedCells ?? []))) return draft;
   const label = options?.label ?? (input !== selected ? previousNode?.label : undefined);
@@ -526,25 +534,23 @@ export function updateTableJoin(draft: Draft, nodeId: NodeId, inputA: string, in
   for (const output of affected.keys()) {
     for (const node of consumers.get(output) ?? []) affected.set(node.output, node);
   }
-  const definitions: UnifiedNode[] = [];
+  const definitions = new Map<NodeId, UnifiedNode>();
   const sources = new Map<string, InputTable>();
+  const needsGeneration = [...affected.values()].some(node => node.operation === 'generate-column' ||
+    [node.input, node.inputB].some(id => id !== undefined && revisions.get(id)?.table.columns.some(column => column.worldVarying)));
   for (const node of affected.values()) {
     const inputs = [node.input, node.inputB].flatMap(id => {
       if (id === undefined) return [];
       const revision = revisions.get(id);
       if (!revision) throw new Error('A downstream step has a missing input revision.');
-      if (!affected.has(id) && !sources.has(id)) {
-        sources.set(id, revision.table);
-        definitions.push({ id: revision.nodeId, operator: 'table.source', inputs: [],
-          params: { source: id, tableSchema: schemaForTable(revision.table) } });
-      }
+      if (!affected.has(id)) addRevisionInput(graph, revision, sources, definitions, needsGeneration);
       return [revision.nodeId];
     });
-    definitions.push({ id: node.id, operator: `table.${node.operation}`, inputs, params: { command: node.command } });
+    definitions.set(node.id, { id: node.id, operator: `table.${node.operation}`, inputs, params: { command: node.command } });
   }
-  const plan = planUnified(definitions.map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
+  const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
   const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }),
-    definitions.some(node => node.operator === 'table.generate-column') ? authoringLimits : undefined);
+    needsGeneration ? authoringLimits : undefined);
   const failure = result.diagnostics.find(item => item.severity === 'error');
   if (failure) {
     if (failure.code === 'cycle') throw new Error('This join cannot use its own output or a revision that depends on it.');

@@ -142,9 +142,10 @@ export type CellEdit = { readonly rowId: RowKey; readonly columnId: ColumnId; re
 export type ResizeCommand = { kind: 'resize'; rows: number; columns: number; id: string; visibleOnly?: true; blankKeys?: true };
 export type JoinRule = { readonly left: ColumnId; readonly right: ColumnId };
 export type JoinCommand = { kind: 'join'; rules: readonly JoinRule[]; columns: readonly ColumnId[] };
+export type ConcatCommand = { kind: 'concat'; mode: 'append' | 'columns'; mappings: readonly { readonly left: ColumnId; readonly right: ColumnId }[]; includeUnmatched: boolean; columns: readonly { readonly source: ColumnId; readonly output: ColumnId; readonly label: string }[] };
 
 export type TableCommand =
-  | ResizeCommand | JoinCommand
+  | ResizeCommand | JoinCommand | ConcatCommand
   | { kind: 'edit-cells'; edits: readonly CellEdit[] }
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[]; visibleOnly?: true }
   | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
@@ -247,7 +248,7 @@ function describeResize<T extends TableStructure>(input: T, command: ResizeComma
 
 export function sameColumn(a: Column, b: Column): boolean {
   return a.id === b.id && a.label === b.label && a.type === b.type && a.internal === b.internal &&
-    a.worldVarying === b.worldVarying && a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
+    a.worldVarying === b.worldVarying && a.worldNullable === b.worldNullable && a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
     (a.type !== 'money' || (b.type === 'money' && a.currency === b.currency));
 }
 
@@ -313,7 +314,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     throw new Error('This table operation cannot consume world-varying columns. Remove generated columns first.');
   }
   if (command.kind === 'resize') return describeResize(input, command);
-  if (command.kind === 'join') throw new Error('Join requires two table inputs.');
+  if (command.kind === 'join' || command.kind === 'concat') throw new Error('This operation requires two table inputs.');
   let { columns, rows } = input;
   if (input.grain === 'group' && ['range', 'edit-cells', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
   if (command.kind === 'range') {

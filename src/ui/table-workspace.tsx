@@ -95,7 +95,7 @@ export default function TableWorkspace(props: Props) {
   });
 
   const label = (operation: string) => operation === 'source' ? 'Source' : operation === 'edit-cells' ? 'Edit cells'
-    : operation === 'resize' || operation === 'join' ? operatorDetails(`table.${operation}`)!.label : `Edit: ${operation}`;
+    : operation === 'resize' || operation === 'join' || operation === 'concat' ? operatorDetails(`table.${operation}`)!.label : `Edit: ${operation}`;
   const [renameTarget, setRenameTarget] = createSignal<{ kind: 'table'; id: TableId } | { kind: 'node'; id: NodeId }>();
   const [name, setName] = createSignal('');
   const [renameError, setRenameError] = createSignal('');

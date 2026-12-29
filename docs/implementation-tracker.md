@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0E · Prompt 05
+
+**Status** — Implemented and independently verified. This completes the five prompts in Set 0E.
+
+**Source** — [Concatenate tables by rows or columns](impl/261227_0E-draw_node_improvement/05-concat.md).
+
+- Concat pins both inputs. Append maps typed columns, preserves duplicate data with distinct row identities, and fills opted-in unmatched columns with nulls. Side-by-side pairs committed row positions and reuses generated buffers.
+- Review restored valid business-key metadata, kept world-varying values in runtime buffers, and fixed Join refresh when downstream Concat uses a generated input. The Inspector reserves unique default names and retains edits when switching modes.
+- Typecheck, production build, 75 affected unit tests, and 31 affected Chrome tests passed. The 40-row, 10,000-world side-by-side benchmark took 74.3 ms in the worker and used 92,160 bytes of peak column buffers. Picker input to verified rendering took 115 ms, including Playwright overhead.
+- The Inspector sample and authoring CSV show shared cells. Generated values are available in world preview, with completed snapshots held for the current session.
+
+**Evidence** — [Stage ledger and independent review](impl/261227_0E-draw_node_improvement/STATUS.md#prompt-05-independent-review).
+
 ## v0.5 · Set 261227_0E · Prompt 04
 
 **Status** — Implemented and independently verified.

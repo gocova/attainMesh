@@ -35,3 +35,11 @@ For both modes, preserve validity and pair world-varying data on shared world id
 ## Completion report
 
 Record the concat evidence and the [stage acceptance](README.md#stage-acceptance) results in [STATUS.md](STATUS.md).
+
+## Implementation handoff
+
+Concat stores both input revisions, the mode, stable column mappings, and output names. Append uses A’s visible-column order followed by opted-in unmatched B columns. Duplicate data stays intact. B rows get distinct deterministic identities, and append retains A’s business key when the complete output has visible, nonempty, unique key values. Side-by-side pairs realized positions and retains A’s order and identities.
+
+The Inspector suggests mappings for compatible columns with matching names and reserves unique default names for B columns. Each mode keeps its settings while the inputs stay the same. Saved settings reopen in the Inspector and a changed configuration creates a branch.
+
+The bounded Inspector sample and authoring CSV contain shared cells. Columns that vary by world are available in world preview after Apply. Side-by-side shares backing buffers and append allocates budgeted buffers to combine or broadcast values. See the [independent review](STATUS.md#prompt-05-independent-review).

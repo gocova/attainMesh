@@ -433,7 +433,7 @@ function App() {
 
   const tableInputPicker = () => {
     const pending = pendingOperator(), graph = draft()?.project.tableGraph;
-    if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join' || pending.operation === 'table.sort-rows' || pending.operation === 'table.generate-column') return;
+    if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join' || pending.operation === 'table.concat' || pending.operation === 'table.sort-rows' || pending.operation === 'table.generate-column') return;
     const sourceRows = pending.operation === 'table.add-row' || pending.operation === 'table.remove-row';
     const options: { id: string; label: string }[] = [];
     for (const revision of graph.revisions) {
@@ -460,15 +460,16 @@ function App() {
     const command = node?.command;
     const kind = pending?.operation === 'table.resize' ? 'resize'
       : pending?.operation === 'table.join' ? 'join'
+      : pending?.operation === 'table.concat' ? 'concat'
       : pending?.operation === 'table.sort-rows' ? 'sort-rows'
-      : command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'sort-rows' ? command.kind : undefined;
+      : command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'concat' || command?.kind === 'sort-rows' ? command.kind : undefined;
     if (!kind) return;
     const options = graph.revisions.map(revision => ({ revision, label: revisionLabel(revision.id, revision.table.label) }));
     return {
       key: pending?.id ?? revision!.id, kind, options,
       inputA: pending?.tableInput?.revision ?? node?.input ?? '',
       inputB: node?.inputB,
-      command: command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'sort-rows' ? command : undefined,
+      command: command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'concat' || command?.kind === 'sort-rows' ? command : undefined,
       cancel: cancelOperator,
       save: (action, inputA, inputB, branch) => {
         const input = options.find(item => item.revision.id === inputA)?.revision;
@@ -523,7 +524,7 @@ function App() {
     if (selected()) return;
     const node = current.project.tableGraph?.nodes.find(item => item.id === revision?.nodeId);
     const command = node?.command;
-    if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells' || command.kind === 'resize' || command.kind === 'join' || command.kind === 'sort-rows' || command.kind === 'generate-column') return;
+    if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells' || command.kind === 'resize' || command.kind === 'join' || command.kind === 'concat' || command.kind === 'sort-rows' || command.kind === 'generate-column') return;
     const input = getTableRevision(current, table, revision.parent);
     if (!input) return;
     return {
@@ -571,7 +572,7 @@ function App() {
       }
       return;
     }
-    const transform = operation === 'table.resize' || operation === 'table.join' || operation === 'table.sort-rows' || operation === 'table.generate-column';
+    const transform = operation === 'table.resize' || operation === 'table.join' || operation === 'table.concat' || operation === 'table.sort-rows' || operation === 'table.generate-column';
     const tableCommand = transform || operation === 'table.group-by' || !!tableCommandDraft(operation);
     const sourceRows = operation === 'table.add-row' || operation === 'table.remove-row';
     const canUseRevision = !upstream && (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id));

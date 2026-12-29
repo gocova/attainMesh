@@ -28,7 +28,7 @@ export type ProjectVariable = { readonly id: VariableId; readonly name: string }
 
 export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
 export type Calculation = { readonly left: ColumnId; readonly right: ColumnId; readonly operation: 'add' | 'subtract' | 'multiply' | 'divide' };
-export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation; readonly worldVarying?: true; readonly internal?: true } & (
+export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation; readonly worldVarying?: true; readonly worldNullable?: true; readonly internal?: true } & (
   | { readonly type: 'money'; readonly currency: string }
   | { readonly type: Exclude<ValueType, 'money'> }
 );

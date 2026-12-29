@@ -2,6 +2,16 @@
 
 This ledger records the approved stage plan and the evidence for each completed prompt. See the [stage plan](README.md).
 
+## Prompt 05 implementation plan
+
+1. Trace two-input revision capture, graph links, schema validation, world buffers, preview and existing Inspector workflows using CodeGraph and source inspection. Preserve current uncommitted work.
+2. Implement persisted concat recipes with explicit stable-ID mappings and conflict resolutions. Validate types, units, realized row counts and size before publication; preserve row identities and deterministic lineage in append and positional side-by-side modes.
+3. Execute both modes through the shared registry for preview, batch and replay. Use positional indexes and row-index maps where useful, share immutable buffers when safe, allocate and account for required world-column copies, and preserve null validity and world alignment.
+4. Add the two-input Inspector with mode, mappings, unmatched/conflict controls, output shape and bounded pairing sample. Keep generator parameter editing in the Inspector and display sorting independent of committed order.
+5. Verify independent row and value expectations, edge cases, graph links, cancellation, filtering, cross-world batch/replay, grid and CSV behavior with focused unit and browser coverage. Run applicable Yarn checks, record measured performance and limitations here, skip bundle sizing, and do not commit or begin another stage.
+
+CodeGraph initially reported an up-to-date index of 86 files. The implementation and verification results are recorded below.
+
 ## Prompt 04 implementation plan (historical)
 
 1. Use CodeGraph and source inspection to trace typed grid comparison, revision commands, registry execution, world-column buffer ownership, Inspector authoring, CSV export and replay.
@@ -24,7 +34,48 @@ CodeGraph initially reported 86 indexed files and an up-to-date index before imp
 | [02 · Generate column](02-generate-column.md) | Complete and independently verified. |
 | [03 · World preview](03-world-preview.md) | Complete and independently verified. |
 | [04 · Sort rows](04-sort-rows.md) | Complete and independently verified. |
-| [05 · Concat](05-concat.md) | Pending |
+| [05 · Concat](05-concat.md) | Complete and independently verified. |
+
+## Prompt 05 completion ledger (initial implementation)
+
+- [x] **Append:** Explicit mappings use stable IDs and enforce matching types and money currencies. The default requires all visible columns to be mapped; opt-in includes unmatched columns with nulls for the absent side. Independent unit expectations cover different column order, duplicate data and colliding input row IDs, null versus empty text, empty inputs and incompatible types/currencies. A rows precede B rows; B gets distinct deterministic identities and the business-key designation is cleared. Chrome checked mappings, the opt-in, four output rows and reopening the saved configuration.
+- [x] **Side by side:** The Inspector supports omission and renaming of B columns and shows a bounded positional sample. Unit tests cover differing row IDs, preserved A identities, unequal and empty inputs, and an upstream filter whose realized count differs; failure publishes no output. Chrome sorted both inputs by employee ID, verified the resulting pairs, changed grid-only sorting and checked committed CSV order. Existing Join Tables browser regression passed and still checks business-key matching.
+- [x] **Worlds and lineage:** One Apply records both input revision links, a node and output revision. Tests exercise generated columns on either or both sides, invariant numeric broadcasting, null validity and hidden legacy cells. Unit tests compare batch values with individual-world replay in both modes and verify downstream projection. Side-by-side reuses backing buffers and existing row-index layouts. Append allocates budgeted output buffers for combined segments. Chrome checked generated side-by-side output in draft and completed selected-world preview and reopened the saved append configuration. Inspector samples show shared cells. Generated cells are shown after Apply in world preview.
+- [x] **Stage acceptance:** The preceding prompt evidence covers project-variable generator binding, downstream numeric arithmetic, captured-variable replay and batch invariance. This increment adds append and sorted positional composition. The current Chrome regression suite includes those generator, variable, table, Join, sort and preview cases. The generated-column benchmark and concat benchmark results are below.
+- [x] **Verification:** `yarn test` passed 88/88; `yarn typecheck`, `yarn build --emptyOutDir false` and `git diff --check` passed. The full Chrome suite passed 61/61 in 65.35 seconds. After a final legacy hidden-cell validity fix, the focused concat unit file passed 4/4, typecheck and build passed again, and the concat and generator Chrome suite passed 6/6 in 8.5 seconds. An earlier focused run had two locator failures; both passed after fixing the test locators. CodeGraph was synced and affected-test discovery covered the table, generator, simulation and browser paths. Dedicated bundle sizing was skipped.
+- [x] **Performance:** The final side-by-side benchmark used 40 rows, a generated column, 10,000 worlds and batch size 256. Chrome reported 74.4 ms worker time and 92,160 peak column-buffer bytes; selecting world 37 through verified rendering took 118 ms including Playwright overhead. The two selected inputs were the same generated revision, so their world values shared the same backing buffers. The separate generated-column benchmark reported 85.6 ms worker time, 92,160 peak bytes and a 16.9 ms maximum sampled UI timer gap. These are individual observations, not a statistical comparison.
+
+World preview remains read-only and saved run snapshots are session-local. The bounded Inspector sample does not evaluate generated values; it points to world preview after Apply. Authoring CSV export retains shared-row order and does not materialize generated world values. Append clears key metadata conservatively even if a particular result could have unique business keys. No subsequent stage was started and no commit was created.
+
+## Prompt 05 independent review
+
+The bounded Inspector sample and generated side-by-side buffer reuse are useful parts of the implementation. The [Prompt 05 handoff](05-concat.md#implementation-handoff) records where generated values appear and how the two modes consume them.
+
+- Restored Input A’s business-key metadata when every realized key is visible, nonempty, and unique. The decision uses the full output even when the Inspector samples only the first five rows. Duplicate keys still produce distinct row identities and clear the business key.
+- Kept world-varying columns out of shared cells, including when append broadcasts an invariant input into part of a generated column. Hidden Input B cells become null in copied shared data. Replay tests verify exact positional values from the sorted input and both values and validity for mixed append.
+- Fixed in-place Join refresh when a downstream Concat consumes an independently generated revision. Refresh follows that revision’s pinned lineage and preserves the Concat output identity. Existing Join matching continues to use business keys.
+- Reserved unique default output names and IDs and retained edits when switching modes for the same inputs. Browser checks verify conflict resolution, selected columns, committed CSV order after grid sorting, and the retained business key.
+- Checked the production paths for test-only code. Playwright owns the benchmark timing, while unit and browser tests call the shared planner, model, and worker paths.
+
+### Review commands
+
+```sh
+yarn typecheck
+yarn build
+yarn node --experimental-strip-types --test tests/unit/{concat-0e,table,table-graph,unified,generated-column,generators,simulation,group-by,calculated-column,allocation-0a,variables}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 \
+  concat-0e.spec.ts world-preview-0e.spec.ts generated-column-0e.spec.ts generators-07.spec.ts variables-0e.spec.ts \
+  table-transforms.spec.ts operator-inspector-0a.spec.ts commercial-0a.spec.ts simulation-07.spec.ts
+git diff --check
+```
+
+Typecheck, the production build, 75 affected unit tests, and 31 affected Chrome tests passed. The Chrome run completed in 33.4 seconds. Dedicated bundle sizing was outside this review.
+
+### Stage verification
+
+- The focused browser suite rechecked project-variable bindings, deterministic roster draws, downstream arithmetic, previous-run replay after variable edits, and stochastic parity across batch sizes. The concat cases checked duplicate rows, unmatched columns, positional pairing after committed sorts, and exact CSV order after grid sorting.
+- The 40-row, 10,000-world Concat benchmark used the same generated revision for both inputs at batch size 256. The worker took 74.3 ms and used 92,160 bytes of peak column buffers. Picker input to verified grid rendering for world 37 took 115 ms, including Playwright overhead.
+- The standalone Generate column benchmark used 73.5 ms of worker time and 92,160 bytes of peak column buffers. It reproduced all 40 final-world values across explicit replay and batches of 256 and 97 worlds. The sorted generated-table benchmark also reproduced the same selected-world page across those batch sizes.
 
 ## Prompt 04 completion ledger (initial implementation)
 
