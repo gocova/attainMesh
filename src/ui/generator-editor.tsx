@@ -22,7 +22,7 @@ const display = (value: number) => Number.isFinite(value) ? new Intl.NumberForma
 const percent = (value: number) => display(value * 100) + '%';
 const readField = (distribution: Distribution, field: Field): unknown => Reflect.get(distribution.parameters, field);
 
-function NumberField(props: {
+export function NumberField(props: {
   value: number | undefined;
   placeholder?: string;
   edit: (value: number | undefined) => void;

@@ -34,6 +34,7 @@ type Props = {
   renameNode: (id: NodeId, name: string) => void;
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
+  openGenerateColumn: () => void;
   selectRevision: (table: TableId, revision: string) => void;
   editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable;
   openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void;
@@ -363,7 +364,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor batch={props.batch} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
+          <TableEditor openGenerateColumn={props.openGenerateColumn} batch={props.batch} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
         </div>

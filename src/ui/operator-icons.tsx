@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js';
 import { operatorDetails, operatorGroups } from './operator-catalog.ts';
 import sprite from './operator-icons.svg?url';
 
-export const operatorSymbol = (operation: string) => `${sprite}#${operation === 'table.edit-cells' ? 'table.range' : operation}`;
+export const operatorSymbol = (operation: string) => `${sprite}#${operation === 'table.edit-cells' ? 'table.range' : operation === 'table.generate-column' ? 'generator.draw' : operation}`;
 
 export function OperatorIcon(props: { operation: string }) {
   return <Show when={operatorDetails(props.operation)}>{item =>

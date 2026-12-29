@@ -53,6 +53,8 @@ Calculation metadata prevents writes to computed columns through range edits or 
 
 `generator.draw` takes a table input and a canonical generator asset reference from a stochastic program. Project compilation resolves the asset, stable binding and stream, source overrides, and caller-supplied seed and world axis. Inference produces a non-nullable Float64 ratio with the selected table's entity identities and the requested world identities. Downstream schema inference uses realized rows when the input table's row set is dynamic.
 
+`table.generate-column` takes an Input A revision and persists a per-field recipe for fixed values, typed project variables, and stable input column IDs. Inference adds a read-only ratio column. Execution stores its row-by-world values alongside shared rows, and `table.column` reuses that buffer with both axes intact. An invariant filter budgets its copied buffers using the retained rows. Operators requiring invariant tables validate their input before executing.
+
 Execution prepares a sampler for each source before filling the world-major value and validity buffers. The source table remains borrowed, and generator outputs own their numeric buffers. World and source axes require unique nonempty identities. The Inspector's bounded preview uses the same sampler and stable address for the selected source. The [stage ledger](261227_07/STATUS.md#prompt-01-completion-ledger) records the stream and override contracts. The [independent review](261227_07/STATUS.md#prompt-01-independent-review) verifies the draw operator through downstream money arithmetic.
 
 ## Set 07 worker execution

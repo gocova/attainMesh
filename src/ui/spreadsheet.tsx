@@ -213,6 +213,7 @@ export default function Spreadsheet(props: Props) {
       if (!width || values.some(line => line.length !== width)) throw new Error('Enter a rectangular range.');
       if (start < 0 || start + values.length > props.rows.length || column + width > displayedColumns.length) throw new Error('The range extends beyond the table.');
       const targets = displayedColumns.slice(column, column + width);
+      if (targets.some(target => target.worldVarying)) throw new Error('Generated columns are read-only.');
       if (targets.some(target => target.calculation)) throw new Error('Calculated columns are read-only.');
       const edits: CellEdit[] = values.flatMap((line, y) => line.map((value, x) => ({
         rowId: props.rows[start + y], columnId: targets[x].id, value,
@@ -253,7 +254,12 @@ export default function Spreadsheet(props: Props) {
   }
   function start(event: CustomEvent<{ rowIndex: number; prop: string; model: unknown }>) {
     if (props.table.grain === 'group') { event.preventDefault(); props.report('Grouped views are read-only.'); return; }
-    if (props.table.columns.find(column => column.id === event.detail.prop)?.calculation) { event.preventDefault(); props.report('Calculated columns are read-only.'); return; }
+    const column = columns().find(item => item.id === event.detail.prop);
+    if (column?.calculation || column?.worldVarying) {
+      event.preventDefault();
+      props.report(column.worldVarying ? 'Generated columns are read-only.' : 'Calculated columns are read-only.');
+      return;
+    }
     if (pendingClear) {
       event.preventDefault();
       const pending = pendingClear, expectedVersion = version, rowIndex = event.detail.rowIndex, prop = event.detail.prop;
@@ -267,8 +273,8 @@ export default function Spreadsheet(props: Props) {
       });
       return;
     }
-    const row = props.rows[event.detail.rowIndex], column = props.table.columns.find(item => item.id === event.detail.prop)?.id;
-    editing = row && column ? { version, revision: props.revision, table: props.table, row, column, index: event.detail.rowIndex, model: event.detail.model } : undefined;
+    const row = props.rows[event.detail.rowIndex];
+    editing = row && column ? { version, revision: props.revision, table: props.table, row, column: column.id, index: event.detail.rowIndex, model: event.detail.model } : undefined;
   }
   function edit(event: CustomEvent<{ rowIndex: number; prop: string; val: string; model: unknown }>) {
     event.preventDefault();
@@ -311,6 +317,7 @@ export default function Spreadsheet(props: Props) {
       event.preventDefault(); original.preventDefault();
       const column = columns()[focus.x];
       if (props.table.grain === 'group') props.report('Grouped views are read-only.');
+      else if (column?.worldVarying) props.report('Generated columns are read-only.');
       else if (column?.calculation) props.report('Calculated columns are read-only.');
       else if (column) void grid.setCellEdit(focus.y, column.id);
     } else if (original.key === 'Tab') {
@@ -350,7 +357,7 @@ export default function Spreadsheet(props: Props) {
         .map(filter => `${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`);
       const description = conditions.length ? conditions.map(condition => `Filter ${condition}`).join('; ') : undefined;
       return {
-        prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
+        prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation || !!column.worldVarying, editor: column.type === 'text' ? 'multiline' : 'typed',
         columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
         cellProperties: ({ rowIndex }) => {
           const row = state.rows[rowIndex];
@@ -363,8 +370,9 @@ export default function Spreadsheet(props: Props) {
         },
         columnTemplate: h => props.fixedColumns ? h('span', {}, column.label) : h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (!state.active && dragged?.revision === props.revision) props.moveColumn?.(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
           h('span', { draggable: !state.active, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),
-          h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': description, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn?.(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${conditions.map(condition => ` • ${condition}`).join('')}`),
-          h('button', {
+          column.worldVarying ? h('span', { title: 'Generated values vary by world' }, column.label)
+            : h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': description, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn?.(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${conditions.map(condition => ` • ${condition}`).join('')}`),
+          column.worldVarying ? null : h('button', {
             class: 'column-filter', disabled: state.active, 'aria-label': `Filter ${column.label}`, 'aria-controls': 'inspector',
             title: 'Configure filter in Inspector',
             'aria-description': description, 'data-column-filter': column.id, 'data-filtered': conditions.length ? 'true' : undefined,

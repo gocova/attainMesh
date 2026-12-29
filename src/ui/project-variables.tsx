@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, RowKey, TableId, VariableId } from '../model/project.ts';
-import { parameterAddress } from '../model/generator.ts';
+import { parameterAddress, type VariableBinding } from '../model/generator.ts';
 import { editVariables, variableTypes } from '../model/variables.ts';
 import type { TableCommand } from '../model/table.ts';
 import Spreadsheet from './spreadsheet.tsx';
@@ -35,14 +35,18 @@ export default function ProjectVariables(props: { draft: Draft; commit: (draft: 
     if (before === after) { setError(''); return true; }
     const previous = new Map(before.project.variables?.map(variable => [variable.id, variable]));
     const next = new Map(after.project.variables?.map(variable => [variable.id, variable]));
-    const impacts = before.project.programs.flatMap(program => program.nodes.flatMap(node =>
-      (node.execution?.generator?.variables ?? []).flatMap(binding => {
-        const old = previous.get(binding.variable), updated = next.get(binding.variable);
-        if (!old || old.type === updated?.type) return [];
-        const field = parameterAddress(binding.path, binding.field);
-        if (updated?.type === binding.type) return [`${node.label} · ${field}: ${old.name} returns to the expected type.`];
-        return [`${node.label} · ${field}: ${old.name} will be ${updated ? 'incompatible' : 'unresolved'}.`];
-      })));
+    const impactsFor = (label: string, bindings: readonly VariableBinding[]) => bindings.flatMap(binding => {
+      const old = previous.get(binding.variable), updated = next.get(binding.variable);
+      if (!old || old.type === updated?.type) return [];
+      const field = parameterAddress(binding.path, binding.field);
+      if (updated?.type === binding.type) return [`${label} · ${field}: ${old.name} returns to the expected type.`];
+      return [`${label} · ${field}: ${old.name} will be ${updated ? 'incompatible' : 'unresolved'}.`];
+    });
+    const impacts = [
+      ...before.project.programs.flatMap(program => program.nodes.flatMap(node => impactsFor(node.label, node.execution?.generator?.variables ?? []))),
+      ...before.project.tableGraph?.nodes.flatMap(node => node.command?.kind === 'generate-column'
+        ? impactsFor(node.label ?? node.command.label, node.command.bindings.filter(binding => binding.kind === 'variable')) : []) ?? [],
+    ];
     setError('');
     if (impacts.length) {
       setPending({ before, after, impacts });

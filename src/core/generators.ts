@@ -72,47 +72,57 @@ export function routeBranch([lower, upper]: readonly [number, number], u: number
   return u < lower ? 'under' : u < upper ? 'core' : 'over';
 }
 
-function checkFields(kind: DistributionKind, values: object, partial = false) {
+function checkFields(kind: DistributionKind, values: object, partial = false, deferred = (_field: string) => false) {
   const fields: readonly string[] | undefined = Object.hasOwn(parameterFields, kind) ? parameterFields[kind] : undefined;
   if (!fields || !values || typeof values !== 'object' || Array.isArray(values) ||
       Object.keys(values).some(key => !fields.includes(key)) ||
-      fields.some(key => (!partial || Object.hasOwn(values, key)) &&
+      fields.some(key => !deferred(key) && (!partial || Object.hasOwn(values, key)) &&
         (key === 'clampZero' ? typeof Reflect.get(values, key) !== 'boolean' : !Number.isFinite(Reflect.get(values, key))))) {
     throw new Error('Use finite numeric parameters and a boolean zero clamp.');
   }
 }
 
-export function validateDistribution(distribution: Distribution, depth = 0): void {
+/** Defer only constraints that depend on a parameter supplied by the current input row. */
+export function validateDistribution(distribution: Distribution, deferred?: (path: readonly Branch[], field: string) => boolean): void {
+  validateProvider(distribution, [], deferred);
+}
+
+function validateProvider(distribution: Distribution, path: readonly Branch[], deferred: Parameters<typeof validateDistribution>[1]): void {
   if (!distribution) throw new Error('A distribution is required.');
   const { kind, parameters } = distribution;
-  checkFields(kind, parameters);
+  const known = (field: string) => !deferred?.(path, field);
+  const knownBounds = () => known('lower') && known('upper');
+  checkFields(kind, parameters, false, field => !known(field));
   switch (distribution.kind) {
     case 'gaussian':
-      if (distribution.parameters.sd < 0) throw new Error('Standard deviation must be nonnegative.');
+      if (known('sd') && distribution.parameters.sd < 0) throw new Error('Standard deviation must be nonnegative.');
       break;
     case 'beta': {
       const { alpha, beta, lower, upper } = distribution.parameters;
-      boundedInterval(lower, upper);
-      if ([alpha, beta].some(shape => shape < 1e-6 || shape > 1e12)) {
+      if (knownBounds()) boundedInterval(lower, upper);
+      if ((known('alpha') && (alpha < 1e-6 || alpha > 1e12)) || (known('beta') && (beta < 1e-6 || beta > 1e12))) {
         throw new Error('Beta shapes must be between 0.000001 and 1000000000000.');
       }
       break;
     }
     case 'uniform':
-      boundedInterval(distribution.parameters.lower, distribution.parameters.upper);
+      if (knownBounds()) boundedInterval(distribution.parameters.lower, distribution.parameters.upper);
       break;
     case 'lognormal':
-      if (distribution.parameters.mean <= 0 || distribution.parameters.sd < 0) {
+      if ((known('mean') && distribution.parameters.mean <= 0) || (known('sd') && distribution.parameters.sd < 0)) {
         throw new Error('Lognormal increment mean must be positive and its standard deviation nonnegative.');
       }
-      if (distribution.parameters.sd === 0 && !Number.isFinite(distribution.parameters.lower + distribution.parameters.mean)) {
+      if (known('sd') && known('lower') && known('mean') && distribution.parameters.sd === 0 &&
+          !Number.isFinite(distribution.parameters.lower + distribution.parameters.mean)) {
         throw new Error('The constant lognormal draw must be finite.');
       }
       break;
-    case 'router':
-      routingBoundaries(distribution.parameters);
-      if (depth >= maxRoutingDepth) throw new Error('Use at most four levels of probability routing.');
-      for (const branch of branches) validateDistribution(distribution.branches?.[branch], depth + 1);
+    case 'router': {
+      const { pUnder, pOver } = distribution.parameters;
+      routingBoundaries({ pUnder: known('pUnder') ? pUnder : 0, pOver: known('pOver') ? pOver : 0 });
+      if (path.length >= maxRoutingDepth) throw new Error('Use at most four levels of probability routing.');
+      for (const branch of branches) validateProvider(distribution.branches?.[branch], [...path, branch], deferred);
+    }
   }
 }
 

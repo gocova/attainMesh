@@ -1,5 +1,5 @@
 import { resolveGenerator } from './generator.ts';
-import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, Revision, RowKey, TableId } from './project.ts';
+import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, ProjectVariable, Revision, RowKey, TableId } from './project.ts';
 import { applyTableCommand, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
 import { joinTables } from './table-join.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
@@ -227,6 +227,14 @@ export function tableExecutionSources(lineage: { sources: readonly (readonly [st
     .map(([id, table]) => [id, { kind: 'table', table }] as const));
 }
 
+const authoringLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024 };
+const authoringGeneration = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
+
+function bindGeneration(node: UnifiedNode, scope: GeneratorScope | undefined, variables: readonly ProjectVariable[]): UnifiedNode {
+  return node.params?.command?.kind === 'generate-column' && scope
+    ? { ...node, params: { ...node.params, generation: { ...scope, variables } } } : node;
+}
+
 /** Compile persisted table operations and downstream operators as one dependency plan. */
 export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly UnifiedNode[] = []) {
   const { nodes, ...lineage } = resolveTableLineage(graph, tableId, inputId);
@@ -251,6 +259,12 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
     if (binding.table === tableId && revision === revisionId) continue;
     const key = JSON.stringify([binding.table, revision]);
     if (!related.has(key)) related.set(key, { ...resolveTableLineage(graph, binding.table, revision), isHead: revision === head });
+  }
+  for (const node of [...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)]) {
+    const command = node.params?.command;
+    if (command?.kind === 'generate-column') {
+      for (const binding of command.bindings) if (binding.kind === 'variable') variableIds.add(binding.variable);
+    }
   }
   return { ...lineage, related: [...related.values()], programs: project.programs, variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)), generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
@@ -377,7 +391,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
     definitions = definitions.filter(node => required.has(node.id));
     relevant = diagnostics.filter(item => required.has(item.node));
   }
-  const plan = planUnified(definitions);
+  const plan = planUnified(definitions.map(node => bindGeneration(node, scope, variables)));
   for (const [id, schema] of plan.schemas) {
     const ports = outputPorts.get(id);
     if (!ports?.length) continue;
@@ -433,18 +447,34 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     throw new Error('Duplicate graph identity.');
   }
   // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
-  const stored: TableCommand = command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
+  const stored: TableCommand = command.kind === 'generate-column' ? structuredClone(command) : command.kind === 'join' ? { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] }
     : command.kind === 'remove-row' && 'rowIds' in command && Array.isArray(command.rowIds)
     ? { ...command, rowIds: [...command.rowIds] }
     : command.kind === 'edit-cells' ? { ...command, edits: command.edits.map(edit => ({ ...edit })) }
     : command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : command.kind === 'add-row' && command.values ? { ...command, values: { ...command.values } } : command.kind === 'select' ? { ...command, columns: [...command.columns] } : command.kind === 'group-by' ? { ...command, keys: [...command.keys], aggregates: command.aggregates.map(item => ({ ...item })) } : { ...command };
   const inputs = right && right.id !== input.id ? [input, right] : [input];
-  const sources: UnifiedNode[] = inputs.map(revision => ({
-    id: revision.nodeId, operator: 'table.source', inputs: [], params: { source: revision.id, tableSchema: schemaForTable(revision.table) },
-  }));
-  const plan = planUnified([...sources, { id: nodeId, operator: `table.${stored.kind}`,
-    inputs: right ? [input.nodeId, right.nodeId] : [input.nodeId], params: { command: stored } }]);
-  const result = executeUnified(plan, tableExecutionSources({ sources: inputs.map(revision => [revision.id, revision.table]) }));
+  const definition: UnifiedNode = {
+    id: nodeId, operator: `table.${stored.kind}`,
+    inputs: right ? [input.nodeId, right.nodeId] : [input.nodeId], params: { command: stored },
+  };
+  const needsGeneration = stored.kind === 'generate-column' || inputs.some(revision => revision.table.columns.some(column => column.worldVarying));
+  const sourceTables = new Map<string, InputTable>();
+  const definitions = new Map<NodeId, UnifiedNode>();
+  for (const revision of inputs) {
+    if (needsGeneration) {
+      const lineage = resolveTableLineage(graph, revision.tableId, revision.id);
+      for (const [id, table] of lineage.sources) sourceTables.set(id, table);
+      for (const node of lineage.nodes) definitions.set(node.id, node);
+    } else {
+      sourceTables.set(revision.id, revision.table);
+      definitions.set(revision.nodeId, { id: revision.nodeId, operator: 'table.source', inputs: [],
+        params: { source: revision.id, tableSchema: schemaForTable(revision.table) } });
+    }
+  }
+  definitions.set(nodeId, definition);
+  const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
+  const result = executeUnified(plan, tableExecutionSources({ sources: [...sourceTables] }),
+    needsGeneration ? authoringLimits : undefined);
   const failure = result.diagnostics.find(entry => entry.severity === 'error');
   if (failure) throw new Error(failure.message);
   const output = result.outputs.get(nodeId);
@@ -508,8 +538,9 @@ export function updateTableJoin(draft: Draft, nodeId: NodeId, inputA: string, in
     });
     definitions.push({ id: node.id, operator: `table.${node.operation}`, inputs, params: { command: node.command } });
   }
-  const plan = planUnified(definitions);
-  const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }));
+  const plan = planUnified(definitions.map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
+  const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }),
+    definitions.some(node => node.operator === 'table.generate-column') ? authoringLimits : undefined);
   const failure = result.diagnostics.find(item => item.severity === 'error');
   if (failure) {
     if (failure.code === 'cycle') throw new Error('This join cannot use its own output or a revision that depends on it.');

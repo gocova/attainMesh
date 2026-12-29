@@ -1,12 +1,13 @@
-import { executeUnified, type UnifiedValue } from '../core/unified.ts';
+import { executeUnified, outputColumns, type UnifiedValue } from '../core/unified.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import type { NodeId } from '../model/project.ts';
 import { planProjectExecution, tableExecutionSources } from '../model/table-graph.ts';
 import { executionVersion, simulationLimits, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
 
 function preview(node: NodeId, output: UnifiedValue, worldIndex: number): ReplayValue {
-  if (output.kind === 'table') return { node, kind: 'table', rows: output.table.rows.length };
-  const column = output.column;
+  const column = output.kind === 'column' ? output.column : [...outputColumns(output)].at(-1);
+  if (!column && output.kind === 'table') return { node, kind: 'table', rows: output.table.rows.length };
+  if (!column) throw new Error('Missing numeric output.');
   const rows = column.schema.entity?.keys.length ?? 1;
   const start = column.schema.world ? worldIndex * rows : 0;
   const values = Array.from({ length: Math.min(rows, simulationLimits.previewRows) },
@@ -57,8 +58,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
         if (output) lastWorld.push(preview(manifest.defaultNode, output, count - 1));
       }
       for (const [node, output] of result.outputs) {
-        if (output.kind === 'column') {
-          for (const { buffer } of [output.column.values, output.column.validity]) {
+        for (const column of outputColumns(output)) {
+          for (const { buffer } of [column.values, column.validity]) {
             if (countedBuffers.has(buffer)) continue;
             countedBuffers.add(buffer);
             bytes += buffer.byteLength;

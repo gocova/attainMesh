@@ -1,3 +1,4 @@
+import type { GenerateSettings } from './generated-column-inspector.tsx';
 import { render } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, lazy, Show } from 'solid-js';
 import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, Revision, TableId } from '../model/project.ts';
@@ -421,7 +422,7 @@ function App() {
 
   const tableInputPicker = () => {
     const pending = pendingOperator(), graph = draft()?.project.tableGraph;
-    if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join') return;
+    if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join' || pending.operation === 'table.generate-column') return;
     const sourceRows = pending.operation === 'table.add-row' || pending.operation === 'table.remove-row';
     const options: { id: string; label: string }[] = [];
     for (const revision of graph.revisions) {
@@ -510,7 +511,7 @@ function App() {
     if (selected()) return;
     const node = current.project.tableGraph?.nodes.find(item => item.id === revision?.nodeId);
     const command = node?.command;
-    if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells' || command.kind === 'resize' || command.kind === 'join') return;
+    if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells' || command.kind === 'resize' || command.kind === 'join' || command.kind === 'generate-column') return;
     const input = getTableRevision(current, table, revision.parent);
     if (!input) return;
     return {
@@ -558,7 +559,7 @@ function App() {
       }
       return;
     }
-    const transform = operation === 'table.resize' || operation === 'table.join';
+    const transform = operation === 'table.resize' || operation === 'table.join' || operation === 'table.generate-column';
     const tableCommand = transform || operation === 'table.group-by' || !!tableCommandDraft(operation);
     const sourceRows = operation === 'table.add-row' || operation === 'table.remove-row';
     const canUseRevision = !upstream && (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id));
@@ -577,6 +578,35 @@ function App() {
     setSelected(id);
     setInspectorOpen(true);
   }
+
+  const generateSettings = (): GenerateSettings | undefined => {
+    const current = draft(), graph = current?.project.tableGraph, pending = pendingOperator();
+    if (!current || !graph || quick() || variablesOpen() || generatorInspection() ||
+        selectedNode() || (pending && pending.operation !== 'table.generate-column')) return;
+    const selectedRevision = simulationInput();
+    const node = graph.nodes.find(item => item.id === selectedRevision?.nodeId);
+    const recipe = !pending && node?.command?.kind === 'generate-column' ? node.command : undefined;
+    if (!pending && !recipe) return;
+    const input = pending?.tableInput?.revision ?? node?.input;
+    if (!input) return;
+    return {
+      key: pending?.id ?? selectedRevision!.id,
+      id: recipe?.id ?? pending!.id as string as ColumnId,
+      input, recipe, variables: current.project.variables ?? [],
+      revisions: graph.revisions.filter(revision => revision.id !== selectedRevision?.id || !recipe)
+        .map(revision => ({ id: revision.id, label: revisionLabel(revision.id, revision.table.label), columns: revision.table.columns })),
+      save: (revision, command) => {
+        const source = graph.revisions.find(item => item.id === revision);
+        if (!source) throw new Error('Choose an input revision.');
+        if (!pending && source.id === input && JSON.stringify(recipe) === JSON.stringify(command)) return;
+        editTable(source.tableId, command, undefined, pending?.id, source.id, undefined, command.label);
+      },
+      cancel: () => {
+        if (pending) cancelOperator();
+        setInspectorOpen(false);
+      },
+    };
+  };
 
   function openColumnFilter(column: ColumnId, finish: (output?: InputTable) => void) {
     const revision = simulationInput();
@@ -751,7 +781,7 @@ function App() {
 
   const canEditCells = () => {
     const table = simulationInput()?.table;
-    return !!table?.rows.length && table.grain !== 'group' && table.columns.some(column => !column.calculation);
+    return !!table?.rows.length && table.grain !== 'group' && table.columns.some(column => !column.calculation && !column.worldVarying);
   };
 
   return <div class="app">
@@ -883,7 +913,7 @@ function App() {
             renameTable={(id, name) => { const current = draft(); if (current) { const next = renameTable(current, id, name); if (next !== current) commitDraft(next); } }}
             renameNode={(id, name) => { const current = draft(); if (current) { const next = renameGraphNode(current, id, name); if (next !== current) commitDraft(next); } }}
             layout={layout()} setLayout={setLayout}
-            selectRevision={(table, revision) => afterBatch(() => selectRevision(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter}
+            selectRevision={(table, revision) => afterBatch(() => selectRevision(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter} openGenerateColumn={() => afterBatch(() => createOperator('table.generate-column'))}
             batch={{ current: cellBatch(), start: startBatch, stage: stageCells, apply: applyBatch, cancel: cancelBatch,
               changed: batchChanged(), branches: batchBranches(), applyLabel: batchApplyLabel(), error: batchError() }} />
         </Show>
@@ -899,7 +929,7 @@ function App() {
         </section>
       </main>
       <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} tableTransform={tableTransformSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
+        assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} tableTransform={tableTransformSettings()} generate={generateSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
         simulation={simulation()?.manifest} draftRevision={draft()?.revision} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
         replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
     </div>

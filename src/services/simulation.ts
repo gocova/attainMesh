@@ -1,7 +1,7 @@
 import type { Draft, NodeId, TableId } from '../model/project.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { generatorVariableErrors } from '../model/generator.ts';
-import { captureProjectExecution } from '../model/table-graph.ts';
+import { captureProjectExecution, planProjectExecution } from '../model/table-graph.ts';
 import { hasDraftErrors, type JobId, type RunIdentity } from './run.ts';
 
 export const executionVersion = 'unified-v1';
@@ -49,11 +49,21 @@ export function makeManifest(draft: Draft, table: TableId, revision: string, cou
     throw new Error(`Simulation tables are limited to ${simulationLimits.tableRows} rows.`);
   }
   const nodes = snapshot.programs.flatMap(program => program.nodes);
-  const defaultNode = nodes.find(node => node.operation === 'generator.draw') ?? nodes.at(-1);
+  const generated = new Set([...snapshot.nodes, ...snapshot.related.flatMap(item => item.nodes)]
+    .filter(node => node.operator === 'table.generate-column').map(node => node.id));
+  if (generated.size) {
+    const { plan } = planProjectExecution(snapshot, {
+      seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] },
+    });
+    const failure = plan.diagnostics.find(item => item.severity === 'error' && generated.has(item.node));
+    if (failure) throw new Error(failure.message);
+  }
+  const defaultNode = snapshot.nodes.some(node => generated.has(node.id))
+    ? snapshot.outputNode : (nodes.find(node => node.operation === 'generator.draw') ?? nodes.at(-1))?.id;
   if (!defaultNode) throw new Error('Add a simulation program for this table before running.');
   return {
     snapshot: structuredClone(snapshot), projectId: draft.project.id, projectRevision: draft.revision, jobId: crypto.randomUUID() as JobId,
-    table, revision, defaultNode: defaultNode.id, seed: 'simulation-v1', count, batchSize, executionVersion, streamVersion, keyEncodingVersion,
+    table, revision, defaultNode, seed: 'simulation-v1', count, batchSize, executionVersion, streamVersion, keyEncodingVersion,
   };
 }
 

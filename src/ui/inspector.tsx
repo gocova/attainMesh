@@ -1,3 +1,4 @@
+import GenerateColumnInspector, { type GenerateSettings } from './generated-column-inspector.tsx';
 import { createSignal, For, Show } from 'solid-js';
 import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
 import type { ColumnId, InputTable, Node, ProjectVariable, Revision, RowKey } from '../model/project.ts';
@@ -118,6 +119,7 @@ export default function Inspector(props: {
   pendingCellBatch: boolean;
   tableOperator?: Omit<ComponentProps<typeof TableCommandEditor>, 'cancel'> & { key: string; inputLabel: string; cancel?: () => void };
   tableTransform?: TableTransformSettings;
+  generate?: GenerateSettings;
   tableInputPicker?: { title: string; selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
   filterHandoff?: (output?: InputTable) => void;
   operator?: Omit<ComponentProps<typeof OperatorInspector>, 'cancel'> & { cancel?: () => void };
@@ -155,11 +157,12 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={() => props.replayWorld()}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>;
-  const configuring = () => props.tableTransform || props.operator || props.group || props.tableOperator || props.tableInputPicker;
+  const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.tableInputPicker;
   return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
     <Show when={!props.tableTransform}>
     <div class="panel-title"><strong>Inspector</strong></div>
     {worldReplay()}
+    <Show when={props.generate?.key} keyed>{_key => <GenerateColumnInspector settings={props.generate!} />}</Show>
     <Show when={!props.tableOperator && !props.group && props.tableInputPicker}>{picker =>
       <section class="group-inspector" aria-label="Table operator settings">
         <OperatorInspectorHeader title={picker().title} cancel={picker().cancel} disabled />
@@ -198,7 +201,7 @@ export default function Inspector(props: {
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? discard : props.cancelGroup}
       inputPicker={props.tableInputPicker ? inputPicker() : undefined} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
-      <Show when={props.node} fallback={<Show when={!props.group && !props.operator && !props.tableOperator && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
+      <Show when={props.node} fallback={<Show when={!props.generate && !props.group && !props.operator && !props.tableOperator && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
         <p class="eyebrow">NODE</p><h2 class="operator-label"><OperatorIcon operation={node().operation} />{node().label}</h2><p class="muted">{node().operation}</p>
         <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
       </>}</Show>

@@ -2,6 +2,9 @@ import type { Cell, ColumnId, InputTable, RowKey } from './project.ts';
 import { availableName, checkTableSize, preserveColumnVisibility, type ColumnLayout, type JoinCommand } from './table.ts';
 
 export function joinColumns(left: ColumnLayout, right: ColumnLayout, command: JoinCommand) {
+  if ([left, right].some(input => input.columns.some(column => column.worldVarying))) {
+    throw new Error('Join cannot consume world-varying columns. Remove generated columns first.');
+  }
   if (!Array.isArray(command.rules) || !command.rules.length) throw new Error('Add at least one match rule.');
   const leftById = new Map(left.columns.map(col => [col.id, col]));
   const rightById = new Map(right.columns.map(col => [col.id, col]));

@@ -12,7 +12,7 @@ This ledger records the approved stage plan and the evidence for each completed 
 | Prompt | Status |
 |---|---|
 | [01 · Project variables](01-project-variables.md) | Complete and independently verified. |
-| [02 · Generate column](02-generate-column.md) | Pending |
+| [02 · Generate column](02-generate-column.md) | Complete and independently verified. |
 | [03 · World preview](03-world-preview.md) | Pending |
 | [04 · Sort rows](04-sort-rows.md) | Pending |
 | [05 · Concat](05-concat.md) | Pending |
@@ -73,4 +73,68 @@ Typecheck and the production build passed. The focused unit set passed 50/50 and
 
 The existing 40-row, 10,000-world draw benchmark took 79.9 ms in the worker and 208 ms wall time, with 92,520 bytes of peak column buffers and a 16.7 ms maximum sampled UI timer delay. Its cross-batch replay checks passed. This run used asset defaults.
 
-The completed snapshot is held in memory for the current session. Prompt 02, Prompt 03, and the stage benchmark with a generated column remain pending. Dedicated bundle sizing was outside this review.
+The completed snapshot is held in memory for the current session. At the close of the Prompt 01 review, Prompt 02, Prompt 03, and the stage benchmark with a generated column remained pending. Dedicated bundle sizing was outside that review.
+
+## Prompt 02 implementation plan
+
+1. Trace the table operator lifecycle, world-aware table representation, generator kernels, Inspector handoffs, and worker replay before implementing the increment.
+2. Add a persisted Generate column recipe and schema inference, then support bounded world-varying column execution and parameter resolution using stable row, column, variable, and world identities.
+3. Add table and graph actions that open the same Inspector, including editable distribution fields and bindings, validation, cancellation, and reopen behavior.
+4. Verify exact draws, invalid cases, downstream arithmetic, replay and batch invariance with focused unit and browser coverage. Run applicable Yarn checks and record actual performance and limitations. Leave Prompt 03 pending.
+
+### Prompt 02 discovery (historical)
+
+CodeGraph reported 80 indexed files and an up-to-date index. `commitTableCommand` currently materializes an `InputTable` during authoring, while `UnifiedValue` holds either a table or a numeric column and `table.column` projects only invariant row cells. Generate column therefore requires coordinated changes to schema inference, table values, downstream operators, buffer accounting, and snapshot replay. The existing `generator.draw` sampler and project-variable resolution can provide addressed draws and scalar values, but the current source override representation does not provide per-world parameter columns.
+
+Implementation and browser/replay verification have not yet been performed. All Prompt 02 acceptance checks remain open. The existing Prompt 01 results above are historical and do not establish Generate column behavior.
+
+Continuation investigation confirmed that `executeUnified` budgets only outputs whose schema is a numeric column, and dynamically re-infers table schemas from materialized `InputTable` rows. A generated-column implementation must preserve world-column schema and buffer ownership across that reinference, account for those buffers before allocation, and prevent operators that read only invariant cells from silently consuming world-varying data. `yarn typecheck` passed on the unchanged production code. No Generate column implementation or browser/replay evidence was produced in this continuation; Prompt 02 remains pending.
+
+## Prompt 02 implementation and acceptance
+
+- The table’s Add column menu and the graph toolbar open the same Inspector. Input A starts on the current revision. The Inspector supports fixed values, compatible input columns and typed project variables for distribution parameters, including routing branches. Applying creates a selectable node and one revision with the generated output column marked read-only. Selecting the saved node reopens its recipe. Applying a changed recipe creates a sibling when Input A stays on the original parent.
+- The lineage stores the recipe and stable output column ID. Schema inference marks the output as world-varying and allocates no draw buffers. Apply validates and preflights one world through the shared registry before publishing the new revision. Shared table rows and metadata stay separate from runtime Float64 values and validity buffers. Numeric projection reuses the generated buffer and preserves both axes. Subsequent generators can reference a generated parameter at its current row and world.
+- Batch planning accounts for generated buffers and potential copies when a filter retains invariant row membership. Worker metrics count actual unique buffers. Filtering by an invariant input, selecting columns, renaming and removing columns preserve applicable world buffers. Operators requiring invariant cells reject unsupported world inputs. Use numeric projection and graph arithmetic for calculations involving generated columns.
+- The manifest captures referenced variables from the requested lineage and related table inputs. Settings warn before breaking a generated binding. A new run checks generated references before launch, so a removed variable leaves the earlier captured run available for replay.
+- Unit coverage checks exact 80% and 120% draws, a Boolean column binding, fixed values, an upstream generated parameter, projection and arithmetic, incompatible or missing inputs, negative volatility, atomic rejection, empty and filtered inputs, memory limits, and addressed draw equality across world batches and reordered input rows.
+- The existing replay Inspector displays bounded numeric results for a generated table. The spreadsheet exposes its schema and read-only column. Selecting and rendering a world in the spreadsheet belongs to Prompt 03. Saved run snapshots are held in memory for the current session.
+
+### Prompt 02 initial verification (historical)
+
+- CodeGraph found 80 indexed files before implementation. Symbol exploration traced table lineage, generator resolution, and execution. The refreshed index contains 84 files.
+- `yarn typecheck`, `yarn test` (79/79), `yarn build`, and `git diff --check` passed. Dedicated bundle sizing was skipped.
+- `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1` passed 49/49 in 52.3 seconds, including standalone generator, asset, Quick fixture, and table regression cases.
+- Chrome verified the preselected Input A, both authoring actions, atomic rejection of a blank name, cancellation, one linked revision on Apply, and reopening the stored binding. In a two-row roster, a zero-volatility Gaussian and a second generator reading that output both returned 0.8 and 1.2. A projection fed a multiplication node and replay returned 0.6400000000000001 and 1.44. After deleting the referenced volatility variable, the earlier run still replayed 0.8 and 1.2 and the fresh run reported the broken binding.
+- In Chrome, a 40-row generated Gaussian column over 10,000 worlds at batch size 256 used 92,160 peak column-buffer bytes and 71.7 ms of worker time. Wall time was 222.1 ms, with a 20 ms maximum gap on a 10 ms UI timer. All 40 outputs of the final world matched exactly between the completed batch, an explicit single-world replay, and a fresh run at batch size 97.
+
+Prompt 03 remains pending.
+
+## Prompt 02 independent review
+
+The shared Inspector, one-world Apply preflight, and bounded output in the existing replay Inspector provide production coverage for both authoring routes and the worker. The [Prompt 02 handoff](02-generate-column.md#implementation-handoff) records how this fits with the next prompt.
+
+- Fixed scalar validation on empty inputs. A negative standard deviation fails even when a different parameter is supplied by a column and there are zero rows. Constraints that need row data still report the failing parameter or distribution rule with row and world context.
+- Fixed filter budgeting to reserve memory for actual retained rows before allocating their buffers. Numeric projection still shares the generated buffer. Unit coverage checks both sides of the filter-copy budget boundary and verifies that per-world values from a stochastic upstream generator feed a downstream parameter.
+- Restored editing of invariant data in derived revisions. Generated cells stay read-only. Filter, calculation, resize, and join validation rejects unsupported uses before interpreting empty grid cells as values. Reopening a node with a deleted variable shows the broken binding in its Inspector.
+- Browser coverage checks both entry points, invalid Apply, cancellation, read-only cells, exact worker replay, and a broken binding on the reopened node. The benchmark checks that all 40 finite values match across batch sizes and explicit replay. Benchmark instrumentation lives in the Playwright spec. Review found no test-only code in the production diff.
+
+### Review commands
+
+```sh
+yarn typecheck
+yarn build
+yarn node --experimental-strip-types --test tests/unit/{generated-column,unified,generators,simulation,table-graph,table,calculated-column,group-by,variables,allocation-0a}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 \
+  generated-column-0e.spec.ts generators-07.spec.ts variables-0e.spec.ts simulation-07.spec.ts fixture.spec.ts \
+  spreadsheet.spec.ts operator-inspector-0a.spec.ts commercial-0a.spec.ts add-columns-06.spec.ts \
+  table-transforms.spec.ts group-by-06.spec.ts
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 \
+  add-columns-06.spec.ts -g 'typed blank columns use the toolbar'
+git diff --check
+```
+
+Typecheck, production build, and 66 affected unit tests passed. Chrome passed 29 of the 30 affected cases on the first run. Chrome timed out opening a page before the blank-column test ran. That case passed on its isolated retry.
+
+The 40-row, 10,000-world generated-column run at batch size 256 took 76.6 ms in the worker and 238.9 ms wall time. Peak column buffers used 92,160 bytes. A 10 ms UI timer saw a maximum gap of 40.8 ms during execution. All 40 final-world values matched an explicit replay and a fresh run at batch size 97. This measures timer responsiveness during simulation.
+
+The spreadsheet world picker, paged output, and world-picker responsiveness remain Prompt 03 gates. Dedicated bundle sizing was outside this review.

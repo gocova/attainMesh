@@ -33,7 +33,7 @@ export const operatorGroups = [
   { label: 'Math', color: '#1d4ed8', operations: ['add', 'subtract', 'multiply', 'divide', 'max'] },
   { label: 'Logic', color: '#7c3aed', operations: ['gt', 'gte', 'lt', 'lte', 'eq', 'select'] },
   { label: 'Allocation and lookup', color: '#b45309', operations: ['generator.draw', 'allocate', 'group.sum', 'allocate.table', 'group.sum.table', 'lookup', 'table.lookup', 'consume'] },
-  { label: 'Rows and columns', color: '#be123c', operations: ['table.resize', 'table.join', 'table.range', 'table.edit-cells', 'table.add-row', 'table.remove-row', 'table.select', 'table.filter', 'table.group-by', 'table.add-column', 'table.calculate-column', 'table.rename-column', 'table.remove-column', 'table.change-type'] },
+  { label: 'Rows and columns', color: '#be123c', operations: ['table.resize', 'table.join', 'table.range', 'table.edit-cells', 'table.add-row', 'table.remove-row', 'table.select', 'table.filter', 'table.group-by', 'table.add-column', 'table.calculate-column', 'table.generate-column', 'table.rename-column', 'table.remove-column', 'table.change-type'] },
 ].map(group => ({
   label: group.label,
   items: group.operations.map(operation => ({

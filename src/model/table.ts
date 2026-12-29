@@ -1,3 +1,4 @@
+import type { GenerateColumn } from './generated-column.ts';
 import type { Calculation, Cell, Column, ColumnId, Diagnostic, Draft, InputTable, Revision, RowKey, TableId, ValueType } from './project.ts';
 import { arithmeticUnit } from '../core/units.ts';
 
@@ -146,6 +147,7 @@ export type TableCommand =
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
   | { kind: 'group-by'; keys: readonly ColumnId[]; keyColumn: ColumnId; keyLabel: string; aggregates: readonly { readonly id: ColumnId; readonly label: string; readonly operation: 'count' | 'sum' | 'average'; readonly column?: ColumnId }[] }
   | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType; currency?: string; initializeNulls?: boolean }
+  | GenerateColumn
   | ({ kind: 'calculate-column'; id: ColumnId; label: string } & Calculation)
   | { kind: 'rename-column'; id: ColumnId; label: string }
   | { kind: 'remove-column'; id: ColumnId }
@@ -223,7 +225,7 @@ function describeResize<T extends TableStructure>(input: T, command: ResizeComma
 
 export function sameColumn(a: Column, b: Column): boolean {
   return a.id === b.id && a.label === b.label && a.type === b.type && a.internal === b.internal &&
-    a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
+    a.worldVarying === b.worldVarying && a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
     (a.type !== 'money' || (b.type === 'money' && a.currency === b.currency));
 }
 
@@ -284,6 +286,10 @@ function calculateRows(rows: InputTable['rows'], columns: readonly Column[]): In
 
 /** Validate references and derive row and column metadata without touching values. */
 export function describeTableCommand<T extends TableStructure>(input: T, command: TableCommand): T {
+  if ((command.kind === 'resize' || command.kind === 'group-by' || command.kind === 'add-row' || command.kind === 'remove-row') &&
+      input.columns.some(column => column.worldVarying)) {
+    throw new Error('This table operation cannot consume world-varying columns. Remove generated columns first.');
+  }
   if (command.kind === 'resize') return describeResize(input, command);
   if (command.kind === 'join') throw new Error('Join requires two table inputs.');
   let { columns, rows } = input;
@@ -296,7 +302,9 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         command.row + command.values.length > rows.length || command.column + width > targets.length) {
       throw new Error('The range extends beyond the table.');
     }
-    if (targets.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
+    const editedColumns = targets.slice(command.column, command.column + width);
+    if (editedColumns.some(col => col.worldVarying)) throw new Error('Generated columns are read-only.');
+    if (editedColumns.some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
   } else if (command.kind === 'edit-cells') {
     if (!Array.isArray(command.edits)) throw new Error('Provide a list of cell edits.');
     const rowIds = new Set(rows);
@@ -306,6 +314,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
       if (!edit || !rowIds.has(edit.rowId)) throw new Error('An edited row is unavailable.');
       const column = byColumn.get(edit.columnId);
       if (!column) throw new Error('An edited column is unavailable.');
+      if (column.worldVarying) throw new Error('Generated columns are read-only.');
       if (column.calculation) throw new Error('Calculated columns are read-only.');
       const edited = seen.get(edit.rowId) ?? new Set<ColumnId>();
       if (edited.has(edit.columnId)) throw new Error('A cell can only be edited once in a batch.');
@@ -319,7 +328,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     for (const id of Object.keys(command.values ?? {})) {
       const target = columns.find(c => c.id === id);
       if (!target || id === input.keyColumn) throw new Error('Invalid row value column.');
-      if (target.calculation) throw new Error('Calculated columns are read-only.');
+      if (target.calculation || target.worldVarying) throw new Error('Calculated columns are read-only.');
     }
     rows = [...rows, command.rowId];
   } else if (command.kind === 'remove-row') {
@@ -335,6 +344,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'filter') {
     const col = columns.find(item => item.id === command.column);
     if (!col) throw new Error('Filter column not found.');
+    if (col.worldVarying) throw new Error('A filter cannot consume a generated column. Choose an invariant column.');
     if (!['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is-null', 'not-null'].includes(command.operator)) throw new Error('Invalid filter operator.');
     if (command.operator === 'is-null' || command.operator === 'not-null') {
       if (command.value !== undefined) throw new Error('Null checks take no value.');
@@ -371,8 +381,14 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   } else if (command.kind === 'add-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
     columns = [...columns, column(command.id, command)];
+  } else if (command.kind === 'generate-column') {
+    if (!command.id || columns.some(c => c.id === command.id)) throw new Error('Column identity already exists or is missing.');
+    columns = [...columns, { id: command.id, label: command.label.trim(), type: 'ratio', worldVarying: true }];
   } else if (command.kind === 'calculate-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
+    if (columns.some(col => col.worldVarying && (col.id === command.left || col.id === command.right))) {
+      throw new Error('Project the generated column into graph arithmetic.');
+    }
     columns = [...columns, calculatedColumn(columns, command)];
   } else {
     const found = columns.find(c => c.id === command.id);
@@ -389,6 +405,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         break;
       case 'change-type':
         if (command.id === input.keyColumn && command.type !== 'text') throw new Error('The key column must remain text.');
+        if (found.worldVarying) throw new Error('Generated columns cannot change type.');
         if (found.calculation || columns.some(c => c.calculation?.left === command.id || c.calculation?.right === command.id)) throw new Error('Calculated columns and their inputs cannot change type.');
         if (found.type !== command.type) {
           columns = columns.map(c => c.id === command.id
@@ -497,6 +514,8 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       break;
     case 'add-column':
       if (command.initializeNulls) rows = rows.map(row => ({ ...row, cells: { ...row.cells, [command.id]: null } }));
+      break;
+    case 'generate-column':
       break;
     case 'calculate-column':
       rows = calculateRows(rows, columns);

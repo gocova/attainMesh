@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0E · Prompt 02
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Author a Generate column node](impl/261227_0E-draw_node_improvement/02-generate-column.md).
+
+- The shared Inspector opens from the spreadsheet, graph toolbar, or a saved Generate column node. It binds fixed values, typed input columns, and project variables to a recipe stored in table lineage. Numeric projection keeps the generated column's row and world axes for downstream arithmetic.
+- Review fixed validation on empty inputs and budgeted filter copies from retained rows. Invariant cells remain editable and a saved node identifies broken variable bindings. The worker replayed the captured values after a referenced variable was removed and blocked a fresh run.
+- Typecheck, production build, 66 affected unit tests, and 30 affected Chrome tests passed, including one browser setup retry. Chrome reproduced all 40 final-world values in a 10,000-world run across batch sizes 256 and 97 and explicit single-world replay. At batch size 256 the worker took 76.6 ms and peak column buffers used 92,160 bytes.
+- [Prompt 03](impl/261227_0E-draw_node_improvement/03-world-preview.md) owns the spreadsheet world picker, paged table output, and picker responsiveness.
+
+**Evidence** — [Stage ledger and independent review](impl/261227_0E-draw_node_improvement/STATUS.md#prompt-02-independent-review).
+
 ## v0.5 · Set 261227_0E · Prompt 01
 
 **Status** — Implemented and independently verified.

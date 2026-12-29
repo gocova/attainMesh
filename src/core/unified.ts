@@ -1,12 +1,20 @@
+import { compileDistribution } from './generators.ts';
+import { prepareGeneratedColumn, withParameters } from '../model/generated-column.ts';
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
-import type { Cell, Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
+import type { Cell, Column, ColumnId, InputTable, NodeId, ProjectVariable, RowKey, TableId } from '../model/project.ts';
 import { applyTableCommand, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, type TableCommand } from '../model/table.ts';
 import { joinColumns, joinTables } from '../model/table-join.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' }
+export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly world?: Axis; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
-export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
+type TableValue = { readonly kind: 'table'; readonly table: InputTable; readonly worldColumns?: ReadonlyMap<ColumnId, ColumnView> };
+export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | TableValue;
+export const outputColumns = (value: UnifiedValue): Iterable<ColumnView> =>
+  value.kind === 'column' ? [value.column] : value.worldColumns?.values() ?? [];
+const runtimeSchema = (value: UnifiedValue): UnifiedSchema => value.kind === 'column'
+  ? { kind: 'column', column: value.column.schema }
+  : { ...schemaForTable(value.table), world: value.worldColumns?.values().next().value?.schema.world };
 export interface GeneratorScope { readonly seed: string; readonly worlds: Axis }
 interface GeneratorInput extends GeneratorScope { readonly resolved: ResolvedGenerator }
 export interface Relationship {
@@ -32,14 +40,14 @@ export interface TableRelationship {
   readonly weight?: ColumnId;
   readonly missing: 'null' | 'error';
 }
-export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput; readonly relationship?: Relationship; readonly lookup?: Lookup; readonly tableLookup?: TableLookup; readonly tableRelationship?: TableRelationship; readonly publication?: NodeId; readonly publicationName?: string; readonly publicationScope?: string; readonly constant?: { readonly value: number; readonly unit: string } } }
+export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput; readonly generation?: GeneratorScope & { readonly variables: readonly ProjectVariable[] }; readonly relationship?: Relationship; readonly lookup?: Lookup; readonly tableLookup?: TableLookup; readonly tableRelationship?: TableRelationship; readonly publication?: NodeId; readonly publicationName?: string; readonly publicationScope?: string; readonly constant?: { readonly value: number; readonly unit: string } } }
 type IndexedLink = { readonly source: number; readonly target: number; readonly weight: number };
 export interface ExecutionCache { readonly relationships: Map<string, readonly IndexedLink[]> }
 interface UnifiedOperator {
   infer(node: UnifiedNode, inputs: readonly UnifiedSchema[]): UnifiedSchema | undefined;
   validate(node: UnifiedNode, inputs: readonly UnifiedSchema[]): readonly CoreDiagnostic[];
   prepare?(node: UnifiedNode, schema: UnifiedSchema, sources: ReadonlyMap<string, UnifiedValue>): UnifiedValue;
-  execute(node: UnifiedNode, inputs: readonly UnifiedValue[], schema: UnifiedSchema, prepared?: UnifiedValue, cache?: ExecutionCache): UnifiedValue;
+  execute(node: UnifiedNode, inputs: readonly UnifiedValue[], schema: UnifiedSchema, prepared?: UnifiedValue, cache?: ExecutionCache, allocate?: typeof allocateColumnBuffers): UnifiedValue;
 }
 export interface UnifiedPlan { readonly nodes: readonly UnifiedNode[]; readonly schemas: ReadonlyMap<NodeId, UnifiedSchema>; readonly diagnostics: readonly CoreDiagnostic[]; readonly registry: ReadonlyMap<string, UnifiedOperator> }
 const error = (node: UnifiedNode, code: string, message: string): CoreDiagnostic => ({ severity: 'error', code, message, node: node.id });
@@ -48,6 +56,8 @@ function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind === 'column' && b.kind === 'column') return sameColumnSchema(a.column, b.column);
   if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain || a.keyColumn !== b.keyColumn ||
       a.columns.length !== b.columns.length || !a.columns.every((column, index) => sameColumn(column, b.columns[index]))) return false;
+  if (a.world?.id !== b.world?.id || a.world?.keys.length !== b.world?.keys.length ||
+      a.world?.keys.some((key, index) => key !== b.world?.keys[index])) return false;
   if (a.dynamicRows) {
     if (a.rowSetKind === 'grouped' || a.rowSetKind === 'joined') return new Set(b.rows).size === b.rows.length;
     const indexes = new Map(a.rows.map((row, index) => [row, index]));
@@ -62,6 +72,9 @@ const tableSource: UnifiedOperator = {
   infer(node) { return node.params?.tableSchema; },
   validate(node) { return node.inputs.length || !node.params?.source || !node.params.tableSchema ? [error(node, 'invalid-table-source', 'Table source requires a binding and schema and no inputs.')] : []; },
   prepare(node, schema, sources) {
+    if (schema.kind === 'table' && schema.columns.some(column => column.worldVarying)) {
+      throw new Error('A generated column must execute from its lineage.');
+    }
     const value = sources.get(node.params!.source!);
     if (!value || value.kind !== 'table' || !sameSchema(schema, schemaForTable(value.table))) throw new Error('Table source does not match its schema.');
     return value;
@@ -71,8 +84,39 @@ const tableSource: UnifiedOperator = {
     return prepared;
   },
 };
+function retainWorldColumns(input: TableValue, table: InputTable, allocate: typeof allocateColumnBuffers): TableValue {
+  if (!input.worldColumns) return { kind: 'table', table };
+  const worldColumns = new Map<ColumnId, ColumnView>();
+  const indexes = new Map(input.table.rows.map((row, index) => [row.key, index]));
+  for (const { id } of table.columns) {
+    const column = input.worldColumns.get(id);
+    if (!column) continue;
+    if (table.rows.length === input.table.rows.length) {
+      worldColumns.set(id, column);
+      continue;
+    }
+    const schema = { ...column.schema, entity: { id: table.id, keys: table.rows.map(row => row.key) } };
+    const { values, validity } = allocate(schema);
+    for (let world = 0; world < schema.world!.keys.length; world++) {
+      table.rows.forEach((row, index) => {
+        const from = world * input.table.rows.length + indexes.get(row.key)!;
+        const to = world * table.rows.length + index;
+        values[to] = column.values[from];
+        validity[to] = column.validity[from];
+      });
+    }
+    worldColumns.set(id, { schema, values, validity, ownership: 'produced' });
+  }
+  return { kind: 'table', table, worldColumns };
+}
+
 const tableCommand: UnifiedOperator = {
-  infer(node, inputs) { const input = getTable(inputs[0]), command = node.params?.command; return input && command ? describeTableCommand(input, command) : undefined; },
+  infer(node, inputs) {
+    const input = getTable(inputs[0]), command = node.params?.command;
+    if (!input || !command) return;
+    const schema = describeTableCommand(input, command);
+    return schema.columns.some(column => column.worldVarying) ? schema : { ...schema, world: undefined };
+  },
   validate(node, inputs) {
     const command = node.params?.command, input = getTable(inputs[0]);
     if (node.inputs.length !== 1 || !input || !command) return [error(node, 'invalid-table-command', 'A table command needs one table input and parameters.')];
@@ -84,11 +128,76 @@ const tableCommand: UnifiedOperator = {
       return [error(node, 'invalid-table-command', cause instanceof Error ? cause.message : 'Invalid table command.')];
     }
   },
-  execute(node, inputs) {
+  execute(node, inputs, _schema, _prepared, _cache, allocate = allocateColumnBuffers) {
     const input = inputs[0]; if (input?.kind !== 'table') throw new Error('Expected a table input.');
-    return { kind: 'table', table: applyTableCommand(input.table, node.params!.command!) };
+    return retainWorldColumns(input, applyTableCommand(input.table, node.params!.command!), allocate);
   },
 };
+const generateColumn: UnifiedOperator = {
+  infer(node, inputs) {
+    const input = getTable(inputs[0]), recipe = node.params?.command, scope = node.params?.generation;
+    if (!input || recipe?.kind !== 'generate-column' || !scope) return;
+    return { ...describeTableCommand(input, recipe), world: scope.worlds };
+  },
+  validate(node, inputs) {
+    try {
+      const input = getTable(inputs[0]), recipe = node.params?.command, scope = node.params?.generation;
+      if (inputs.length !== 1 || !input || recipe?.kind !== 'generate-column' || !scope?.seed || !validAxis(scope.worlds)) {
+        throw new Error('Generate column needs one input table, a recipe and a simulation scope.');
+      }
+      if (!validAxis({ id: input.tableId, keys: input.rows })) throw new Error('Generator source row identities must be unique.');
+      if (input.world && (input.world.id !== scope.worlds.id || input.world.keys.length !== scope.worlds.keys.length ||
+          input.world.keys.some((key, index) => key !== scope.worlds.keys[index]))) throw new Error('Generated inputs must share the requested world axis.');
+      describeTableCommand(input, recipe);
+      prepareGeneratedColumn(recipe, input.columns, scope.variables);
+      return [];
+    } catch (cause) {
+      return [error(node, 'invalid-generate-column', (cause as Error).message)];
+    }
+  },
+  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
+    const input = inputs[0], recipe = node.params?.command, scope = node.params?.generation;
+    if (input.kind !== 'table' || schema.kind !== 'table' || recipe?.kind !== 'generate-column' || !scope) throw new Error('Invalid generated column.');
+    const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
+    const rowCount = input.table.rows.length;
+    const columnSchema: ColumnSchema = {
+      type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
+      entity: { id: schema.tableId, keys: schema.rows }, world: scope.worlds,
+    };
+    const { values, validity } = allocate(columnSchema);
+    const varies = bindings.some(binding => input.worldColumns?.has(binding.column));
+    input.table.rows.forEach((row, index) => {
+      let sampler: ReturnType<typeof compileDistribution> | undefined;
+      for (const [worldIndex, world] of scope.worlds.keys.entries()) {
+        const offset = worldIndex * rowCount + index;
+        try {
+          if (!sampler || varies) {
+            const parameters = new Map<string, Cell>();
+            for (const binding of bindings) {
+              const column = input.worldColumns?.get(binding.column);
+              const value = column ? (column.validity[offset] ? column.values[offset] : null) : row.cells[binding.column];
+              if (value == null || typeof value !== binding.type || (typeof value === 'number' && !Number.isFinite(value))) {
+                throw new Error(`Parameter ${binding.key} needs a present ${binding.type} value.`);
+              }
+              parameters.set(binding.key, value);
+            }
+            sampler = compileDistribution(bindings.length ? withParameters(base, parameters) : base,
+              { seed: scope.seed, binding: node.id, stream: 'generate-column', source: row.key });
+          }
+          values[offset] = sampler(world, 0);
+          validity[offset] = 1;
+        } catch (cause) {
+          const fields = bindings.length ? ` (input parameters: ${bindings.map(binding => binding.key).join(', ')})` : '';
+          throw new Error(`${recipe.label}, row ${row.key}, world ${world}: ${(cause as Error).message}${fields}`);
+        }
+      }
+    });
+    const worldColumns = new Map(input.worldColumns);
+    worldColumns.set(recipe.id, { schema: columnSchema, values, validity, ownership: 'produced' });
+    return { kind: 'table', table: { ...input.table, columns: schema.columns }, worldColumns };
+  },
+};
+
 const tableJoin: UnifiedOperator = {
   infer(node, inputs) {
     const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params?.command;
@@ -116,11 +225,16 @@ const projection: UnifiedOperator = {
   infer(node, inputs) {
     const table = getTable(inputs[0]), column = table?.columns.find(c => c.id === node.params?.column);
     if (!table || !column || (column.type !== 'money' && column.type !== 'ratio')) return;
-    return { kind: 'column', column: { type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio', nullable: true, entity: { id: table.tableId, keys: table.rows } } };
+    return { kind: 'column', column: { type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio', nullable: !column.worldVarying, entity: { id: table.tableId, keys: table.rows }, ...(column.worldVarying && { world: table.world }) } };
   },
   validate(node, inputs) { return node.inputs.length === 1 && projection.infer(node, inputs) ? [] : [error(node, 'invalid-projection', 'Select a numeric column from one table input.')]; },
   execute(node, inputs, schema) {
     const input = inputs[0]; if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected a table and numeric output.');
+    if (schema.column.world) {
+      const generated = input.worldColumns?.get(node.params!.column!);
+      if (!generated) throw new Error('Generated column buffer is unavailable.');
+      return { kind: 'column', column: generated };
+    }
     const values = new Float64Array(input.table.rows.length), validity = new Uint8Array(values.length);
     input.table.rows.forEach((row, i) => { const value = row.cells[node.params!.column!]; if (value == null) return; if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Table contains an invalid numeric value.'); values[i] = value; validity[i] = 1; });
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
@@ -451,7 +565,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['constant', constant], ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw], ['allocate', allocation], ['group.sum', allocation], ['allocate.table', tableAllocation], ['group.sum.table', tableAllocation], ['lookup', lookup], ['table.lookup', tableLookup], ['table.view', tableView], ['publish', publication], ['consume', publication],
-  ['table.join', tableJoin],
+  ['table.join', tableJoin], ['table.generate-column', generateColumn],
   ...(['range', 'resize', 'edit-cells', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
@@ -472,6 +586,11 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
     resolved.set(node.operator, op);
     const inputs = node.inputs.map(id => schemas.get(id)).filter((s): s is UnifiedSchema => s !== undefined);
     if (inputs.length !== node.inputs.length) { diagnostics.push(error(node, 'unresolved-input', 'An input schema is unresolved.')); continue; }
+    if (inputs.some(input => input.kind === 'table' && input.world) &&
+        op !== tableCommand && op !== generateColumn && op !== tableView && op !== projection && op !== generatorDraw) {
+      diagnostics.push(error(node, 'unsupported-world-table', 'This operator cannot consume a table with world-varying columns.'));
+      continue;
+    }
     const failures = op.validate(node, inputs); diagnostics.push(...failures);
     if (failures.some(d => d.severity === 'error')) continue;
     const schema = op.infer(node, inputs); if (schema) schemas.set(node.id, schema); else diagnostics.push(error(node, 'unresolved-schema', 'Output schema is unresolved.'));
@@ -487,6 +606,16 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
   const dynamic = new Set<NodeId>();
   const warnings: CoreDiagnostic[] = [];
   let columnBytes = 0;
+  function reserve(schema: ColumnSchema) {
+    if (!limits) return;
+    const length = (schema.entity?.keys.length ?? 1) * (schema.world?.keys.length ?? 1);
+    columnBytes += length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT);
+    if (columnBytes > limits.columnBytes) throw new Error('Batch exceeds the column buffer budget. Reduce batch size.');
+  }
+  const allocate: typeof allocateColumnBuffers = schema => {
+    reserve(schema);
+    return allocateColumnBuffers(schema);
+  };
   let current: UnifiedNode | undefined;
   try {
     for (const node of plan.nodes) {
@@ -500,7 +629,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       const inputValues = node.inputs.map(id => outputs.get(id)!);
       let expected = plan.schemas.get(node.id);
       if (node.inputs.some(id => dynamic.has(id))) {
-        const inputSchemas = inputValues.map(value => value.kind === 'table' ? schemaForTable(value.table) : { kind: 'column' as const, column: value.column.schema });
+        const inputSchemas = inputValues.map(runtimeSchema);
         const runtimeErrors = operator.validate(node, inputSchemas).filter(item => item.severity === 'error');
         if (runtimeErrors.length) throw new Error(runtimeErrors.map(item => item.message).join(' '));
         expected = operator.infer(node, inputSchemas);
@@ -508,13 +637,11 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
       }
       if (!expected) throw new Error('Runtime output schema is unresolved.');
       if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
-      if (limits && expected.kind === 'column') {
-        const { entity, world } = expected.column;
-        const length = (entity?.keys.length ?? 1) * (world?.keys.length ?? 1);
-        columnBytes += length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT);
-        if (columnBytes > limits.columnBytes) throw new Error('Batch exceeds the column buffer budget. Reduce batch size.');
+      if (expected.kind === 'column' && !(operator === projection && expected.column.world)) reserve(expected.column);
+      if (limits && operator === generateColumn && expected.kind === 'table' && expected.rows.length > limits.tableRows) {
+        throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }
-      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache);
+      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocate);
       if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }
@@ -523,7 +650,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
         const diagnostics = divisionWarnings(result.table, command.kind === 'calculate-column' ? command.id : undefined);
         warnings.push(...diagnostics.map(diagnostic => ({ ...diagnostic, node: node.id })));
       }
-      const actual = result.kind === 'table' ? schemaForTable(result.table) : { kind: 'column' as const, column: result.column.schema };
+      const actual = runtimeSchema(result);
       if (!sameSchema(expected, actual)) throw new Error('Output schema differs from inference.');
       outputs.set(node.id, result);
     }

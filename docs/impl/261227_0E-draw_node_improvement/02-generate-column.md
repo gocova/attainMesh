@@ -32,3 +32,11 @@ Use actual Input A rows after upstream transforms. An empty input produces zero 
 ## Completion report
 
 Record the authoring, inference, execution, and compatibility evidence in [STATUS.md](STATUS.md).
+
+## Implementation handoff
+
+Generate column stores its recipe and output column ID in the table revision graph. Apply runs a one-world preflight through the same registry used by batch execution and replay. Scalar constraints validate even on an empty input. Constraints involving input columns validate against the corresponding row and world.
+
+Invariant cell edits and column operations carry generated buffers forward. Filtering by an invariant column retains only matching rows in those buffers. To use generated values in arithmetic, project the numeric column into the graph. Join, Resize, and Group by require inputs without generated columns.
+
+The existing World replay Inspector can show up to 100 numeric values from a generated column. This provided an end-to-end worker check for Prompt 02. Prompt 03 owns the spreadsheet world picker and paged table output. See the [stage ledger](STATUS.md#prompt-02-independent-review) for review evidence.
