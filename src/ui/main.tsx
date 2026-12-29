@@ -1,13 +1,13 @@
 import { render } from '@solidjs/web';
-import { createEffect, createSignal, lazy, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, lazy, Show } from 'solid-js';
 import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, Revision, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
-import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, restoreTableRevision, seedTableGraph, tableExecutionSources, updateTableJoin } from '../model/table-graph.ts';
+import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, renameGraphNode, renameTable, restoreTableRevision, revisionLabels, seedTableGraph, tableExecutionSources, updateTableJoin, validateTableName } from '../model/table-graph.ts';
 import { executeUnified } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
-import { parseTypedValue, replaceTable, type CellEdit, type TableCommand } from '../model/table.ts';
+import { parseTypedValue, replaceTable, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
 import type { CellBatch } from './table.tsx';
@@ -92,7 +92,8 @@ function App() {
     const rows = new Map(batch.input.table.rows.map(row => [row.key, row]));
     for (const edit of updates) {
       const column = columns.get(edit.columnId)!;
-      const original = rows.get(edit.rowId)?.cells[edit.columnId];
+      const row = rows.get(edit.rowId);
+      const original = row && visibleCell(row, edit.columnId);
       const address = cellAddress(edit);
       let matchesInput = edit.value === null && original == null;
       if (edit.value !== null) {
@@ -178,6 +179,10 @@ function App() {
   let nextJob = 0;
   let openCsvImport: (trigger: HTMLElement) => void;
   const [importedTable, setImportedTable] = createSignal<TableId>();
+  const [newTableName, setNewTableName] = createSignal('');
+  const [newTableError, setNewTableError] = createSignal('');
+  let newTableDialog!: HTMLDialogElement;
+  let newTableTrigger: HTMLButtonElement | undefined;
 
   function importTable(table: InputTable) {
     addTable(table);
@@ -193,24 +198,55 @@ function App() {
         tables: [], programs: [], scenarios: [], policies: [],
       },
     };
-    commitDraft(replaceTable(current, table));
+    const label = validateTableName(current.project.tables, table.label);
+    commitDraft(replaceTable(current, { ...table, label }));
     setQuick(false);
   }
 
-  function newTable() {
-    const names = new Set(draft()?.project.tables.map(table => table.label));
+  function suggestImportName(base: string) {
+    const names = new Set(draft()?.project.tables.map(table => table.label.toLowerCase()));
+    let label = base;
+    for (let number = 2; names.has(label.toLowerCase()); number++) label = `${base} (${number})`;
+    return label;
+  }
+
+  function suggestNewTableName() {
+    const names = new Set(draft()?.project.tables.map(table => table.label.toLowerCase()));
     let number = 1;
-    while (names.has(`Table ${number}`)) number++;
+    while (names.has(`table ${number}`)) number++;
+    return `Table ${number}`;
+  }
+
+  function createTable(label: string) {
     addTable({
       id: crypto.randomUUID() as TableId,
-      label: `Table ${number}`,
+      label,
       columns: [{ id: crypto.randomUUID() as ColumnId, label: 'Column 1', type: 'text' }],
       rows: [],
     });
   }
 
+  function openNewTable(trigger: HTMLButtonElement) {
+    afterBatch(() => {
+      newTableTrigger = trigger;
+      setNewTableName(suggestNewTableName());
+      setNewTableError('');
+      newTableDialog.showModal();
+    });
+  }
+
+  function submitNewTable(event: SubmitEvent) {
+    event.preventDefault();
+    try {
+      createTable(newTableName());
+      newTableDialog.close();
+    } catch (cause) {
+      setNewTableError(cause instanceof Error ? cause.message : 'Unable to create the table.');
+    }
+  }
+
   function openWorkspace() {
-    if (!draft()?.project.tables.length) newTable();
+    if (!draft()?.project.tables.length) createTable(suggestNewTableName());
     else setQuick(false);
   }
 
@@ -344,13 +380,13 @@ function App() {
     showRevision(table, revision);
     if (graphNode?.command) setInspectorOpen(true);
   }
-  function editTable(table: TableId, action: TableCommand, revisedOutput?: string, nodeId?: NodeId, inputRevision?: string, inputB?: string): InputTable {
+  function editTable(table: TableId, action: TableCommand, revisedOutput?: string, nodeId?: NodeId, inputRevision?: string, inputB?: string, label?: string): InputTable {
     const current = draft();
     if (!current) throw new Error('No project loaded.');
     const input = getTableRevision(current, table, inputRevision ?? tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     if (revisedOutput !== undefined && revisedOutput !== input.id) throw new Error('The selected revision changed; reopen the editor.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, inputB, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by', replaceCells: revisedOutput !== undefined && action.kind === 'edit-cells' });
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, inputB, label, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by', replaceCells: revisedOutput !== undefined && action.kind === 'edit-cells' });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);
@@ -370,22 +406,20 @@ function App() {
     return id ? draft()?.project.tableGraph?.revisions.find(revision => revision.id === id) : undefined;
   };
 
-  const revisionLabel = (table: TableId, id: string, label: string) => {
-    const index = draft()?.project.tableGraph?.revisions.filter(item => item.tableId === table).findIndex(item => item.id === id) ?? -1;
-    return index < 0 ? label : `${label} · Revision ${index + 1}`;
-  };
+  const inputLabels = createMemo(() => {
+    const graph = draft()?.project.tableGraph;
+    return graph && revisionLabels(graph);
+  });
+  const revisionLabel = (id: string, fallback: string) => inputLabels()?.get(id) ?? fallback;
 
   const tableInputPicker = () => {
     const pending = pendingOperator(), graph = draft()?.project.tableGraph;
     if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join') return;
     const sourceRows = pending.operation === 'table.add-row' || pending.operation === 'table.remove-row';
-    const counts = new Map<TableId, number>();
     const options: { id: string; label: string }[] = [];
     for (const revision of graph.revisions) {
-      const index = (counts.get(revision.tableId) ?? 0) + 1;
-      counts.set(revision.tableId, index);
       if (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id)) {
-        options.push({ id: revision.id, label: `${revision.table.label} · Revision ${index}` });
+        options.push({ id: revision.id, label: revisionLabel(revision.id, revision.table.label) });
       }
     }
     return {
@@ -409,12 +443,7 @@ function App() {
       : pending?.operation === 'table.join' ? 'join'
       : command?.kind === 'resize' || command?.kind === 'join' ? command.kind : undefined;
     if (!kind) return;
-    const counts = new Map<TableId, number>();
-    const options = graph.revisions.map(revision => {
-      const index = (counts.get(revision.tableId) ?? 0) + 1;
-      counts.set(revision.tableId, index);
-      return { revision, label: `${revision.table.label} · Revision ${index}` };
-    });
+    const options = graph.revisions.map(revision => ({ revision, label: revisionLabel(revision.id, revision.table.label) }));
     return {
       key: pending?.id ?? revision!.id, kind, options,
       inputA: pending?.tableInput?.revision ?? node?.input ?? '',
@@ -430,7 +459,7 @@ function App() {
           return;
         }
         if (!branch && node?.input === inputA && (node.inputB ?? '') === inputB && JSON.stringify(action) === JSON.stringify(command)) return;
-        editTable(input.tableId, action, undefined, pending?.id, input.id, inputB || undefined);
+        editTable(input.tableId, action, undefined, pending?.id, input.id, inputB || undefined, node?.label);
         if (pending) cancelOperator();
       },
     };
@@ -460,7 +489,7 @@ function App() {
     const template = pending && tableCommandDraft(pending.operation);
     const chosen = draftInput();
     if (template && chosen) return {
-      key: `${pending.id}:${chosen.id}`, input: chosen.table, inputLabel: revisionLabel(chosen.tableId, chosen.id, chosen.table.label), cancel: cancelOperator,
+      key: `${pending.id}:${chosen.id}`, input: chosen.table, inputLabel: revisionLabel(chosen.id, chosen.table.label), cancel: cancelOperator,
       command: template.kind === 'add-row' ? { ...template, rowId: pending.id }
         : template.kind === 'add-column' || template.kind === 'calculate-column' ? { ...template, id: pending.id }
         : template.kind === 'filter' ? { ...template, column: chosen.table.columns.find(column => column.id === pending.filterColumn)?.id ?? '' }
@@ -472,12 +501,13 @@ function App() {
       },
     };
     if (selected()) return;
-    const command = current.project.tableGraph?.nodes.find(node => node.id === revision?.nodeId)?.command;
+    const node = current.project.tableGraph?.nodes.find(item => item.id === revision?.nodeId);
+    const command = node?.command;
     if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells' || command.kind === 'resize' || command.kind === 'join') return;
     const input = getTableRevision(current, table, revision.parent);
     if (!input) return;
     return {
-      key: revision.id, command, input: input.table, inputLabel: revisionLabel(table, input.id, input.table.label),
+      key: revision.id, command, input: input.table, inputLabel: revisionLabel(input.id, input.table.label),
       save: (replacement: TableCommand) => {
         if (draft() !== current || getTableRevision(current, table, tableSelection()[table])?.id !== revision.id) {
           throw new Error('The selected revision changed.');
@@ -486,7 +516,7 @@ function App() {
         if (replacement.kind === 'filter' || replacement.kind === 'calculate-column') {
           return editTable(table, replacement, revision.id);
         }
-        const next = commitTableCommand(current, table, input.id, replacement, () => crypto.randomUUID());
+        const next = commitTableCommand(current, table, input.id, replacement, () => crypto.randomUUID(), { label: node?.label });
         if (next === current) return;
         const output = getTableRevision(next, table)!;
         commitDraft(next);
@@ -689,7 +719,11 @@ function App() {
     const current = draft(), input = binding()?.execution?.tableInput;
     if (!current || !input) return [];
     const view = getTableRevision(current, input.table, input.revision ?? tableSelection()[input.table])?.table;
-    return view?.rows.map((row, index) => ({ id: row.key, label: view.keyColumn ? String(row.cells[view.keyColumn]) : `Row ${index + 1}` })) ?? [];
+    const keyColumn = view && visibleColumns(view).find(column => column.id === view.keyColumn);
+    return view?.rows.map((row, index) => {
+      const key = keyColumn && visibleCell(row, keyColumn.id);
+      return { id: row.key, label: key == null ? `Row ${index + 1}` : String(key) };
+    }) ?? [];
   };
   const quickStarter = () => programNodes().find(node => node.id === quickGeneratorNode);
   const simulationInput = () => {
@@ -727,7 +761,21 @@ function App() {
         <button data-action="cancel" autofocus onClick={() => samplePrompt?.close()}>Cancel</button>
       </div>
     </dialog>
-    <CsvImport registerImport={open => { openCsvImport = open; }} importTable={importTable} />
+    <dialog ref={newTableDialog} aria-labelledby="new-table-title" onClose={() => newTableTrigger?.focus()}>
+      <form class="name-form" onSubmit={submitNewTable}>
+        <h2 id="new-table-title">New table</h2>
+        <label>Table name <input autofocus required value={newTableName()} onInput={event => {
+          setNewTableName(event.currentTarget.value);
+          setNewTableError('');
+        }} /></label>
+        <Show when={newTableError()}><p role="alert">{newTableError()}</p></Show>
+        <div class="prompt-actions">
+          <button type="button" onClick={() => newTableDialog.close()}>Cancel</button>
+          <button type="submit" disabled={!newTableName().trim()}>Create table</button>
+        </div>
+      </form>
+    </dialog>
+    <CsvImport registerImport={open => { openCsvImport = open; }} importTable={importTable} suggestName={suggestImportName} />
     <header class="topbar"><a class="brand" href="#quick" onClick={event => { event.preventDefault(); afterBatch(() => setQuick(true)); }}><span class="logo">A</span> attainMesh</a>
       <Show when={!quick()}><a class="home-link" href="#quick" onClick={event => { event.preventDefault(); afterBatch(() => setQuick(true)); }}>Home</a></Show>
       <span class="top-project">{draft()?.project.label ?? 'No project loaded'}</span>
@@ -761,7 +809,7 @@ function App() {
           <p class="tree-heading">SNAPSHOTS &amp; RESULTS</p><p class="empty">No snapshots</p>
         </>}</Show>
       </aside></Show>
-      <Show when={!quick()}><OperatorToolbar newTable={() => afterBatch(newTable)} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
+      <Show when={!quick()}><OperatorToolbar newTable={openNewTable} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
       <main class={quick() ? 'content' : 'content authoring-content'}>
         <Show when={quick()}>
           <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
@@ -790,7 +838,7 @@ function App() {
             <Show when={draft()!.project.programs[0]}>{program =>
               <button onClick={() => openProgram(draft()!.project.programs.find(item => item.nodes.some(node => node.id === selected())) ?? program())}>View graph →</button>
             }</Show>
-            {draft()!.project.tables.map(table => <p>Table: {table.label} · {table.columns.map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
+            {draft()!.project.tables.map(table => <p>Table: {table.label} · {visibleColumns(table).map(column => `${column.label} (${column.type === 'money' ? `money, ${column.currency}` : column.type})`).join(', ')}</p>)}
           </section>
           <Show when={quickStarter()}>{starter =>
             <section class="card"><h2>Quick starter distribution</h2>
@@ -815,8 +863,10 @@ function App() {
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={!quick()}>
-          <TableWorkspace draft={draft()} newTable={() => afterBatch(newTable)} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
+          <TableWorkspace draft={draft()} newTable={openNewTable} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={table => afterBatch(() => selectTable(table))} tableSelection={tableSelection()} pathTips={pathTips()}
+            renameTable={(id, name) => { const current = draft(); if (current) { const next = renameTable(current, id, name); if (next !== current) commitDraft(next); } }}
+            renameNode={(id, name) => { const current = draft(); if (current) { const next = renameGraphNode(current, id, name); if (next !== current) commitDraft(next); } }}
             layout={layout()} setLayout={setLayout}
             selectRevision={(table, revision) => afterBatch(() => selectRevision(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter}
             batch={{ current: cellBatch(), start: startBatch, stage: stageCells, apply: applyBatch, cancel: cancelBatch,

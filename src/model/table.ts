@@ -71,7 +71,7 @@ function validate(table: InputTable): void {
   const keyColumn = table.columns.find(c => c.id === keyId);
   if (!keyColumn) throw new Error('A key column is required.');
   if (keyColumn.type !== 'text') throw new Error('The key column must be text.');
-  const keys = table.rows.map(row => row.cells[keyId]);
+  const keys = table.rows.filter(row => !(row.awaitingKey && row.cells[keyId] == null)).map(row => row.cells[keyId]);
   if (keys.some(key => typeof key !== 'string' || !key.trim())) throw new Error('Every row requires a nonempty text key.');
   if (new Set(keys).size !== keys.length) throw new Error('Duplicate keys are not allowed.');
 }
@@ -96,21 +96,49 @@ export function importCsv(preview: CsvPreview, mappings: readonly Mapping[], ide
   validate(table); return table;
 }
 const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+export type ColumnLayout = Pick<InputTable, 'columns' | 'keyColumn' | 'grain'>;
+
+export function isInternalColumn(table: ColumnLayout, column: Column): boolean {
+  // Older grouped revisions identify their generated column through keyColumn.
+  return column.internal === true || (table.grain === 'group' && column.id === table.keyColumn);
+}
+
+export function visibleColumns(table: ColumnLayout, retain: readonly string[] = []): readonly Column[] {
+  return table.columns.filter(column => !isInternalColumn(table, column) || retain.includes(column.id));
+}
+
+export function preserveColumnVisibility(table: ColumnLayout, column: Column): Column {
+  return isInternalColumn(table, column) && !column.internal ? { ...column, internal: true } : column;
+}
+
+export function orderWithInternalColumns(table: ColumnLayout, visibleOrder: readonly ColumnId[]): ColumnId[] {
+  const order = [...visibleOrder];
+  table.columns.forEach((column, index) => {
+    if (isInternalColumn(table, column)) order.splice(index, 0, column.id);
+  });
+  return order;
+}
+
+export function visibleCell(row: InputTable['rows'][number], column: ColumnId): Cell | undefined {
+  return row.generatedCells?.includes(column) ? null : row.cells[column];
+}
+
 export function exportCsv(table: InputTable): string {
-  return [table.columns.map(c => quote(c.label)).join(','), ...table.rows.map(row => table.columns.map(c => {
-    const value = row.cells[c.id]; return value == null ? '' : typeof value === 'string' ? quote(value) : String(value);
+  const columns = visibleColumns(table);
+  return [columns.map(c => quote(c.label)).join(','), ...table.rows.map(row => columns.map(c => {
+    const value = visibleCell(row, c.id); return value == null ? '' : typeof value === 'string' ? quote(value) : String(value);
   }).join(','))].join('\r\n') + '\r\n';
 }
 export type CellEdit = { readonly rowId: RowKey; readonly columnId: ColumnId; readonly value: string | null };
 
-export type ResizeCommand = { kind: 'resize'; rows: number; columns: number; id: string };
+export type ResizeCommand = { kind: 'resize'; rows: number; columns: number; id: string; visibleOnly?: true; blankKeys?: true };
 export type JoinRule = { readonly left: ColumnId; readonly right: ColumnId };
 export type JoinCommand = { kind: 'join'; rules: readonly JoinRule[]; columns: readonly ColumnId[] };
 
 export type TableCommand =
   | ResizeCommand | JoinCommand
   | { kind: 'edit-cells'; edits: readonly CellEdit[] }
-  | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
+  | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[]; visibleOnly?: true }
   | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
   | { kind: 'remove-row'; rowId: RowKey }
   | { kind: 'remove-row'; rowIds: readonly RowKey[] }
@@ -136,6 +164,15 @@ export function availableName(used: Set<string>, base: string): string {
   return name;
 }
 
+export function groupKeyLabel(
+  input: InputTable, keys: readonly ColumnId[],
+  aggregates: Extract<TableCommand, { kind: 'group-by' }>['aggregates'], base = 'Group key',
+): string {
+  const labels = new Set(input.columns.filter(column => keys.includes(column.id)).map(column => column.label));
+  for (const aggregate of aggregates) labels.add(aggregate.label);
+  return availableName(labels, base);
+}
+
 export function checkTableSize(rows: number, columns: number) {
   if (rows * columns > 1_000_000) throw new Error('The result would exceed 1,000,000 cells.');
 }
@@ -149,20 +186,30 @@ export function validateResizeSize(command: ResizeCommand) {
   checkTableSize(Math.max(1, command.rows), command.columns);
 }
 
+export function resizeColumnSelection(input: ColumnLayout, command: ResizeCommand) {
+  let remaining = command.columns;
+  return command.visibleOnly
+    ? input.columns.filter(column => isInternalColumn(input, column) || remaining-- > 0)
+    : input.columns.slice(0, command.columns);
+}
+
 function describeResize<T extends TableStructure>(input: T, command: ResizeCommand): T {
   validateResizeSize(command);
-  if (input.rows.length === command.rows && input.columns.length === command.columns) return input;
-  const keptColumns = input.columns.slice(0, command.columns);
+  const keptColumns = resizeColumnSelection(input, command);
+  const internalCount = command.visibleOnly ? keptColumns.filter(column => isInternalColumn(input, column)).length : 0;
+  const totalColumns = command.columns + internalCount;
+  checkTableSize(Math.max(1, command.rows), totalColumns);
+  if (input.rows.length === command.rows && input.columns.length === totalColumns) return input;
   const columnIds = new Set(keptColumns.map(col => col.id));
   const columnNames = new Set(keptColumns.map(col => col.label));
   const columns = keptColumns.map(col => {
     const { calculation, ...materialized } = col;
     return calculation && (!columnIds.has(calculation.left) || !columnIds.has(calculation.right)) ? materialized : col;
   });
-  for (let index = columns.length; index < command.columns; index++) {
+  for (let index = columns.length; index < totalColumns; index++) {
     columns.push({
       id: availableName(columnIds, `${command.id}:column:${index + 1}`) as ColumnId,
-      label: availableName(columnNames, `Column ${index + 1}`), type: 'text',
+      label: availableName(columnNames, `Column ${index + 1 - internalCount}`), type: 'text',
     });
   }
   const rows = input.rows.slice(0, command.rows);
@@ -175,7 +222,7 @@ function describeResize<T extends TableStructure>(input: T, command: ResizeComma
 }
 
 export function sameColumn(a: Column, b: Column): boolean {
-  return a.id === b.id && a.label === b.label && a.type === b.type &&
+  return a.id === b.id && a.label === b.label && a.type === b.type && a.internal === b.internal &&
     a.calculation?.left === b.calculation?.left && a.calculation?.right === b.calculation?.right && a.calculation?.operation === b.calculation?.operation &&
     (a.type !== 'money' || (b.type === 'money' && a.currency === b.currency));
 }
@@ -242,13 +289,14 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   let { columns, rows } = input;
   if (input.grain === 'group' && ['range', 'edit-cells', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
   if (command.kind === 'range') {
+    const targets = command.visibleOnly ? visibleColumns(input) : columns;
     const width = command.values[0]?.length;
     if (!width || command.values.some(row => row.length !== width)) throw new Error('Enter a rectangular range.');
     if (!Number.isInteger(command.row) || !Number.isInteger(command.column) || command.row < 0 || command.column < 0 ||
-        command.row + command.values.length > rows.length || command.column + width > columns.length) {
+        command.row + command.values.length > rows.length || command.column + width > targets.length) {
       throw new Error('The range extends beyond the table.');
     }
-    if (columns.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
+    if (targets.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
   } else if (command.kind === 'edit-cells') {
     if (!Array.isArray(command.edits)) throw new Error('Provide a list of cell edits.');
     const rowIds = new Set(rows);
@@ -303,8 +351,8 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     if (!command.aggregates.length) throw new Error('Add at least one aggregation.');
     const ids = [command.keyColumn, ...command.keys, ...command.aggregates.map(aggregate => aggregate.id)];
     if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('Output column IDs must be distinct.');
-    const output: Column[] = [{ id: command.keyColumn, label: command.keyLabel, type: 'text' }, ...groups.map(col => {
-      const { calculation: _calculation, ...group } = col!;
+    const output: Column[] = [{ id: command.keyColumn, label: command.keyLabel, type: 'text', internal: true }, ...groups.map(col => {
+      const { calculation: _calculation, ...group } = preserveColumnVisibility(input, col!);
       return group;
     })];
     for (const aggregate of command.aggregates) {
@@ -343,7 +391,8 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
         if (command.id === input.keyColumn && command.type !== 'text') throw new Error('The key column must remain text.');
         if (found.calculation || columns.some(c => c.calculation?.left === command.id || c.calculation?.right === command.id)) throw new Error('Calculated columns and their inputs cannot change type.');
         if (found.type !== command.type) {
-          columns = columns.map(c => c.id === command.id ? column(c.id, { label: c.label, type: command.type }) : c);
+          columns = columns.map(c => c.id === command.id
+            ? { ...column(c.id, { label: c.label, type: command.type }), ...(c.internal && { internal: true }) } : c);
         }
         break;
     }
@@ -362,29 +411,39 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
     if (output === input) return table;
     const retained = table.rows.slice(0, command.rows);
     const keys = new Set(keyColumn === undefined ? [] : retained.map(row => String(row.cells[keyColumn])));
+    const blankKey = command.blankKeys && columns.some(col => col.id === keyColumn && !isInternalColumn(table, col));
     const addedColumns = new Set(columns.slice(table.columns.length).map(col => col.id));
-    const rows = rowIds.map((key, index) => {
+    const rows: InputTable['rows'] = rowIds.map((key, index) => {
       const row = retained[index];
       if (row && columns.length === table.columns.length) return row;
       const cells = Object.fromEntries(columns
         .filter(col => !row || addedColumns.has(col.id) || Object.hasOwn(row.cells, col.id))
         .map(col => [col.id, row?.cells[col.id] ?? null]));
-      if (!row && keyColumn !== undefined) cells[keyColumn] = availableName(keys, `Row ${index + 1}`);
-      return { key, cells };
+      const generatedCells = row?.generatedCells?.filter(id => Object.hasOwn(cells, id));
+      if (!row && keyColumn !== undefined && !blankKey) cells[keyColumn] = availableName(keys, `Row ${index + 1}`);
+      const hidden = !row && keyColumn !== undefined && !blankKey ? [keyColumn] : generatedCells;
+      const awaitingKey = keyColumn !== undefined && (row ? row.awaitingKey : blankKey);
+      return { key, cells, ...(awaitingKey && { awaitingKey: true }), ...(hidden?.length && { generatedCells: hidden }) };
     });
     const resized = { ...table, columns, rows, keyColumn };
     validate(resized);
     return resized;
   }
   let rows = table.rows;
+  function updateCells(row: InputTable['rows'][number], cells: InputTable['rows'][number]['cells'], edited: (id: ColumnId) => boolean): InputTable['rows'][number] {
+    const generatedCells = row.generatedCells?.filter(id => !edited(id));
+    const awaitingKey = row.awaitingKey && (table.keyColumn === undefined || cells[table.keyColumn] == null);
+    return { key: row.key, cells, ...(generatedCells?.length && { generatedCells }), ...(awaitingKey && { awaitingKey }) };
+  }
   switch (command.kind) {
-    case 'range':
+    case 'range': {
+      const targets = command.visibleOnly ? visibleColumns(table) : columns;
       rows = rows.map((row, ri) => {
         const values = command.values[ri - command.row];
         if (!values) return row;
         const cells = { ...row.cells };
         values.forEach((value, ci) => {
-          const col = columns[command.column + ci];
+          const col = targets[command.column + ci];
           try {
             cells[col.id] = convert(value, col.type);
           } catch (error) {
@@ -392,9 +451,10 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
             throw new Error(`Row ${ri + 1}, ${col.label}: ${message}`);
           }
         });
-        return { ...row, cells };
+        return updateCells(row, cells, id => targets.slice(command.column, command.column + values.length).some(col => col.id === id));
       });
       break;
+    }
     case 'edit-cells': {
       const byRow = new Map<RowKey, CellEdit[]>();
       const byColumn = new Map(columns.map(column => [column.id, column]));
@@ -417,7 +477,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
             throw new Error(`Row ${index + 1}, ${column.label}: ${message}`);
           }
         }
-        return calculateRows([{ ...row, cells }], columns)[0];
+        return calculateRows([updateCells(row, cells, id => edits.some(edit => edit.columnId === id))], columns)[0];
       });
       break;
     }
@@ -464,7 +524,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       break;
     case 'group-by': {
       type Measure = { total: number; scale: number; count: number };
-      type Bucket = { values: (Cell | null)[]; count: number; measures: Measure[] };
+      type Bucket = { values: (Cell | null)[]; generatedCells: Set<ColumnId>; count: number; measures: Measure[] };
       const buckets = new Map<string, Bucket>();
       const groupingColumns = command.keys.map(id => table.columns.find(column => column.id === id)!);
       for (const row of rows) {
@@ -478,10 +538,11 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
         const key = `group:${JSON.stringify(groupingColumns.map((column, index) => [column.id, column.type, column.type === 'money' ? column.currency : null, values[index]]))}`;
         let bucket = buckets.get(key);
         if (!bucket) {
-          bucket = { values, count: 0, measures: command.aggregates.map(() => ({ total: 0, scale: 1, count: 0 })) };
+          bucket = { values, generatedCells: new Set(row.generatedCells), count: 0, measures: command.aggregates.map(() => ({ total: 0, scale: 1, count: 0 })) };
           buckets.set(key, bucket);
         }
         const group = bucket;
+        for (const id of group.generatedCells) if (!row.generatedCells?.includes(id)) group.generatedCells.delete(id);
         group.count++;
         command.aggregates.forEach((aggregate, index) => {
           if (aggregate.operation === 'count') return;
@@ -508,7 +569,8 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
           if (value !== null && !Number.isFinite(value)) throw new Error('Aggregation produced a non-finite result.');
           cells[aggregate.id] = value;
         });
-        return { key: key as RowKey, cells };
+        const generatedCells = command.keys.filter(id => bucket.generatedCells.has(id));
+        return { key: key as RowKey, cells, ...(generatedCells.length && { generatedCells }) };
       });
       break;
     }
@@ -516,7 +578,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       rows = rows.map(row => {
         const cells = { ...row.cells };
         delete cells[command.id];
-        return { ...row, cells };
+        return updateCells(row, cells, id => id === command.id);
       });
       break;
     case 'change-type':

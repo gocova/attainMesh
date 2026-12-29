@@ -1,10 +1,10 @@
-import type { Cell, Column, ColumnId, InputTable, RowKey } from './project.ts';
-import { availableName, checkTableSize, type JoinCommand } from './table.ts';
+import type { Cell, ColumnId, InputTable, RowKey } from './project.ts';
+import { availableName, checkTableSize, preserveColumnVisibility, type ColumnLayout, type JoinCommand } from './table.ts';
 
-export function joinColumns(left: readonly Column[], right: readonly Column[], command: JoinCommand) {
+export function joinColumns(left: ColumnLayout, right: ColumnLayout, command: JoinCommand) {
   if (!Array.isArray(command.rules) || !command.rules.length) throw new Error('Add at least one match rule.');
-  const leftById = new Map(left.map(col => [col.id, col]));
-  const rightById = new Map(right.map(col => [col.id, col]));
+  const leftById = new Map(left.columns.map(col => [col.id, col]));
+  const rightById = new Map(right.columns.map(col => [col.id, col]));
   for (const rule of command.rules) {
     const a = leftById.get(rule?.left), b = rightById.get(rule?.right);
     if (!a || !b) throw new Error('Choose a column from each table for every match rule.');
@@ -16,11 +16,11 @@ export function joinColumns(left: readonly Column[], right: readonly Column[], c
     throw new Error('Choose distinct columns from Table B.');
   }
   const ids = new Set(leftById.keys());
-  const labels = new Set(left.map(col => col.label));
-  return command.columns.map(source => {
+  const labels = new Set(left.columns.map(col => col.label));
+  const appended = command.columns.map(source => {
     const column = rightById.get(source);
     if (!column) throw new Error('An included column from Table B is unavailable.');
-    const { calculation: _calculation, ...valueColumn } = column;
+    const { calculation: _calculation, ...valueColumn } = preserveColumnVisibility(right, column);
     return {
       source, column: {
         ...valueColumn,
@@ -29,6 +29,7 @@ export function joinColumns(left: readonly Column[], right: readonly Column[], c
       },
     };
   });
+  return { columns: [...left.columns.map(column => preserveColumnVisibility(left, column)), ...appended.map(item => item.column)], appended };
 }
 
 type Row = InputTable['rows'][number];
@@ -39,8 +40,7 @@ function matchKey(row: Row, columns: readonly ColumnId[]) {
 
 /** Count all matches while materializing only the requested number of preview rows. */
 export function joinTables(left: InputTable, right: InputTable, command: JoinCommand, previewRows?: number) {
-  const appended = joinColumns(left.columns, right.columns, command);
-  const columns = [...left.columns, ...appended.map(item => item.column)];
+  const { columns, appended } = joinColumns(left, right, command);
   const rightKeys = command.rules.map(rule => rule.right);
   const leftKeys = command.rules.map(rule => rule.left);
   const index = new Map<string, Row[]>();
@@ -72,7 +72,9 @@ export function joinTables(left: InputTable, right: InputTable, command: JoinCom
       const match = matches[j];
       const values = appended.map(({ source, column }): [ColumnId, Cell] => [column.id, match?.cells[source] ?? null]);
       const key = j === 0 ? row.key : availableName(ids, JSON.stringify([row.key, match!.key])) as RowKey;
-      rows.push({ key, cells: { ...row.cells, ...Object.fromEntries(values) } });
+      const generatedCells = [...row.generatedCells ?? [], ...appended
+        .filter(({ source }) => match?.generatedCells?.includes(source)).map(({ column }) => column.id)];
+      rows.push({ key, cells: { ...row.cells, ...Object.fromEntries(values) }, ...(generatedCells.length && { generatedCells }) });
     }
   }
   const table: InputTable = { ...left, columns, rows, keyColumn: undefined };

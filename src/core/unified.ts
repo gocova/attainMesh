@@ -1,6 +1,6 @@
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Cell, Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
-import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, type TableCommand } from '../model/table.ts';
 import { joinColumns, joinTables } from '../model/table-join.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
@@ -94,7 +94,7 @@ const tableJoin: UnifiedOperator = {
     const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params?.command;
     if (!left || !right || command?.kind !== 'join') return;
     return {
-      ...left, columns: [...left.columns, ...joinColumns(left.columns, right.columns, command).map(item => item.column)],
+      ...left, columns: joinColumns(left, right, command).columns,
       keyColumn: undefined, dynamicRows: true, rowSetKind: 'joined',
     };
   },
@@ -210,7 +210,7 @@ const tableLookup: UnifiedOperator = {
     if (!left || !right || !config) return;
     const columns = config.columns.map(mapping => {
       const column = right.columns.find(item => item.id === mapping.source);
-      return column ? { ...column, id: mapping.output, label: mapping.label, calculation: undefined } : undefined;
+      return column ? { ...preserveColumnVisibility(right, column), id: mapping.output, label: mapping.label, calculation: undefined } : undefined;
     });
     if (columns.some(column => !column)) return;
     return { ...left, columns: [...left.columns, ...columns as Column[]] };
@@ -250,7 +250,9 @@ const tableLookup: UnifiedOperator = {
       if (!match && config.missing === 'error') throw new Error('Lookup key has no match.');
       const cells = { ...row.cells };
       for (const mapping of config.columns) cells[mapping.output] = match?.cells[mapping.source] ?? null;
-      return { ...row, cells };
+      const generatedCells = [...row.generatedCells ?? [], ...config.columns
+        .filter(mapping => match?.generatedCells?.includes(mapping.source)).map(mapping => mapping.output)];
+      return { ...row, cells, ...(generatedCells.length && { generatedCells }) };
     });
     return { kind: 'table', table: { ...left.table, columns: schema.columns, rows } };
   },

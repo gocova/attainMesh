@@ -60,6 +60,9 @@ button[data-action]:disabled { opacity: .55; cursor: default; }
 #results-content { max-height: 180px; overflow: auto; }
 dialog { max-width: min(760px, 90vw); max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; padding: 24px; }
 dialog::backdrop { background: #192a3977; }
+.name-form { display: grid; gap: 12px; min-width: min(260px, 65vw); }
+.name-form h2, .name-form p { margin: 0; }
+.name-form label, .table-name-field { display: grid; gap: 4px; }
 table { border-collapse: collapse; width: 100%; }
 caption, th, td { padding: 10px; text-align: left; border-bottom: 1px solid var(--line); }
 caption { font-weight: 700; }

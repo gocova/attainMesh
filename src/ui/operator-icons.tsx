@@ -18,11 +18,11 @@ export function WorkspaceIcon(props: { name: 'new-table' | 'import-csv' | 'expor
   </svg>;
 }
 
-export function OperatorToolbar(props: { enabled: boolean; canEditCells: boolean; newTable: () => void; create: (operation: string) => void }) {
+export function OperatorToolbar(props: { enabled: boolean; canEditCells: boolean; newTable: (trigger: HTMLButtonElement) => void; create: (operation: string) => void }) {
   return <aside class="operator-rail" aria-label="Operator palette">
     <div class="operator-toolbar" role="toolbar" aria-label="Operators" aria-orientation="vertical">
       <div class="operator-group" role="group" aria-label="Tables">
-        <div class="operator-buttons"><button aria-label="New table" title="New table" onClick={props.newTable}>
+        <div class="operator-buttons"><button aria-label="New table" title="New table" onClick={event => props.newTable(event.currentTarget)}>
           <WorkspaceIcon name="new-table" />
         </button></div>
       </div>

@@ -3,7 +3,7 @@ import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
-import { parseClipboardRange, parseTypedValue, type CellEdit, type TableCommand } from '../model/table.ts';
+import { parseClipboardRange, parseTypedValue, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
 
@@ -79,6 +79,7 @@ function cellEditor(multiline: boolean): EditorCtrCallable {
 
 export default function Spreadsheet(props: Props) {
   const grid: Grid = document.createElement('revo-grid');
+  const columns = createMemo(() => visibleColumns(props.table));
   const [selectedRows, setSelectedRows] = createSignal<ReadonlySet<RowKey>>(new Set());
   const [selectMultiple, setSelectMultiple] = createSignal(false);
   const staged = createMemo(() => {
@@ -202,13 +203,14 @@ export default function Spreadsheet(props: Props) {
   function commit(rowId: RowKey, columnId: ColumnId, values: (string | null)[][], initialVersion: number) {
     if (disposed || initialVersion !== version) throw new Error('The selected revision changed; try again.');
     const row = props.table.rows.findIndex(item => item.key === rowId);
-    const column = props.table.columns.findIndex(item => item.id === columnId);
+    const displayedColumns = columns();
+    const column = displayedColumns.findIndex(item => item.id === columnId);
     if (row < 0 || column < 0) throw new Error('The selected cell is no longer available.');
     if (props.batch.current) {
       const start = props.rows.indexOf(rowId), width = values[0]?.length;
       if (!width || values.some(line => line.length !== width)) throw new Error('Enter a rectangular range.');
-      if (start < 0 || start + values.length > props.rows.length || column + width > props.table.columns.length) throw new Error('The range extends beyond the table.');
-      const targets = props.table.columns.slice(column, column + width);
+      if (start < 0 || start + values.length > props.rows.length || column + width > displayedColumns.length) throw new Error('The range extends beyond the table.');
+      const targets = displayedColumns.slice(column, column + width);
       if (targets.some(target => target.calculation)) throw new Error('Calculated columns are read-only.');
       const edits: CellEdit[] = values.flatMap((line, y) => line.map((value, x) => ({
         rowId: props.rows[start + y], columnId: targets[x].id, value,
@@ -220,7 +222,10 @@ export default function Spreadsheet(props: Props) {
     if (props.sort && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
     const old = props.table;
     restoreCell = { row: rowId, column: columnId, x: column, y: props.rows.indexOf(rowId) };
-    const result = props.edit({ kind: 'range', row, column, values });
+    const result = props.edit({
+      kind: 'range', row, column, values,
+      ...(displayedColumns.length !== props.table.columns.length && { visibleOnly: true }),
+    });
     if (!result || result === old) restoreCell = undefined;
     return result;
   }
@@ -228,13 +233,13 @@ export default function Spreadsheet(props: Props) {
     event.preventDefault(); event.detail.event.preventDefault();
     if (props.table.grain === 'group') { props.report('Grouped views are read-only.'); return; }
     const initialVersion = version, tableId = props.table.id, revision = props.revision;
-    const rows = props.rows, columns = props.table.columns.map(column => column.id);
+    const rows = props.rows, columnIds = columns().map(column => column.id);
     try {
       const focused = await grid.getFocused();
       if (!focused || disposed || initialVersion !== version || tableId !== props.table.id || revision !== props.revision || rows !== props.rows) {
         throw new Error('Select a cell on the current revision.');
       }
-      const row = rows[focused.cell.y], column = columns[focused.cell.x];
+      const row = rows[focused.cell.y], column = columnIds[focused.cell.x];
       if (!row || !column) throw new Error('Select a cell on the current revision.');
       commit(row, column, parseClipboardRange(event.detail.dataText), initialVersion);
     } catch (error) { fail(error); }
@@ -252,7 +257,7 @@ export default function Spreadsheet(props: Props) {
       const pending = pendingClear, expectedVersion = version, rowIndex = event.detail.rowIndex, prop = event.detail.prop;
       void pending.then(async () => {
         if (disposed || version !== expectedVersion) return;
-        const column = props.table.columns.findIndex(item => item.id === prop);
+        const column = columns().findIndex(item => item.id === prop);
         if (column < 0 || !props.rows[rowIndex]) return;
         const target = { x: column, y: rowIndex };
         await grid.setCellsFocus(target, target);
@@ -271,14 +276,15 @@ export default function Spreadsheet(props: Props) {
     editing = undefined;
     try {
       const pending = staged().get(context.row);
+      const row = context.table.rows.find(row => row.key === context.row);
       const current = pending?.has(context.column)
-        ? pending.get(context.column) : context.table.rows.find(row => row.key === context.row)?.cells[context.column];
+        ? pending.get(context.column) : row && visibleCell(row, context.column);
       const value = event.detail.val === '' && current !== '' ? null : event.detail.val;
       const result = value === null && current == null
         ? context.table : commit(context.row, context.column, [[value]], context.version);
       if (!result) clearRejected();
       else if (result === context.table) {
-        const point = { x: props.table.columns.findIndex(column => column.id === context.column), y: context.index };
+        const point = { x: columns().findIndex(column => column.id === context.column), y: context.index };
         void grid.setCellsFocus(point, point);
       }
     } catch (error) {
@@ -301,13 +307,13 @@ export default function Spreadsheet(props: Props) {
       event.preventDefault(); original.preventDefault();
     } else if (original.key === 'F2') {
       event.preventDefault(); original.preventDefault();
-      const column = props.table.columns[focus.x];
+      const column = columns()[focus.x];
       if (props.table.grain === 'group') props.report('Grouped views are read-only.');
       else if (column?.calculation) props.report('Calculated columns are read-only.');
       else if (column) void grid.setCellEdit(focus.y, column.id);
     } else if (original.key === 'Tab') {
       event.preventDefault(); original.preventDefault();
-      const count = props.table.columns.length, index = focus.y * count + focus.x + (original.shiftKey ? -1 : 1);
+      const count = columns().length, index = focus.y * count + focus.x + (original.shiftKey ? -1 : 1);
       if (index < 0 || index >= props.rows.length * count) {
         void grid.clearFocus(); (index < 0 ? props.before() : props.after())?.focus(); return;
       }
@@ -320,9 +326,9 @@ export default function Spreadsheet(props: Props) {
   grid.addEventListener('beforecopyapply', copy as EventListener);
   grid.addEventListener('beforekeydown', keyboard as EventListener);
   for (const event of ['beforerangeedit', 'beforecut', 'clearregion', 'beforeautofill']) grid.addEventListener(event, e => e.preventDefault());
-  grid.addEventListener('focus', () => { if (!props.rows.length || !props.table.columns.length) return; const start = { x: 0, y: 0 }; void grid.setCellsFocus(start, start); void grid.scrollToRow(0); void grid.scrollToColumnIndex(0); });
+  grid.addEventListener('focus', () => { if (!props.rows.length || !columns().length) return; const start = { x: 0, y: 0 }; void grid.setCellsFocus(start, start); void grid.scrollToRow(0); void grid.scrollToColumnIndex(0); });
   let batchActive = false;
-  createEffect(() => ({ table: props.table, revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters,
+  createEffect(() => ({ table: props.table, columns: columns(), revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters,
     active: !!props.batch.current, staged: staged(), invalid: invalid() }), state => {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows || batchActive !== state.active);
     const target = changed || state.active ? restoreCell : undefined;
@@ -337,12 +343,12 @@ export default function Spreadsheet(props: Props) {
     }
     previousRevision = state.revision;
     previousRows = state.rows;
-    grid.columns = state.table.columns.map((column, index) => {
+    grid.columns = state.columns.map((column, index) => {
       const conditions = state.filters.filter(filter => filter.column === column.id)
         .map(filter => `${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`);
       const description = conditions.length ? conditions.map(condition => `Filter ${condition}`).join('; ') : undefined;
       return {
-        prop: column.id, name: column.label, size: index === state.table.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
+        prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
         columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
         cellProperties: ({ rowIndex }) => {
           const row = state.rows[rowIndex];
@@ -371,9 +377,13 @@ export default function Spreadsheet(props: Props) {
     });
     const byId = new Map(state.table.rows.map(row => [row.key, row]));
     displayedRows = state.rows;
-    grid.source = state.rows.map(id => ({ ...byId.get(id)?.cells, ...Object.fromEntries(state.staged.get(id) ?? []) }));
+    grid.source = state.rows.map(id => {
+      const row = byId.get(id);
+      const hidden = row?.generatedCells?.map(column => [column, null]) ?? [];
+      return { ...row?.cells, ...Object.fromEntries(hidden), ...Object.fromEntries(state.staged.get(id) ?? []) };
+    });
     if (target) {
-      const y = state.rows.indexOf(target.row), x = state.table.columns.findIndex(column => column.id === target.column);
+      const y = state.rows.indexOf(target.row), x = state.columns.findIndex(column => column.id === target.column);
       if (x < 0 || y < 0) void grid.clearFocus();
       else {
         void grid.setCellsFocus({ x, y }, { x, y });

@@ -8,7 +8,7 @@ import type { JSX } from '@solidjs/web';
 import GroupInspector from './group-inspector.tsx';
 import FilterInspector from './filter-inspector.tsx';
 import type { tableCommandDraft } from './operator-catalog.ts';
-import type { TableCommand } from '../model/table.ts';
+import { isInternalColumn, orderWithInternalColumns, visibleColumns, type TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
 import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
@@ -53,7 +53,7 @@ function RowCommandEditor(props: {
       <option value="">Choose a row</option>
       <For each={props.input.rows}>{(row, index) => <option value={row.key}>Row {index() + 1}</option>}</For>
     </select></label>}>
-      <For each={props.input.columns.filter(column => !column.calculation)}>{column =>
+      <For each={visibleColumns(props.input).filter(column => !column.calculation)}>{column =>
         <label>{column.label}<input value={values()[column.id] ?? ''} onInput={event => {
           const value = event.currentTarget.value;
           setValues(current => ({ ...current, [column.id]: value === '' && column.type !== 'text' ? null : value }));
@@ -71,7 +71,10 @@ function TableCommandEditor(props: {
   cancel: () => void;
   inputPicker?: JSX.Element;
 }) {
-  const [parameters, setParameters] = createSignal(() => JSON.stringify(props.command, null, 2));
+  const internalIds = () => new Set(props.input.columns.filter(column => isInternalColumn(props.input, column)).map(column => column.id));
+  const [parameters, setParameters] = createSignal(() => JSON.stringify(props.command.kind === 'select'
+    ? { ...props.command, columns: props.command.columns.filter(id => !internalIds().has(id)) }
+    : props.command, null, 2));
   const [message, setMessage] = createSignal('');
   return <section class="group-inspector" aria-label="Table operator settings">
     <OperatorInspectorHeader title={operatorDetails(`table.${props.command.kind}`)?.label ?? props.command.kind} cancel={props.cancel}
@@ -79,13 +82,14 @@ function TableCommandEditor(props: {
       try {
         const command: TableCommand = JSON.parse(parameters());
         if (command?.kind !== props.command.kind) throw new Error('Keep the selected operator kind.');
-        props.save(command);
+        props.save(command.kind === 'select' && Array.isArray(command.columns)
+          ? { ...command, columns: orderWithInternalColumns(props.input, command.columns) } : command);
         setMessage('Operator saved.');
       } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
     }} />
     {props.inputPicker}
     <label>Table parameters (JSON)<textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
-    <details><summary>Input columns</summary><For each={props.input.columns}>{column =>
+    <details><summary>Input columns</summary><For each={visibleColumns(props.input)}>{column =>
       <p>{column.label} ({column.id})</p>
     }</For></details>
     <p role="status" aria-label="Table operator configuration">{message()}</p>

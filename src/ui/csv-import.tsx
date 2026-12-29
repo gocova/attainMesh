@@ -8,8 +8,10 @@ const types: readonly ValueType[] = ['text', 'money', 'ratio', 'boolean'];
 export default function CsvImport(props: {
   registerImport: (open: (trigger: HTMLElement) => void) => void;
   importTable: (table: InputTable) => void;
+  suggestName: (base: string) => string;
 }) {
-  const [preview, setPreview] = createSignal<{ csv: CsvPreview; label: string }>();
+  const [preview, setPreview] = createSignal<CsvPreview>();
+  const [name, setName] = createSignal('');
   const [mapping, setMapping] = createSignal<Mapping[]>([]);
   const [message, setMessage] = createSignal('');
   let readVersion = 0;
@@ -21,6 +23,7 @@ export default function CsvImport(props: {
     trigger = undefined;
     readVersion++;
     setPreview(undefined);
+    setName('');
     setMessage('');
     dialog?.close();
     if (!imported) queueMicrotask(() => opener?.focus());
@@ -37,7 +40,8 @@ export default function CsvImport(props: {
       if (version !== readVersion) return;
       const csv = parseCsv(text);
       setMapping(csv.headers.map(label => ({ label, type: 'text' })));
-      setPreview({ csv, label: file.name.replace(/\.csv$/i, '') || 'Imported roster' });
+      setName(props.suggestName(file.name.replace(/\.csv$/i, '').trim() || 'Imported roster'));
+      setPreview(csv);
       setMessage('Review column types before importing.');
     } catch (error) {
       if (version === readVersion) setMessage(error instanceof Error ? error.message : 'Could not read CSV.');
@@ -50,10 +54,10 @@ export default function CsvImport(props: {
 
   function importTable() {
     const parsed = preview();
-    if (!parsed) return;
+    if (!parsed || !name().trim()) return;
     try {
-      const table = importCsv(parsed.csv, mapping(), () => id() as RowKey, id() as TableId, parsed.csv.headers.map(() => id() as ColumnId));
-      props.importTable({ ...table, label: parsed.label });
+      const table = importCsv(parsed, mapping(), () => id() as RowKey, id() as TableId, parsed.headers.map(() => id() as ColumnId));
+      props.importTable({ ...table, label: name() });
       closeImport(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Import failed.');
@@ -77,9 +81,13 @@ export default function CsvImport(props: {
     }} /></label>
     <p role="status">{message()}</p>
     <Show when={preview()} keyed>{parsed => <div class="mapping">
-      <h2>CSV preview and mapping</h2><p>{parsed.csv.rows.length} rows.</p>
+      <label class="table-name-field">Table name <input value={name()} required onInput={event => {
+        setName(event.currentTarget.value);
+        setMessage('');
+      }} /></label>
+      <h2>CSV preview and mapping</h2><p>{parsed.rows.length} rows.</p>
       <div class="table-scroll"><table><thead><tr><th>Column</th><th>Type</th><th>First value</th></tr></thead><tbody>
-        {parsed.csv.headers.map((header, i) => <tr><th scope="row">{header}</th>
+        {parsed.headers.map((header, i) => <tr><th scope="row">{header}</th>
           <td><select aria-label={`Type for ${header}`} value={mapping()[i].type} onChange={event => updateMapping(i, { type: event.currentTarget.value as ValueType })}>
             {types.map(type => <option value={type}>{type}</option>)}
           </select>
@@ -87,10 +95,10 @@ export default function CsvImport(props: {
             <label>Currency <input aria-label={`Currency for ${header}`} value={mapping()[i].currency ?? 'USD'}
               onInput={event => updateMapping(i, { currency: event.currentTarget.value })} /></label>
           </Show></td>
-          <td>{parsed.csv.rows[0]?.[i]?.text ?? '—'}</td>
+          <td>{parsed.rows[0]?.[i]?.text ?? '—'}</td>
         </tr>)}
       </tbody></table></div>
-      <button data-action="apply" onClick={importTable}>Import table</button>
+      <button data-action="apply" disabled={!name().trim()} onClick={importTable}>Import table</button>
     </div>}</Show>
     <button data-action="cancel" onClick={() => closeImport()}>Cancel</button></dialog>;
 }

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, lazy, Show, Loading } from
 import type { ColumnId, Draft, InputTable, NodeId, RowKey, TableId, ValueType } from '../model/project.ts';
 import { executeUnified, planUnified, schemaForTable } from '../core/unified.ts';
 import {
-  exportCsv, type CellEdit, type TableCommand,
+  exportCsv, groupKeyLabel, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import { isSourceEditLineage, type TableRevision } from '../model/table-graph.ts';
@@ -75,15 +75,15 @@ function EditableTable(props: {
   let lastEdit: InputTable | undefined;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
   const rows = createMemo(() => new Map(props.table.rows.map(row => [row.key, row])));
-  const rowColumns = () => props.table.columns.filter(col => !col.calculation);
-  const columnIds = () => props.table.columns.map(column => column.id);
+  const rowColumns = () => visibleColumns(props.table).filter(col => !col.calculation);
+  const columnIds = () => visibleColumns(props.table).map(column => column.id);
   createEffect(() => ({ current: sort(), columns: columns() }), state => { if (state.current && !state.columns.has(state.current.column)) setSort(undefined); });
   const rowIds = createMemo(() => {
     const ids = props.table.rows.map(row => row.key);
     const selected = sort();
     if (!selected) return ids;
     return ids.sort((a, b) => {
-      const left = rows().get(a)?.cells[selected.column], right = rows().get(b)?.cells[selected.column];
+      const left = visibleCell(rows().get(a)!, selected.column), right = visibleCell(rows().get(b)!, selected.column);
       if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
       const result = left < right ? -1 : left > right ? 1 : 0;
       return selected.direction === 'ascending' ? result : -result;
@@ -117,10 +117,10 @@ function EditableTable(props: {
     queueMicrotask(() => menuGroup?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
   }
   function moveColumn(column: ColumnId, target: number) {
-    const ids = props.table.columns.map(item => item.id), index = ids.indexOf(column);
+    const ids = columnIds(), index = ids.indexOf(column);
     if (index < 0 || target < 0 || target >= ids.length || index === target) return;
     ids.splice(target, 0, ids.splice(index, 1)[0]);
-    if (edit({ kind: 'select', columns: ids })) requestAnimationFrame(() => focusColumn(column));
+    if (edit({ kind: 'select', columns: orderWithInternalColumns(props.table, ids) })) requestAnimationFrame(() => focusColumn(column));
     setMenu(undefined);
   }
   function openFilter(column: ColumnId) {
@@ -166,6 +166,10 @@ function EditableTable(props: {
   }
   props.registerEditGroup(openGrouping);
   const groupingInput = () => props.groupInput?.table;
+  const groupingColumns = () => {
+    const input = groupingInput();
+    return input ? visibleColumns(input, props.group?.keys) : [];
+  };
   const groupingMeasures = createMemo(() => groupingInput()?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? []);
   function closeGrouping() {
     setGroupDraft(undefined);
@@ -177,7 +181,8 @@ function EditableTable(props: {
       if (draft.revision !== props.revision) throw new Error('The selected revision changed; reopen grouping.');
       const input = groupingInput();
       if (!input) throw new Error('The grouping input is unavailable.');
-      const command: GroupCommand = { kind: 'group-by', keys: draft.keys, keyColumn: draft.keyColumn, keyLabel: draft.keyLabel, aggregates: draft.aggregates };
+      const keyLabel = groupKeyLabel(input, draft.keys, draft.aggregates, draft.keyLabel);
+      const command: GroupCommand = { kind: 'group-by', keys: draft.keys, keyColumn: draft.keyColumn, keyLabel, aggregates: draft.aggregates };
       const sourceId = 'group-preview-source' as NodeId, outputId = 'group-preview-output' as NodeId;
       const plan = planUnified([{ id: sourceId, operator: 'table.source', inputs: [], params: { source: sourceId, tableSchema: schemaForTable(input) } }, { id: outputId, operator: 'table.group-by', inputs: [sourceId], params: { command } }]);
       const result = executeUnified(plan, new Map([[sourceId, { kind: 'table', table: input }]]));
@@ -240,7 +245,7 @@ function EditableTable(props: {
     </Loading>
     <p role="status" aria-label="Table updates">{props.message}</p>
     <Show when={groupDraft()}>{draft => <div ref={groupArea} class="group-draft" role="group" aria-label="Group by configuration">
-      <fieldset><legend>Grouping columns</legend><For each={groupingInput()?.columns ?? []}>{column =>
+      <fieldset><legend>Grouping columns</legend><For each={groupingColumns()}>{column =>
         <label><input type="checkbox" checked={draft().keys.includes(column.id)} onChange={event => setGroupDraft({ ...draft(), keys: event.currentTarget.checked ? [...draft().keys, column.id] : draft().keys.filter(item => item !== column.id) })} />{column.label}</label>
       }</For></fieldset>
       <For each={draft().aggregates.map(aggregate => aggregate.id)}>{(aggregateId, index) => {
@@ -258,7 +263,14 @@ function EditableTable(props: {
         </div>;
       }}</For>
       <button onClick={() => setGroupDraft({ ...draft(), aggregates: [...draft().aggregates, { id: id() as ColumnId, label: '', operation: 'count' }] })}>Add aggregation</button>
-      <p role="status" aria-label="Grouping preview">{(() => { const preview = groupPreview(); return preview?.table ? `${preview.table.rows.length} group(s). ${preview.table.columns.map(column => `${column.label}: ${column.type}${column.type === 'money' ? ` ${column.currency}` : ''}`).join(', ')}. First five rows: ${preview.table.rows.slice(0, 5).map(row => `[${preview.table!.columns.slice(1).map(col => JSON.stringify(row.cells[col.id] ?? null)).join(', ')}]`).join(' ') || 'none'}` : preview?.error; })()}</p>
+      <p role="status" aria-label="Grouping preview">{(() => {
+        const preview = groupPreview();
+        if (!preview?.table) return preview?.error;
+        const columns = visibleColumns(preview.table);
+        const schema = columns.map(column => `${column.label}: ${column.type}${column.type === 'money' ? ` ${column.currency}` : ''}`).join(', ');
+        const sample = preview.table.rows.slice(0, 5).map(row => `[${columns.map(col => JSON.stringify(visibleCell(row, col.id) ?? null)).join(', ')}]`).join(' ');
+        return `${preview.table.rows.length} group(s). ${schema}. First five rows: ${sample || 'none'}`;
+      })()}</p>
       <button data-action="apply" disabled={!groupPreview()?.command} onClick={() => { const command = groupPreview()?.command; if (!command) return; const result = props.edit(command, draft().revision); if (result) { if (result !== props.table) lastEdit = result; closeGrouping(); } }}><OperatorIcon operation="table.group-by" />Apply grouping</button>
       <button data-action="cancel" onClick={closeGrouping}>Cancel grouping</button>
     </div>}</Show>
@@ -268,7 +280,7 @@ function EditableTable(props: {
       <label><span><OperatorIcon operation="table.rename-column" />Column name</span> <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
       <label><span><OperatorIcon operation="table.change-type" />Type</span> <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
       <Show when={columns().get(columnId())?.type === 'money'}><span>{(columns().get(columnId()) as { currency: string }).currency}</span></Show>
-      <Show when={columnId() !== props.table.keyColumn && props.table.columns.length > 1}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}><OperatorIcon operation="table.remove-column" />Remove column</button></Show>
+      <Show when={columnId() !== props.table.keyColumn && columnIds().length > 1}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}><OperatorIcon operation="table.remove-column" />Remove column</button></Show>
       <button onClick={() => { const column = columnId(); setMenu(undefined); focusColumn(column); }}>Close menu</button>
     </div>}</Show>
     <Show when={addMenu()}><div ref={addOptions} class="column-menu" role="group" aria-label="Add column options"><button onClick={() => openColumn('blank')}><OperatorIcon operation="table.add-column" />Blank column</button><button onClick={() => openColumn('calculated')}><OperatorIcon operation="table.calculate-column" />Calculated column</button><button data-action="cancel" onClick={cancelColumn}>Cancel</button></div></Show>

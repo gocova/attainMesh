@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
-import type { TableCommand } from '../model/table.ts';
-import { getTableRevision } from '../model/table-graph.ts';
+import { visibleColumns, type TableCommand } from '../model/table.ts';
+import { getTableRevision, revisionLabels } from '../model/table-graph.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, WorkspaceIcon } from './operator-icons.tsx';
 import TableEditor, { download, type CellBatchControls } from './table.tsx';
@@ -21,7 +21,7 @@ function scrollDelta(start: number, end: number, viewportStart: number, viewport
 type Props = {
   draft?: Draft;
   batch: CellBatchControls;
-  newTable: () => void;
+  newTable: (trigger: HTMLButtonElement) => void;
   openImport: (trigger: HTMLElement) => void;
   importedTable?: TableId;
   clearImportedTable: () => void;
@@ -30,6 +30,8 @@ type Props = {
   pendingOperator?: { id: NodeId; operation: string };
   activeTable?: TableId;
   selectTable: (id: TableId) => void;
+  renameTable: (id: TableId, name: string) => void;
+  renameNode: (id: NodeId, name: string) => void;
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   selectRevision: (table: TableId, revision: string) => void;
@@ -44,6 +46,7 @@ export default function TableWorkspace(props: Props) {
   let editGroup: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
+  const inputLabels = createMemo(() => { const current = graph(); return current && revisionLabels(current); });
   const tableNodes = createMemo(() => graph()?.nodes ?? []);
   const lineageLayout = createMemo(() => {
     const tables = props.draft?.project.tables ?? [];
@@ -69,7 +72,7 @@ export default function TableWorkspace(props: Props) {
   const visibleTable = () => selectedProgram() ? undefined : materialized()?.table;
   const visibleKey = () => {
     const table = visibleTable();
-    return table?.grain !== 'group' ? table?.columns.find(column => column.id === table.keyColumn)?.label : undefined;
+    return table && visibleColumns(table).find(column => column.id === table.keyColumn)?.label;
   };
   const selectedRevision = () => materialized()?.id;
   const selectedTableNode = () => tableNodes().find(node => node.output === selectedRevision());
@@ -89,6 +92,32 @@ export default function TableWorkspace(props: Props) {
 
   const label = (operation: string) => operation === 'source' ? 'Source' : operation === 'edit-cells' ? 'Edit cells'
     : operation === 'resize' || operation === 'join' ? operatorDetails(`table.${operation}`)!.label : `Edit: ${operation}`;
+  const [renameTarget, setRenameTarget] = createSignal<{ kind: 'table'; id: TableId } | { kind: 'node'; id: NodeId }>();
+  const [name, setName] = createSignal('');
+  const [renameError, setRenameError] = createSignal('');
+  let renameDialog!: HTMLDialogElement;
+  let nameInput!: HTMLInputElement;
+  let renameTrigger: HTMLButtonElement | undefined;
+  function openRename(event: MouseEvent & { currentTarget: HTMLButtonElement }, target: NonNullable<ReturnType<typeof renameTarget>>, initial: string) {
+    renameTrigger = event.currentTarget;
+    setRenameTarget(target);
+    setName(initial);
+    setRenameError('');
+    renameDialog.showModal();
+    nameInput.select();
+  }
+  function saveName(event: SubmitEvent) {
+    event.preventDefault();
+    const target = renameTarget();
+    if (!target || !name().trim()) return;
+    try {
+      if (target.kind === 'table') props.renameTable(target.id, name());
+      else props.renameNode(target.id, name());
+      renameDialog.close();
+    } catch (cause) {
+      setRenameError(cause instanceof Error ? cause.message : 'Unable to rename.');
+    }
+  }
   const columnLabel = (revision: string | undefined, column: ColumnId) => graph()?.revisions.find(item => item.id === revision)?.table.columns.find(item => item.id === column)?.label ?? column;
   const select = (revision: string) => {
     if (props.activeTable) props.selectRevision(props.activeTable, revision);
@@ -190,6 +219,22 @@ export default function TableWorkspace(props: Props) {
   });
 
   return <section class="table-workspace" aria-label="Table workspace">
+    <dialog ref={renameDialog} aria-labelledby="rename-title" onClose={() => renameTrigger?.focus()}>
+      <form class="name-form" onSubmit={saveName}>
+        <h2 id="rename-title">Rename {renameTarget()?.kind}</h2>
+        <label>{renameTarget()?.kind === 'table' ? 'Table name' : 'Node name'}
+          <input ref={nameInput} autofocus required value={name()} onInput={event => {
+            setName(event.currentTarget.value);
+            setRenameError('');
+          }} />
+        </label>
+        <Show when={renameError()}><p role="alert">{renameError()}</p></Show>
+        <div class="prompt-actions">
+          <button type="button" onClick={() => renameDialog.close()}>Cancel</button>
+          <button type="submit" disabled={!name().trim()}>Save name</button>
+        </div>
+      </form>
+    </dialog>
     <nav class="workspace-path" aria-label="Current path">
       <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
       <Show when={props.draft?.project.tables.length} fallback={<span>Tables</span>}>
@@ -202,9 +247,10 @@ export default function TableWorkspace(props: Props) {
         </select></label>
       </Show>
       <Show when={selectedProgram()?.label ?? pendingLabel()} fallback={<For each={path()}>{revision => {
-        const operation = () => tableNodes().find(node => node.output === revision)?.operation ?? 'unknown';
+        const node = () => tableNodes().find(node => node.output === revision);
+        const operation = () => node()?.operation ?? 'unknown';
         return <><span aria-hidden="true">/</span><button aria-current={selectedRevision() === revision ? 'step' : undefined}
-          onClick={() => select(revision)}><OperatorIcon operation={`table.${operation()}`} />{label(operation())}</button></>;
+          onClick={() => select(revision)}><OperatorIcon operation={`table.${operation()}`} />{node()?.label ?? label(operation())}</button></>;
       }}</For>}>{label => <><span aria-hidden="true">/</span><span aria-current="step" class="operator-label"><OperatorIcon operation={selectedProgram()?.operation ?? props.pendingOperator?.operation ?? ''} />{label()}</span></>}</Show>
     </nav>
     <div ref={stack} style={{ "--node-share": `${split()}fr`, "--table-share": `${100 - split()}fr` }} class={`editor-stack ${props.layout === 'node' ? 'node-max' : props.layout === 'table' ? 'table-max' : ''}`}>
@@ -213,6 +259,9 @@ export default function TableWorkspace(props: Props) {
           <button class="window-control minimize" aria-label={nodeVisible() ? 'Minimize node editor' : 'Restore node editor'} aria-controls="workspace-node-body" aria-expanded={nodeVisible() ? "true" : "false"} onClick={() => props.setLayout(nodeVisible() ? 'table' : 'both')}><span aria-hidden="true">−</span></button>
           <button class="window-control maximize" aria-label={props.layout === 'node' ? 'Restore node editor' : 'Maximize node editor'} disabled={!nodeVisible()} onClick={() => props.setLayout(props.layout === 'node' ? 'both' : 'node')}><svg aria-hidden="true" viewBox="0 0 10 10" class="window-expand-icon"><path d="M1 4V1h3L1 4Zm8 2v3H6l3-3Z" /></svg></button>
         </div><h2>Node editor</h2></div><div class="pane-actions">
+          <Show when={nodeVisible() && !props.pendingOperator && !props.batch.current && (selectedProgram() ?? selectedTableNode())}>{node =>
+            <button onClick={event => openRename(event, { kind: 'node', id: node().id }, node().label ?? label(node().operation))}>Rename node</button>
+          }</Show>
           <Show when={nodeVisible()}><button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button></Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
@@ -267,10 +316,11 @@ export default function TableWorkspace(props: Props) {
                       style={{ left: `${position().x}px`, top: `${position().y}px` }}
                       aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
                       onClick={event => clickNode(event, () => props.selectRevision(node.tableId, node.output))}>
-                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{label(node.operation)} revision {placement().column + 1}</strong>
+                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{node.label ?? label(node.operation)} revision {placement().column + 1}</strong>
+                      <Show when={node.label}><small>{label(node.operation)}</small></Show>
                       <small>{node.input ? `${node.inputB ? 'Table A' : 'Input'}: revision ${parent()!.column + 1}` : 'Table source'}</small>
-                      <Show when={node.inputB ? lineageLayout().placements.get(node.inputB) : undefined}>{right =>
-                        <small>Table B: {right().label} · Revision {right().column + 1}</small>
+                      <Show when={node.inputB && inputLabels()?.get(node.inputB)}>{right =>
+                        <small>Table B: {right()}</small>
                       }</Show>
                       <small class="lineage-table-name" title={placement().label}>{placement().label}</small>
                       {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
@@ -296,7 +346,10 @@ export default function TableWorkspace(props: Props) {
           <Show when={visibleTable()?.grain === 'group'}><small class="muted">Read-only</small></Show>
           <Show when={visibleKey()}>{key => <small class="table-key muted"><WorkspaceIcon name="key" /><span class="sr-only">Key </span>{key()}</small>}</Show>
         </div><div class="pane-actions">
-          <button onClick={props.newTable}><WorkspaceIcon name="new-table" />New table</button>
+          <Show when={!props.batch.current && visibleTable()}>{table =>
+            <button onClick={event => openRename(event, { kind: 'table', id: table().id }, table().label)}>Rename table</button>
+          }</Show>
+          <button onClick={event => props.newTable(event.currentTarget)}><WorkspaceIcon name="new-table" />New table</button>
           <button onClick={event => {
             if (!tableVisible()) props.setLayout('both');
             props.openImport(event.currentTarget);

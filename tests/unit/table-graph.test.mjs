@@ -1,9 +1,101 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { seedTableGraph, commitTableCommand, getTableRevision, tableChildren, compileTableLineage, compileProjectExecution, tableExecutionSources, updateTableJoin } from '../../src/model/table-graph.ts';
-import { executeUnified } from '../../src/core/unified.ts';
+import { executeUnified, planUnified, schemaForTable } from '../../src/core/unified.ts';
+import { applyTableCommand, exportCsv, visibleColumns } from '../../src/model/table.ts';
 import { createSampleDraft, fixtureService, sampleRequest } from '../../src/services/fixture.ts';
 let n = 0; const id = () => `id-${++n}`;
+
+test('join and lookup preserve the visibility of copied generated keys', () => {
+  const source = createSampleDraft().project.tables[0];
+  const grouped = applyTableCommand(source, {
+    kind: 'group-by', keys: ['source-id'], keyColumn: 'generated', keyLabel: 'Group key',
+    aggregates: [{ id: 'count', label: 'Count', operation: 'count' }],
+  });
+  // Older grouped snapshots used the grain and key column to identify their generated column.
+  const legacy = { ...grouped, columns: grouped.columns.map(({ internal, ...column }) => column) };
+  const a = { id: 'a', operator: 'table.source', inputs: [], params: { source: 'a', tableSchema: schemaForTable(source) } };
+  const b = { id: 'b', operator: 'table.source', inputs: [], params: { source: 'b', tableSchema: schemaForTable(legacy) } };
+  const inputs = new Map([['a', { kind: 'table', table: source }], ['b', { kind: 'table', table: legacy }]]);
+  const join = { id: 'join', operator: 'table.join', inputs: ['a', 'b'], params: { command: {
+    kind: 'join', rules: [{ left: 'source-id', right: 'source-id' }], columns: ['generated', 'count'],
+  } } };
+  const lookup = { id: 'lookup', operator: 'table.lookup', inputs: ['a', 'b'], params: { tableLookup: {
+    leftKey: 'source-id', rightKey: 'source-id', columns: [{ source: 'generated', output: 'copied', label: 'Copied identity' }],
+    missing: 'error',
+  } } };
+  const result = executeUnified(planUnified([a, b, join, lookup]), inputs);
+  assert.deepEqual(result.diagnostics, []);
+  const joined = result.outputs.get('join').table, lookedUp = result.outputs.get('lookup').table;
+  assert.deepEqual(visibleColumns(joined).map(column => column.id), ['source-id', 'quota', 'count']);
+  assert.deepEqual(visibleColumns(lookedUp).map(column => column.id), ['source-id', 'quota']);
+  assert.equal(lookedUp.rows[0].cells.copied, grouped.rows[0].key);
+  const edited = applyTableCommand(joined, { kind: 'range', row: 0, column: 1, values: [['400', '2']], visibleOnly: true });
+  assert.equal(edited.rows[0].cells.generated, grouped.rows[0].key);
+  assert.equal(exportCsv(edited), '"Source ID","Quota","Count"\r\n"001",400,2\r\n"002",750,1\r\n');
+});
+
+test('a resized blank row can receive a unique data key without changing its identity', () => {
+  const source = createSampleDraft().project.tables[0];
+  const resized = applyTableCommand(source, { kind: 'resize', id: 'grow', rows: 3, columns: 2, blankKeys: true });
+  const row = resized.rows[2];
+  assert.equal(row.cells['source-id'], null);
+  assert.ok(row.key);
+  const edit = value => ({ kind: 'edit-cells', edits: [{ rowId: row.key, columnId: 'source-id', value }] });
+  assert.throws(() => applyTableCommand(resized, edit('001')), /Duplicate keys/);
+  const filled = applyTableCommand(resized, edit('003'));
+  assert.equal(filled.rows[2].key, row.key);
+  assert.equal(filled.rows[2].cells['source-id'], '003');
+  assert.throws(() => applyTableCommand(filled, edit(null)), /nonempty text key/);
+});
+
+test('older revisions recover key visibility from lineage without changing IDs or replay values', () => {
+  const start = seedTableGraph(createSampleDraft(), id);
+  const { id: tableId } = start.project.tables[0];
+  const source = getTableRevision(start, tableId);
+  const edited = commitTableCommand(start, tableId, source.id, { kind: 'range', row: 0, column: 0, values: [['Row 3']] }, id);
+  const edit = getTableRevision(edited, tableId);
+  const grown = commitTableCommand(edited, tableId, edit.id, { kind: 'resize', id: 'old-resize', rows: 3, columns: 2 }, id);
+  const resize = getTableRevision(grown, tableId);
+  const grouped = commitTableCommand(grown, tableId, resize.id, {
+    kind: 'group-by', keys: ['source-id'], keyColumn: 'group-id', keyLabel: 'Group key',
+    aggregates: [{ id: 'count', label: 'Count', operation: 'count' }],
+  }, id);
+  const group = getTableRevision(grouped, tableId);
+  const joined = commitTableCommand(grouped, tableId, resize.id, {
+    kind: 'join', rules: [{ left: 'source-id', right: 'source-id' }], columns: ['group-id', 'count'],
+  }, id, { inputB: group.id });
+  const head = getTableRevision(joined, tableId);
+  const withoutVisibility = table => ({
+    ...table, columns: table.columns.map(({ internal, ...column }) => column),
+    rows: table.rows.map(({ generatedCells, ...row }) => row),
+  });
+  const { keyVisibilityVersion, ...graph } = joined.project.tableGraph;
+  const legacy = JSON.parse(JSON.stringify({ ...joined, project: { ...joined.project,
+    tables: [withoutVisibility(head.table)],
+    tableGraph: { ...graph, revisions: graph.revisions.map(revision => ({
+      ...revision, table: withoutVisibility(revision.table),
+      columns: revision.columns.map(({ column: { internal, ...column }, ...version }) => ({ ...version, column })),
+    })) },
+  } }));
+  const restored = seedTableGraph(legacy, id);
+  assert.equal(seedTableGraph(restored, id), restored);
+  assert.equal(restored.revision, legacy.revision);
+  assert.deepEqual(restored.project.tableGraph.nodes, legacy.project.tableGraph.nodes);
+  const historical = getTableRevision(restored, tableId, resize.id);
+  assert.equal(historical.table.rows[2].cells['source-id'], 'Row 3 (2)');
+  assert.equal(exportCsv(historical.table), '"Source ID","Quota"\r\n"Row 3",500\r\n"002",750\r\n,\r\n');
+  const final = getTableRevision(restored, tableId);
+  assert.equal(final.id, head.id);
+  assert.equal(exportCsv(final.table), '"Source ID","Quota","Count"\r\n"Row 3",500,1\r\n"002",750,1\r\n,,1\r\n');
+  assert.deepEqual(visibleColumns(getTableRevision(restored, tableId, group.id).table).map(col => col.id), ['source-id', 'count']);
+  const lineage = compileTableLineage(restored.project.tableGraph, tableId, final.id);
+  const execution = executeUnified(lineage.plan, tableExecutionSources(lineage));
+  assert.deepEqual(execution.diagnostics, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(execution.outputs.get(lineage.outputNode).table)), final.table);
+  const marked = commitTableCommand(restored, tableId, resize.id, { kind: 'range', row: 2, column: 0, values: [['Row 3 (2)']] }, id);
+  assert.match(exportCsv(getTableRevision(marked, tableId).table), /"Row 3 \(2\)",/);
+});
 
 test('resize preserves retained identities and generates valid blank rows for a keyed table', () => {
   const start = seedTableGraph(createSampleDraft(), id);

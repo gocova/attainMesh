@@ -39,10 +39,9 @@ test('typed groups have unambiguous stable identities and hand-calculated aggreg
   assert.notEqual(alternate.rows[0].key, rows[0].key);
   const quote = value => `"${String(value).replaceAll('"', '""')}"`;
   const expectedCsv = [
-    '"Group key","Team","Zone","Rows","Total","Average"',
+    '"Team","Zone","Rows","Total","Average"',
     ...[['a|b', 'c', 2, 10, 5], ['a', 'b|c', 1, 20, 20], ['', 'x', 1, 0, 0], [null, 'x', 2, null, null]].map(([team, zone, count, sum, avg]) => {
-      const key = `group:${JSON.stringify([['team', 'text', null, team], ['zone', 'text', null, zone]])}`;
-      return [quote(key), team === null ? '' : quote(team), quote(zone), count, sum ?? '', avg ?? ''].join(',');
+      return [team === null ? '' : quote(team), quote(zone), count, sum ?? '', avg ?? ''].join(',');
     }),
   ].join('\r\n') + '\r\n';
   assert.equal(exportCsv(view.table), expectedCsv);

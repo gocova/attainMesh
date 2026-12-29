@@ -1,6 +1,7 @@
 import { resolveGenerator } from './generator.ts';
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, Revision, RowKey, TableId } from './project.ts';
-import { divisionWarnings, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
+import { applyTableCommand, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
+import { joinTables } from './table-join.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import { executeUnified, planUnified, schemaForTable, type GeneratorScope, type UnifiedNode } from '../core/unified.ts';
 
@@ -17,6 +18,7 @@ export interface TableRevision {
 }
 export interface TableNode {
   readonly id: NodeId;
+  readonly label?: string;
   readonly tableId: TableId;
   readonly input?: string;
   readonly inputB?: string;
@@ -24,7 +26,12 @@ export interface TableNode {
   readonly operation: 'source' | TableCommand['kind'];
   readonly command?: TableCommand;
 }
-export interface TableGraph { readonly nodes: readonly TableNode[]; readonly revisions: readonly TableRevision[]; readonly heads: Readonly<Partial<Record<TableId, string>>> }
+export interface TableGraph {
+  readonly nodes: readonly TableNode[];
+  readonly revisions: readonly TableRevision[];
+  readonly heads: Readonly<Partial<Record<TableId, string>>>;
+  readonly keyVisibilityVersion?: 1;
+}
 export function isSourceEditLineage(graph: TableGraph, tableId: TableId, revisionId: string): boolean {
   const seen = new Set<string>();
   let revision = graph.revisions.find(item => item.tableId === tableId && item.id === revisionId);
@@ -51,15 +58,123 @@ function snapshot(table: InputTable, id: string, nodeId: NodeId, parent?: TableR
   });
   return { id, tableId: table.id, nodeId, parent: parent?.id, rowSet, columns, table };
 }
+
+function restoreKeyVisibility(graph: TableGraph): TableGraph {
+  if (graph.keyVisibilityVersion) return graph;
+  const originals = new Map(graph.revisions.map(revision => [revision.id, revision]));
+  const nodes = new Map(graph.nodes.map(node => [node.output, node]));
+  const restored = new Map<string, TableRevision>();
+  const visiting = new Set<string>();
+  function visit(id: string): TableRevision | undefined {
+    const original = originals.get(id);
+    if (!original || visiting.has(id)) return;
+    const saved = restored.get(id);
+    if (saved) return saved;
+    visiting.add(id);
+    const node = nodes.get(id), command = node?.command;
+    const left = node?.input ? visit(node.input) : undefined;
+    const right = node?.inputB ? visit(node.inputB) : undefined;
+    let revision = original;
+    if (left && command && (
+      command.kind === 'group-by' || command.kind === 'resize' ||
+      (command.kind === 'join' && [left, right].some(input => input?.table.columns.some(column => isInternalColumn(input.table, column)))) ||
+      left !== originals.get(left.id) || (right && right !== originals.get(right.id))
+    )) {
+      const replay = command.kind === 'join' ? right && joinTables(left.table, right.table, command).table
+        : applyTableCommand(left.table, command);
+      if (replay) {
+        const internal = new Set(replay.columns.filter(column => column.internal).map(column => column.id));
+        const generated = new Map(replay.rows.filter(row => row.generatedCells?.length).map(row => [row.key, row]));
+        const columns = original.table.columns.map(column => internal.has(column.id) && !column.internal
+          ? { ...column, internal: true as const } : column);
+        const rows = original.table.rows.map(row => {
+          const replayed = generated.get(row.key);
+          const generatedCells = replayed?.generatedCells?.filter(id => Object.is(row.cells[id], replayed.cells[id]));
+          return generatedCells?.length && !equalArray(generatedCells, row.generatedCells ?? []) ? { ...row, generatedCells } : row;
+        });
+        if (!equalArray(columns, original.table.columns) || !equalArray(rows, original.table.rows)) {
+          const byId = new Map(columns.map(column => [column.id, column]));
+          revision = { ...original, table: { ...original.table, columns, rows }, columns: original.columns.map(version => {
+            const column = byId.get(version.column.id) ?? version.column;
+            return sameColumn(column, version.column) ? version : { ...version, column };
+          }) };
+        }
+      }
+    }
+    visiting.delete(id);
+    restored.set(id, revision);
+    return revision;
+  }
+  return { ...graph, keyVisibilityVersion: 1, revisions: graph.revisions.map(revision => visit(revision.id) ?? revision) };
+}
+
+export function revisionLabels(graph: TableGraph): ReadonlyMap<string, string> {
+  const counts = new Map<TableId, number>();
+  const names = new Map(graph.nodes.map(node => [node.id, node.label]));
+  return new Map(graph.revisions.map(revision => {
+    const number = (counts.get(revision.tableId) ?? 0) + 1;
+    counts.set(revision.tableId, number);
+    const name = names.get(revision.nodeId);
+    return [revision.id, [revision.table.label, name, `Revision ${number}`].filter(Boolean).join(' · ')];
+  }));
+}
+
+export function validateTableName(tables: readonly InputTable[], name: string, except?: TableId): string {
+  const label = name.trim();
+  if (!label) throw new Error('Enter a table name.');
+  if (tables.some(table => table.id !== except && table.label.toLowerCase() === label.toLowerCase())) {
+    throw new Error('A table already uses this name.');
+  }
+  return label;
+}
+
+export function renameTable(draft: Draft, id: TableId, name: string): Draft {
+  const table = draft.project.tables.find(item => item.id === id);
+  if (!table) throw new Error('The table is unavailable.');
+  if (table.label === name.trim()) return draft;
+  const label = validateTableName(draft.project.tables, name, id);
+  const graph = draft.project.tableGraph;
+  return { ...draft, revision: (draft.revision + 1) as Revision, project: {
+    ...draft.project,
+    tables: draft.project.tables.map(item => item.id === id ? { ...item, label } : item),
+    tableGraph: graph && { ...graph, revisions: graph.revisions.map(revision =>
+      revision.tableId === id ? { ...revision, table: { ...revision.table, label } } : revision) },
+  } };
+}
+
+export function renameGraphNode(draft: Draft, id: NodeId, name: string): Draft {
+  const label = name.trim();
+  if (!label) throw new Error('Enter a node name.');
+  const graph = draft.project.tableGraph;
+  const node = graph?.nodes.find(item => item.id === id);
+  if (node && graph) {
+    if (node.label === label) return draft;
+    return { ...draft, revision: (draft.revision + 1) as Revision, project: {
+      ...draft.project, tableGraph: { ...graph, nodes: graph.nodes.map(item => item.id === id ? { ...item, label } : item) },
+    } };
+  }
+  const program = draft.project.programs.find(item => item.nodes.some(item => item.id === id));
+  const programNode = program?.nodes.find(item => item.id === id);
+  if (!program || !programNode) throw new Error('The node is unavailable.');
+  if (programNode.label === label) return draft;
+  return { ...draft, revision: (draft.revision + 1) as Revision, project: {
+    ...draft.project, programs: draft.project.programs.map(item => item === program
+      ? { ...item, nodes: item.nodes.map(item => item.id === id ? { ...item, label } : item) } : item),
+  } };
+}
+
 export function seedTableGraph(draft: Draft, makeId: () => string): Draft {
-  let graph: TableGraph = draft.project.tableGraph ?? { nodes: [], revisions: [], heads: {} };
+  const original = draft.project.tableGraph;
+  let graph = original ? restoreKeyVisibility(original) : { nodes: [], revisions: [], heads: {}, keyVisibilityVersion: 1 as const };
   for (const table of draft.project.tables) {
     if (graph.heads[table.id]) continue;
     const revisionId = makeId(), nodeId = makeId() as NodeId;
     const revision = snapshot(table, revisionId, nodeId);
-    graph = { nodes: [...graph.nodes, { id: nodeId, tableId: table.id, output: revisionId, operation: 'source' }], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [table.id]: revisionId } };
+    graph = { ...graph, nodes: [...graph.nodes, { id: nodeId, tableId: table.id, output: revisionId, operation: 'source' }], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [table.id]: revisionId } };
   }
-  return graph === draft.project.tableGraph ? draft : { ...draft, project: { ...draft.project, tableGraph: graph } };
+  if (graph === original) return draft;
+  const heads = new Map(graph.revisions.filter(revision => graph.heads[revision.tableId] === revision.id).map(revision => [revision.tableId, revision.table]));
+  return { ...draft, project: { ...draft.project, tableGraph: graph, tables: draft.project.tables.map(table => heads.get(table.id) ?? table) } };
 }
 /** Compile the selected persisted lineage and downstream operators as one dependency plan. */
 function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: string) {
@@ -271,11 +386,12 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
   }
   return { ...lineage, related, plan: { ...plan, diagnostics: [...relevant, ...plan.diagnostics] } };
 }
-export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { nodeId?: NodeId; inputB?: string; replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean; replaceCells?: boolean }): Draft {
+export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { nodeId?: NodeId; label?: string; inputB?: string; replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean; replaceCells?: boolean }): Draft {
   const graph = draft.project.tableGraph;
   const selected = graph?.revisions.find(revision => revision.id === selectedId && revision.tableId === tableId);
   if (!graph || !selected) throw new Error('Selected table revision does not exist.');
-  const previous = graph.nodes.find(node => node.id === selected.nodeId)?.command;
+  const previousNode = graph.nodes.find(node => node.id === selected.nodeId);
+  const previous = previousNode?.command;
   let input = selected;
   if (options?.replaceFilter) {
     const parent = graph.revisions.find(revision => revision.id === selected.parent && revision.tableId === tableId);
@@ -333,12 +449,15 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
   const table = output.table;
   const revision = snapshot(table, revisionId, nodeId, input);
-  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'group-by' && stored.kind !== 'join' && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)) return draft;
-  const node: TableNode = { id: nodeId, tableId, input: inputId, ...(right ? { inputB: right.id } : {}), output: revisionId, operation: stored.kind, command: stored };
+  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'group-by' && stored.kind !== 'join'
+      && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)
+      && table.rows.every((row, index) => equalArray(row.generatedCells ?? [], input.table.rows[index].generatedCells ?? []))) return draft;
+  const label = options?.label ?? (input !== selected ? previousNode?.label : undefined);
+  const node: TableNode = { id: nodeId, ...(label && { label }), tableId, input: inputId, ...(right ? { inputB: right.id } : {}), output: revisionId, operation: stored.kind, command: stored };
   const otherDiagnostics = draft.diagnostics.filter(d => d.code !== 'division-by-zero' || !d.location || !('table' in d.location) || d.location.table !== tableId);
   return { ...draft, revision: (draft.revision + 1) as Revision, diagnostics: [...otherDiagnostics, ...divisionWarnings(table)],
     project: { ...draft.project, tables: draft.project.tables.map(item => item.id === tableId ? table : item),
-      tableGraph: { nodes: [...graph.nodes, node], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [tableId]: revisionId } } } };
+      tableGraph: { ...graph, nodes: [...graph.nodes, node], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [tableId]: revisionId } } } };
 }
 export function getTableRevision(draft: Draft, tableId: TableId, selected?: string): TableRevision | undefined {
   const graph = draft.project.tableGraph;

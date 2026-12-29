@@ -130,6 +130,7 @@ test('imports from program selection and restores each table selection', async (
   const importedEdit = nodeEditor.getByRole('button', { name: /^Edit: range revision 3 .* reversed$/ });
   const importedPosition = await importedEdit.evaluate(node => (node as HTMLElement).style.top);
   await tableEditor.getByRole('button', { name: 'New table', exact: true }).click();
+  await page.getByRole('dialog', { name: 'New table' }).getByRole('button', { name: 'Create table' }).click();
   const blankSource = nodeEditor.getByRole('button', { name: /^Source revision 1 .* Table 1$/ });
   await expect(blankSource).toHaveAttribute('aria-pressed', 'true');
   await expect(sampleSource).toBeVisible();

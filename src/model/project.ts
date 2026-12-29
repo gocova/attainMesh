@@ -22,7 +22,7 @@ export type Revision = number & { readonly [idBrand]: 'revision' };
 
 export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
 export type Calculation = { readonly left: ColumnId; readonly right: ColumnId; readonly operation: 'add' | 'subtract' | 'multiply' | 'divide' };
-export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation } & (
+export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation; readonly internal?: true } & (
   | { readonly type: 'money'; readonly currency: string }
   | { readonly type: Exclude<ValueType, 'money'> }
 );
@@ -34,7 +34,14 @@ export interface InputTable {
   readonly keyColumn?: ColumnId;
   /** Grouped views have a distinct grain and do not accept direct row or cell writes. */
   readonly grain?: 'group';
-  readonly rows: readonly { readonly key: RowKey; readonly cells: Readonly<Partial<Record<ColumnId, Cell>>> }[];
+  readonly rows: readonly {
+    readonly key: RowKey;
+    readonly cells: Readonly<Partial<Record<ColumnId, Cell>>>;
+    /** Legacy generated values retained for replay and hidden in user-facing data. */
+    readonly generatedCells?: readonly ColumnId[];
+    /** A blank row added by Resize can receive its data key later. */
+    readonly awaitingKey?: true;
+  }[];
 }
 
 export type ProgramKind = 'stochastic' | 'commercial' | 'policy';

@@ -32,6 +32,11 @@ test('resize warns before removing data and Cancel discards the staged size', as
   await expect(inspector.getByLabel('Rows', { exact: true })).toHaveValue('1');
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(inspector.getByRole('button', { name: 'Edit settings' })).toBeVisible();
+  await add.click();
+  await inspector.getByLabel('Rows', { exact: true }).fill('2');
+  await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cell(grid, 0, 0)).toHaveText('001');
+  await expect(cell(grid, 0, 1)).toHaveText('');
 });
 
 test('join requires two inputs and previews composite matches, blank values and duplicate rows', async ({ page }) => {
@@ -90,4 +95,76 @@ test('join requires two inputs and previews composite matches, blank values and 
   await inspector.getByRole('button', { name: 'Apply as branch', exact: true }).click();
   await expect(joins).toHaveCount(2);
   await expect(cell(grid, 2, 1)).toHaveText('beta');
+});
+
+test('join and resize keep generated group keys out of the Inspector and grid', async ({ page }) => {
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const grid = page.locator('revo-grid');
+  await page.getByRole('button', { name: 'Add group by', exact: true }).click();
+  await inspector.getByLabel('Source ID', { exact: true }).check();
+  await inspector.getByRole('button', { name: 'Apply grouping' }).click();
+
+  await page.getByRole('button', { name: 'Add join tables' }).click();
+  await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'Sample sources · Revision 2' });
+  for (const side of ['A', 'B']) {
+    const column = inspector.getByRole('combobox', { name: `Column ${side} 1`, exact: true });
+    await expect(column.getByRole('option', { name: 'Group key' })).toHaveCount(0);
+    await column.selectOption({ label: 'Source ID' });
+  }
+  await expect(inspector.getByRole('checkbox', { name: 'Group key' })).toHaveCount(0);
+  await inspector.getByRole('checkbox', { name: 'Count', exact: true }).check();
+  const preview = inspector.getByRole('region', { name: 'Join preview' });
+  await expect(preview.getByRole('status')).toContainText('2 output rows · 3 columns');
+  await expect(preview.getByRole('columnheader', { name: 'Group key' })).toHaveCount(0);
+  await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(grid.getByRole('button', { name: 'Sort Count (B)', exact: true })).toBeVisible();
+  await expect(grid.getByRole('button', { name: 'Sort Group key' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Add resize table' }).click();
+  await expect(inspector).toContainText('Current size: 2 rows × 3 columns');
+  await expect(inspector.getByLabel('Columns', { exact: true })).toHaveValue('3');
+  await inspector.getByLabel('Columns', { exact: true }).fill('2');
+  await expect(inspector.getByRole('alert')).toContainText('removes 1 column');
+  await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(inspector).toContainText('2 rows × 2 columns');
+  await expect(grid.getByRole('button', { name: 'Sort Count', exact: true })).toBeVisible();
+  await expect(grid.getByRole('button', { name: 'Sort Count (B)', exact: true })).toHaveCount(0);
+  await expect(grid.getByRole('button', { name: 'Sort Group key' })).toHaveCount(0);
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const csv = Buffer.concat(await (await (await downloaded).createReadStream()).toArray()).toString();
+  expect(csv).toBe('"Source ID","Count"\r\n"001",1\r\n"002",1\r\n');
+});
+
+test('table and node names follow the same revisions into input selectors', async ({ page }) => {
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const table = page.getByRole('region', { name: 'Table editor' });
+  const graph = page.getByRole('region', { name: 'Node editor' });
+  const path = page.getByRole('navigation', { name: 'Current path' });
+  await page.getByRole('button', { name: 'Add group by', exact: true }).click();
+  await inspector.getByLabel('Source ID', { exact: true }).check();
+  await inspector.getByRole('button', { name: 'Apply grouping' }).click();
+
+  await table.getByRole('button', { name: 'Rename table' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Table name' }).fill('Sales roster');
+  await dialog.getByRole('button', { name: 'Save name' }).click();
+  await expect(table.getByRole('heading', { name: 'Sales roster' })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand project tree' }).click();
+  await expect(page.getByRole('complementary', { name: 'Project tree' }).getByRole('button', { name: 'Sales roster' })).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse project tree' }).click();
+
+  await graph.getByRole('button', { name: 'Rename node' }).click();
+  await dialog.getByRole('textbox', { name: 'Node name' }).fill('Counts by source');
+  await dialog.getByRole('button', { name: 'Save name' }).click();
+  await expect(graph.getByRole('button', { name: /Counts by source revision 2/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(path.getByRole('button', { name: 'Counts by source' })).toHaveAttribute('aria-current', 'step');
+  await page.getByRole('button', { name: 'Add filter', exact: true }).click();
+  const picker = inspector.getByRole('combobox', { name: 'Input revision', exact: true });
+  await expect(picker.locator('option:checked')).toHaveText('Sales roster · Counts by source · Revision 2');
+  await expect(picker.getByRole('option', { name: 'Sales roster · Revision 1', exact: true })).toHaveCount(1);
+  await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await path.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('revo-grid').getByRole('button', { name: 'Sort Source ID', exact: true })).toBeVisible();
+  await expect(cell(page.locator('revo-grid'), 0, 0)).toHaveText('001');
 });

@@ -1,9 +1,9 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import type { ColumnId } from '../model/project.ts';
+import type { ColumnId, InputTable } from '../model/project.ts';
 import type { TableRevision } from '../model/table-graph.ts';
 import { joinTables } from '../model/table-join.ts';
-import { validateResizeSize, type JoinCommand, type JoinRule, type ResizeCommand } from '../model/table.ts';
+import { isInternalColumn, resizeColumnSelection, validateResizeSize, visibleCell, visibleColumns, type JoinCommand, type JoinRule, type ResizeCommand } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
@@ -24,6 +24,11 @@ const blankRule = { left: '' as ColumnId, right: '' as ColumnId };
 const labelFor = (props: TableTransformSettings, id?: string) => props.options.find(item => item.revision.id === id)?.label;
 const count = (size: number, singular: string, plural = `${singular}s`) => `${size} ${size === 1 ? singular : plural}`;
 
+function resizeWidth(input: InputTable | undefined, command: ResizeCommand): number {
+  if (!input || command.visibleOnly) return command.columns;
+  return command.columns - resizeColumnSelection(input, command).filter(column => isInternalColumn(input, column)).length;
+}
+
 function TransformEditor(props: TableTransformSettings & { close: () => void }) {
   const joining = () => props.kind === 'join';
   const [inputA, setInputA] = createSignal(() => props.inputA);
@@ -32,25 +37,48 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
   const left = () => tableAt(inputA());
   const right = () => tableAt(inputB());
   const editingJoin = () => props.command?.kind === 'join';
+  const originalJoin = () => props.command?.kind === 'join' ? props.command : undefined;
+  const originalResize = () => props.command?.kind === 'resize' ? props.command : undefined;
   const leftOptions = () => editingJoin()
     ? props.options.filter(item => item.revision.tableId === tableAt(props.inputA)?.id) : props.options;
   const [rows, setRows] = createSignal(() => String(props.command?.kind === 'resize' ? props.command.rows : left()?.rows.length ?? ''));
-  const [columns, setColumns] = createSignal(() => String(props.command?.kind === 'resize' ? props.command.columns : left()?.columns.length ?? ''));
+  const [columns, setColumns] = createSignal(() => {
+    const table = left(), command = originalResize();
+    return String(command ? resizeWidth(table, command) : table ? visibleColumns(table).length : '');
+  });
   const [rules, setRules] = createSignal<readonly JoinRule[]>(() => props.command?.kind === 'join' ? props.command.rules : [blankRule]);
   const [included, setIncluded] = createSignal<readonly ColumnId[]>(() => props.command?.kind === 'join' ? props.command.columns : []);
   const [message, setMessage] = createSignal('');
   const resizeId = props.command?.kind === 'resize' ? props.command.id : props.key;
+  const matchColumns = (side: 'left' | 'right', index: number) => {
+    const table = side === 'left' ? left() : right();
+    const sameInput = side === 'left' ? inputA() === props.inputA : inputB() === props.inputB;
+    const saved = sameInput ? originalJoin()?.rules[index]?.[side] : undefined;
+    return table ? visibleColumns(table, saved ? [saved] : []) : [];
+  };
+  const includedColumns = () => {
+    const table = right();
+    return table ? visibleColumns(table, inputB() === props.inputB ? originalJoin()?.columns : undefined) : [];
+  };
   const configuration = createMemo(() => {
     const a = left(), b = right();
     if (!a) return {};
     try {
       if (joining()) {
         if (!b || rules().some(rule => !rule.left || !rule.right)) return {};
-        const command: JoinCommand = { kind: 'join', rules: rules(), columns: b.columns.filter(col => included().includes(col.id)).map(col => col.id) };
+        const command: JoinCommand = { kind: 'join', rules: rules(), columns: includedColumns().filter(col => included().includes(col.id)).map(col => col.id) };
         return { command, preview: joinTables(a, b, command, 5) };
       }
       if (!rows() || !columns()) return {};
-      const command: ResizeCommand = { kind: 'resize', rows: Number(rows()), columns: Number(columns()), id: resizeId };
+      const original = originalResize(), width = Number(columns());
+      const sameWidth = original && inputA() === props.inputA && width === resizeWidth(a, original);
+      const command: ResizeCommand = sameWidth ? { ...original, rows: Number(rows()) } : {
+        kind: 'resize', rows: Number(rows()), columns: width, id: resizeId,
+        ...(a.columns.some(column => isInternalColumn(a, column)) && { visibleOnly: true }),
+      };
+      if (command.rows > (sameWidth ? original.rows : a.rows.length) && visibleColumns(a).some(col => col.id === a.keyColumn)) {
+        command.blankKeys = true;
+      }
       validateResizeSize(command);
       return { command };
     } catch (cause) {
@@ -61,15 +89,17 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
     const table = left(), command = configuration().command;
     if (!table || command?.kind !== 'resize') return;
     const removedRows = Math.max(0, table.rows.length - command.rows);
-    const removedColumns = table.columns.slice(command.columns);
+    const kept = resizeColumnSelection(table, command);
+    const keptIds = new Set(kept.map(col => col.id));
+    const shown = visibleColumns(table);
+    const removedColumns = shown.filter(col => !keptIds.has(col.id));
     if (!removedRows && !removedColumns.length) return;
     const affected = [removedRows && count(removedRows, 'row'), removedColumns.length && count(removedColumns.length, 'column')].filter(Boolean);
-    const populated = table.rows.some((row, index) => (index >= command.rows ? table.columns : removedColumns)
-      .some(col => row.cells[col.id] != null && row.cells[col.id] !== ''));
-    const removedIds = new Set(removedColumns.map(col => col.id));
-    const keyRemoved = table.keyColumn !== undefined && removedIds.has(table.keyColumn);
-    const frozen = table.columns.slice(0, command.columns).filter(col =>
-      col.calculation && (removedIds.has(col.calculation.left) || removedIds.has(col.calculation.right)));
+    const populated = table.rows.some((row, index) => (index >= command.rows ? shown : removedColumns)
+      .some(col => visibleCell(row, col.id) != null && visibleCell(row, col.id) !== ''));
+    const keyRemoved = removedColumns.some(col => col.id === table.keyColumn);
+    const frozen = kept.filter(col =>
+      col.calculation && (!keptIds.has(col.calculation.left) || !keptIds.has(col.calculation.right)));
     return { affected, populated, keyRemoved, frozen };
   });
   function updateRule(index: number, side: keyof JoinRule, value: string) {
@@ -100,7 +130,8 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
             if (joining()) setRules(current => current.map(rule => ({ ...rule, left: blankRule.left })));
             else {
               setRows(String(tableAt(id)?.rows.length ?? ''));
-              setColumns(String(tableAt(id)?.columns.length ?? ''));
+              const table = tableAt(id);
+              setColumns(String(table ? visibleColumns(table).length : ''));
             }
           }}>
             <option value="">Select a table revision</option>
@@ -109,7 +140,7 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
         </label>
         <Show when={joining()} fallback={
           <Show when={left()}>{table => <>
-            <p>Current size: {count(table().rows.length, 'row')} × {count(table().columns.length, 'column')}</p>
+            <p>Current size: {count(table().rows.length, 'row')} × {count(visibleColumns(table()).length, 'column')}</p>
             <div class="transform-pair">
               <label>Rows <input type="number" min="0" step="1" value={rows()} onInput={event => setRows(event.currentTarget.value)} /></label>
               <label>Columns <input type="number" min="1" step="1" value={columns()} onInput={event => setColumns(event.currentTarget.value)} /></label>
@@ -120,9 +151,6 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
               {warning().keyRemoved ? ' The key column will be removed.' : ''}
               {warning().frozen.length ? ` These calculated columns will keep their current values: ${warning().frozen.map(col => col.label).join(', ')}.` : ''}
             </p>}</Show>
-            <Show when={Number(rows()) > table().rows.length && table().columns.slice(0, Number(columns())).some(col => col.id === table().keyColumn)}>
-              <p class="muted">New rows get unique values in the key column.</p>
-            </Show>
           </>}</Show>
         }>
           <label>Table B <select value={inputB()} onChange={event => {
@@ -142,11 +170,11 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
                   <div class="transform-pair">
                     <label>Column A {index + 1}<select value={rules()[index]?.left ?? ''} onChange={event => updateRule(index, 'left', event.currentTarget.value)}>
                       <option value="">Choose a column</option>
-                      <For each={left()?.columns}>{col => <option value={col.id}>{col.label}</option>}</For>
+                      <For each={matchColumns('left', index)}>{col => <option value={col.id}>{col.label}</option>}</For>
                     </select></label>
                     <label>Column B {index + 1}<select value={rules()[index]?.right ?? ''} onChange={event => updateRule(index, 'right', event.currentTarget.value)}>
                       <option value="">Choose a column</option>
-                      <For each={right()?.columns}>{col => <option value={col.id}>{col.label}</option>}</For>
+                      <For each={matchColumns('right', index)}>{col => <option value={col.id}>{col.label}</option>}</For>
                     </select></label>
                   </div>
                   <Show when={rules().length > 1}><button type="button" onClick={() => setRules(current => current.filter((_, position) => position !== index))}>Remove rule {index + 1}</button></Show>
@@ -156,7 +184,7 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
             </fieldset>
             <fieldset>
               <legend>Include columns from Table B</legend>
-              <For each={right()?.columns}>{col =>
+              <For each={includedColumns()}>{col =>
                 <label><input type="checkbox" checked={included().includes(col.id)} onChange={event => {
                   const checked = event.currentTarget.checked;
                   setIncluded(current => checked ? [...current, col.id] : current.filter(id => id !== col.id));
@@ -167,18 +195,18 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
           <Show when={configuration().preview}>{preview =>
             <section class="transform-preview" aria-label="Join preview">
               <h3>Join preview</h3>
-              <p role="status">{count(preview().rowCount, 'output row')} · {count(preview().table.columns.length, 'column')}. {count(preview().unmatched, 'unmatched row')} from Table A will have blank values from Table B.</p>
+              <p role="status">{count(preview().rowCount, 'output row')} · {count(visibleColumns(preview().table).length, 'column')}. {count(preview().unmatched, 'unmatched row')} from Table A will have blank values from Table B.</p>
               <Show when={preview().multiple > 0}>
                 <p class="transform-warning" role="alert">Multiple matches for {count(preview().multiple, 'row')} from Table A will add {count(preview().extraRows, 'extra row')}.</p>
               </Show>
-              <Show when={left()?.keyColumn}><p class="muted">Table A’s key values are kept as a regular column.</p></Show>
+              <Show when={left() && visibleColumns(left()!).some(col => col.id === left()!.keyColumn)}><p class="muted">Table A’s key values are kept as a regular column.</p></Show>
               <Show when={preview().table.rows.length > 0}>
                 <div class="table-scroll" tabindex="0" role="region" aria-label="Sample output rows">
                   <table>
                     <caption>First {count(preview().table.rows.length, 'row')}</caption>
-                    <thead><tr><For each={preview().table.columns}>{col => <th scope="col">{col.label}</th>}</For></tr></thead>
+                    <thead><tr><For each={visibleColumns(preview().table)}>{col => <th scope="col">{col.label}</th>}</For></tr></thead>
                     <tbody><For each={preview().table.rows}>{row =>
-                      <tr><For each={preview().table.columns}>{col => <td>{row.cells[col.id] == null ? '' : String(row.cells[col.id])}</td>}</For></tr>
+                      <tr><For each={visibleColumns(preview().table)}>{col => <td>{String(visibleCell(row, col.id) ?? '')}</td>}</For></tr>
                     }</For></tbody>
                   </table>
                 </div>
@@ -202,7 +230,7 @@ export default function TableTransformInspector(props: TableTransformSettings & 
       <h2 class="operator-label"><OperatorIcon operation={`table.${props.kind}`} />{title(props.kind)}</h2>
       <p>{props.kind === 'join' ? 'Table A' : 'Input'}: {labelFor(props, props.inputA)}</p>
       <Show when={props.kind === 'join'}><p>Table B: {labelFor(props, props.inputB)}</p></Show>
-      <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(command().columns, 'column')}</p>}</Show>
+      <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(resizeWidth(props.options.find(item => item.revision.id === props.inputA)?.revision.table, command()), 'column')}</p>}</Show>
       <button type="button" onClick={() => setEditing(true)}>Edit settings</button>
     </section>
   </>}>

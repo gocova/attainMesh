@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { InputTable } from '../model/project.ts';
-import { applyTableCommand, parseTypedValue, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, parseTypedValue, visibleColumns, type TableCommand } from '../model/table.ts';
 import type { JSX } from '@solidjs/web';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
@@ -21,6 +21,7 @@ export default function FilterInspector(props: {
   const [value, setValue] = createSignal(initialValue);
   const [error, setError] = createSignal('');
   const column = () => props.input.columns.find(item => item.id === columnId());
+  const columns = () => visibleColumns(props.input, [props.command.column]);
   const needsValue = () => operator() !== 'is-null' && operator() !== 'not-null';
   let comparison!: HTMLSelectElement;
 
@@ -79,7 +80,7 @@ export default function FilterInspector(props: {
         setValue('');
       }}>
         <option value="">Select a column</option>
-        <For each={props.input.columns}>{item => <option value={item.id}>{item.label}</option>}</For>
+        <For each={columns()}>{item => <option value={item.id}>{item.label}</option>}</For>
       </select></label>
       <label>Comparison <select ref={comparison} value={operator()} onChange={event => setOperator(event.currentTarget.value as FilterCommand['operator'])}>
         <option value="eq">Equals</option>

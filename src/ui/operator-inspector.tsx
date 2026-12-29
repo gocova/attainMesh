@@ -1,7 +1,9 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, ProgramId, Project, TableId } from '../model/project.ts';
 import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import { visibleColumns } from '../model/table.ts';
+import { revisionLabels } from '../model/table-graph.ts';
 
 type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);
@@ -70,6 +72,7 @@ export default function OperatorInspector(props: {
     .map(output => ({ input: input.id, output: output.id }))));
   const defaultKind = () => props.operation === 'generator.draw' ? 'stochastic' : props.operation === 'consume' ? 'policy' : 'commercial';
   const [name, setName] = createSignal(() => props.node?.label ?? label());
+  createEffect(() => props.node?.label, saved => { if (saved !== undefined) setName(saved); });
   const [programId, setProgramId] = createSignal<string>(() => existing()?.id ?? (matches().length ? upstreamProgram()?.id : undefined) ??
     props.project.programs.find(program => program.kind === defaultKind())?.id ?? '');
   const [kind, setKind] = createSignal<Program['kind']>(defaultKind);
@@ -96,6 +99,10 @@ export default function OperatorInspector(props: {
     });
   });
   const tableRevisions = (table: TableId) => props.project.tableGraph?.revisions.filter(revision => revision.tableId === table) ?? [];
+  const inputLabels = createMemo(() => {
+    const graph = props.project.tableGraph;
+    return graph && revisionLabels(graph);
+  });
   const currentProgram = () => props.project.programs.find(program => program.id === programId());
   const newProgramId = crypto.randomUUID() as ProgramId;
   function changeProgram(id: string) {
@@ -171,8 +178,8 @@ export default function OperatorInspector(props: {
         <option value="">Select input</option>
         <Show when={port.type === 'table'}><For each={props.project.tables}>{table => <>
           <option value={JSON.stringify({ table: table.id })}>{table.label} (table)</option>
-          <For each={tableRevisions(table.id)}>{(revision, position) =>
-            <option value={JSON.stringify({ table: table.id, revision: revision.id })}>{table.label} · Revision {position() + 1}</option>
+          <For each={tableRevisions(table.id)}>{revision =>
+            <option value={JSON.stringify({ table: table.id, revision: revision.id })}>{inputLabels()?.get(revision.id) ?? table.label}</option>
           }</For>
         </>
         }</For></Show>
@@ -197,7 +204,7 @@ export default function OperatorInspector(props: {
       <label>Parameters (JSON) <textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
       <Show when={props.operation.startsWith('table.') || props.operation === 'source'}>
         <details><summary>Table and column IDs</summary><For each={props.project.tables}>{table =>
-          <p>{table.label} ({table.id}) · {table.columns.map(column => `${column.label} (${column.id})`).join(', ')}</p>
+          <p>{table.label} ({table.id}) · {visibleColumns(table).map(column => `${column.label} (${column.id})`).join(', ')}</p>
         }</For></details>
       </Show>
     </Show>
