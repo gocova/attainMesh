@@ -23,18 +23,25 @@ test('column sorting and source-row drafts preserve lineage and identities', asy
   await pasteCells(page, grid, 1, 0, '7'); await expect(cell(grid, 1, 0)).toHaveText('7');
   await pasteCells(page, grid, 1, 0, '5\n6'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('Turn off sorting');
   await expect(path.getByRole('button')).toHaveCount(3);
-  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('cancelled'); await page.getByRole('button', { name: 'Cancel row' }).click();
-  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('discarded');
+  const tableActions = page.getByRole('group', { name: 'Table actions' });
+  const newRow = tableActions.getByRole('button', { name: 'Add row', exact: true });
+  await expect(tableActions.getByRole('button', { name: 'Delete rows' })).toBeVisible();
+  await expect(tableActions.getByRole('button', { name: 'Add column' })).toBeVisible();
+  await newRow.click(); await page.getByLabel('New row ID').fill('cancelled'); await page.getByRole('button', { name: 'Cancel row' }).click();
+  await expect(newRow).toBeFocused();
+  await page.getByRole('button', { name: 'Add row', exact: true }).click(); await page.getByLabel('New row ID').fill('discarded');
   await path.getByRole('button', { name: 'Source' }).click(); await expect(page.getByLabel('New row ID')).toHaveCount(0);
   await path.getByRole('button', { name: 'Edit: range' }).last().click();
-  await page.getByRole('button', { name: 'New row' }).click();
+  await page.getByRole('button', { name: 'Add row', exact: true }).click();
   await expect(page.getByLabel('New row ID')).toBeFocused();
   await page.getByLabel('New row ID').fill('005'); await page.getByLabel('New row Amount').fill('bad'); await page.getByRole('button', { name: 'Save row' }).click(); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('finite');
   await page.getByLabel('New row Amount').fill('12.5'); await page.getByLabel('New row Flag').fill('true'); await page.getByRole('button', { name: 'Save row' }).click();
   await expect(path.getByRole('button')).toHaveCount(4);
   await amount.click(); await amount.click();
   await expect(cell(grid, 0, 0)).toHaveText('005');
-  await grid.getByRole('button', { name: 'Remove row 1', exact: true }).click(); await expect(path.getByRole('button')).toHaveCount(5);
+  await grid.getByRole('button', { name: 'Row 1', exact: true }).click();
+  await page.keyboard.press('Delete');
+  await expect(path.getByRole('button')).toHaveCount(5);
   await expect(cell(grid, 0, 0)).toHaveText('002');
   await path.getByRole('button', { name: 'Edit: add-row', exact: true }).click();
   await expect(cell(grid, 0, 4)).toHaveText('005');
@@ -42,4 +49,72 @@ test('column sorting and source-row drafts preserve lineage and identities', asy
   await grid.getByRole('button', { name: 'Actions Flag' }).click(); await page.getByRole('button', { name: 'Remove column Flag' }).click();
   await pasteCells(page, grid, 1, 0, '6\n7');
   await expect(cell(grid, 1, 0)).toHaveText('6'); await expect(cell(grid, 1, 1)).toHaveText('7');
+});
+
+test('Shift and Ctrl/Cmd select one deletion step in displayed order', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open workspace' }).click();
+  await page.getByRole('button', { name: 'Import CSV', exact: true }).last().click();
+  await page.getByLabel('Choose CSV').setInputFiles({ name: 'selection.csv', mimeType: 'text/csv', buffer: Buffer.from('ID\nD\nC\nB\nA\nE\n') });
+  await page.getByRole('button', { name: 'Import table' }).click();
+  await page.getByRole('button', { name: 'Maximize table editor' }).click();
+  const grid = page.locator('revo-grid');
+  const path = page.getByRole('navigation', { name: 'Current path' });
+  const row = (number: number) => grid.getByRole('button', { name: `Row ${number}`, exact: true });
+  const count = page.getByRole('status', { name: 'Selected rows' });
+
+  await grid.getByRole('button', { name: 'Sort ID' }).click();
+  await expect(cell(grid, 0, 0)).toHaveText('A');
+  await row(1).click();
+  await row(3).click({ modifiers: ['Shift'] });
+  await expect(count).toHaveText('3 selected');
+  await expect(cell(grid, 0, 1)).toHaveClass(/grid-row-selected/);
+  await row(2).click({ modifiers: ['ControlOrMeta'] });
+  await row(5).click({ modifiers: ['ControlOrMeta'] });
+  await expect(row(2)).toHaveAttribute('aria-pressed', 'false');
+  await expect(row(5)).toHaveAttribute('aria-pressed', 'true');
+  await expect(count).toHaveText('3 selected');
+  await page.keyboard.press('Delete');
+  await expect(path.getByRole('button')).toHaveCount(2);
+  await expect(cell(grid, 0, 0)).toHaveText('B');
+  await expect(cell(grid, 0, 1)).toHaveText('D');
+  await expect(row(3)).toHaveCount(0);
+  await expect(count).toHaveText('0 selected');
+
+  await path.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(row(5)).toBeVisible();
+  await expect(page.getByText(/Historical preview/)).toBeHidden();
+  await path.getByRole('button', { name: 'Edit: remove-row', exact: true }).click();
+  await expect(row(3)).toHaveCount(0);
+  await expect(page.getByText(/Historical preview/)).toBeHidden();
+});
+
+test.describe('touch row selection', () => {
+  test.use({ hasTouch: true, viewport: { width: 1024, height: 768 } });
+
+  test('the shared toolbar toggles nonadjacent rows using taps', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Open workspace' }).tap();
+    await page.getByRole('button', { name: 'Import CSV', exact: true }).last().tap();
+    await page.getByLabel('Choose CSV').setInputFiles({ name: 'touch.csv', mimeType: 'text/csv', buffer: Buffer.from('ID\n001\n002\n003\n') });
+    await page.getByRole('button', { name: 'Import table' }).tap();
+    const grid = page.locator('revo-grid');
+    const row = (number: number) => grid.getByRole('button', { name: `Row ${number}`, exact: true });
+    const multi = page.getByRole('button', { name: 'Select multiple' });
+    const remove = page.getByRole('button', { name: 'Delete rows' });
+    const count = page.getByRole('status', { name: 'Selected rows' });
+
+    await row(1).tap();
+    await multi.tap();
+    await row(3).tap();
+    await expect(count).toHaveText('2 selected');
+    await row(1).tap();
+    await expect(count).toHaveText('1 selected');
+    await row(1).tap();
+    await remove.tap();
+    await expect(count).toHaveText('0 selected');
+    await expect(multi).toHaveAttribute('aria-pressed', 'false');
+    await expect(remove).toBeDisabled();
+    await expect(cell(grid, 0, 0)).toHaveText('002');
+  });
 });

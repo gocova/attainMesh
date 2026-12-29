@@ -46,7 +46,7 @@ test('spreadsheet scrolls both axes with the header bands fixed', async ({ page 
   await expect.poll(() => horizontal.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
   await expect.poll(() => grid.locator('revogr-scroll-virtual.vertical').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   await expect(grid.getByRole('columnheader', { name: /Column 7\b/ })).toBeInViewport();
-  await expect(grid.getByRole('rowheader', { name: /^20\b/ })).toBeInViewport();
+  await expect(grid.getByRole('rowheader', { name: 'Row 20', exact: true })).toBeInViewport();
   expect((await columnBand.boundingBox())!.y).toBe(headerY);
   expect((await rowBand.boundingBox())!.x).toBe(rowHeaderX);
   await expect(cell(grid, 0, 0)).not.toBeInViewport();
@@ -57,7 +57,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   const path = page.getByRole('navigation', { name: 'Current path' });
   await expect(page.getByRole('treegrid', { name: 'Materialized table' })).toBeVisible();
   await expect(grid.getByRole('columnheader', { name: 'Quota' })).toBeVisible();
-  await expect(grid.getByRole('rowheader', { name: /^1\b/ }).first()).toBeVisible();
+  await expect(grid.getByRole('rowheader', { name: 'Row 1', exact: true })).toBeVisible();
   await cell(grid, 0, 0).click(); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 1, y: 0 });
   await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await expect.poll(() => focus(grid)).toMatchObject({ x: 0, y: 1 });
   await page.keyboard.press('Shift+Tab'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 0 });
@@ -65,7 +65,7 @@ test('grid navigation, scroll, range and clipboard preserve lineage', async ({ p
   await expect(cell(grid, 2, 10)).toBeInViewport();
   await page.keyboard.press(`${modifier}+ArrowDown`); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowRight'); await expect.poll(() => focus(grid)).toMatchObject({ x: 2, y: 29 });
-  await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: 'New row' })).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(page.locator('.grid-help summary')).toBeFocused();
   await grid.evaluate(element => (element as Grid).scrollToRow(0));
   await cell(grid, 0, 0).click(); await page.keyboard.press('Shift+Tab');
   await expect(grid.getByRole('button', { name: 'Actions ID' })).toBeFocused();

@@ -280,7 +280,9 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     throw new Error('Duplicate graph identity.');
   }
   // The selected immutable output is the input for authoring. Full lineage still compiles for replay.
-  const stored: TableCommand = command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : command.kind === 'add-row' && command.values ? { ...command, values: { ...command.values } } : command.kind === 'select' ? { ...command, columns: [...command.columns] } : command.kind === 'group-by' ? { ...command, keys: [...command.keys], aggregates: command.aggregates.map(item => ({ ...item })) } : { ...command };
+  const stored: TableCommand = command.kind === 'remove-row' && 'rowIds' in command && Array.isArray(command.rowIds)
+    ? { ...command, rowIds: [...command.rowIds] }
+    : command.kind === 'range' ? { ...command, values: command.values.map(row => [...row]) } : command.kind === 'add-row' && command.values ? { ...command, values: { ...command.values } } : command.kind === 'select' ? { ...command, columns: [...command.columns] } : command.kind === 'group-by' ? { ...command, keys: [...command.keys], aggregates: command.aggregates.map(item => ({ ...item })) } : { ...command };
   const plan = planUnified([
     { id: input.nodeId, operator: 'table.source', inputs: [], params: { source: input.id, tableSchema: schemaForTable(input.table) } },
     { id: nodeId, operator: `table.${stored.kind}`, inputs: [input.nodeId], params: { command: stored } },
@@ -302,6 +304,16 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
 export function getTableRevision(draft: Draft, tableId: TableId, selected?: string): TableRevision | undefined {
   const graph = draft.project.tableGraph;
   return graph?.revisions.find(revision => revision.tableId === tableId && revision.id === (selected ?? graph.heads[tableId]));
+}
+
+export function restoreTableRevision(draft: Draft, tableId: TableId, revisionId: string): Draft {
+  const graph = draft.project.tableGraph;
+  const revision = getTableRevision(draft, tableId, revisionId);
+  if (!graph || !revision || graph.heads[tableId] === revisionId) return draft;
+  const diagnostics = draft.diagnostics.filter(d => d.code !== 'division-by-zero' || !d.location || !('table' in d.location) || d.location.table !== tableId);
+  return { ...draft, revision: (draft.revision + 1) as Revision, diagnostics: [...diagnostics, ...divisionWarnings(revision.table)],
+    project: { ...draft.project, tables: draft.project.tables.map(table => table.id === tableId ? revision.table : table),
+      tableGraph: { ...graph, heads: { ...graph.heads, [tableId]: revisionId } } } };
 }
 export function tableChildren(graph: TableGraph, id: string): readonly TableRevision[] {
   return graph.revisions.filter(revision => revision.parent === id);

@@ -105,6 +105,7 @@ export type TableCommand =
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
   | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
   | { kind: 'remove-row'; rowId: RowKey }
+  | { kind: 'remove-row'; rowIds: readonly RowKey[] }
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
   | { kind: 'group-by'; keys: readonly ColumnId[]; keyColumn: ColumnId; keyLabel: string; aggregates: readonly { readonly id: ColumnId; readonly label: string; readonly operation: 'count' | 'sum' | 'average'; readonly column?: ColumnId }[] }
@@ -204,8 +205,12 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     }
     rows = [...rows, command.rowId];
   } else if (command.kind === 'remove-row') {
-    if (!rows.includes(command.rowId)) throw new Error('Row not found.');
-    rows = rows.filter(id => id !== command.rowId);
+    const selected = 'rowIds' in command ? command.rowIds : [command.rowId];
+    if (!Array.isArray(selected) || !selected.length) throw new Error('Select rows to remove.');
+    const ids = new Set(selected);
+    const remaining = rows.filter(id => !ids.has(id));
+    if (remaining.length + ids.size !== rows.length) throw new Error('Row not found.');
+    rows = remaining;
   } else if (command.kind === 'select') {
     if (command.columns.length !== columns.length || new Set(command.columns).size !== columns.length || command.columns.some(id => !columns.some(col => col.id === id))) throw new Error('Column order must contain every column exactly once.');
     if (command.columns.some((id, i) => id !== columns[i].id)) columns = command.columns.map(id => columns.find(col => col.id === id)!);
@@ -281,7 +286,7 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
 
 export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
   const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn, grain: table.grain };
-  const { columns } = describeTableCommand(input, command);
+  const { columns, rows: rowIds } = describeTableCommand(input, command);
   let rows = table.rows;
   switch (command.kind) {
     case 'range':
@@ -321,9 +326,11 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
     case 'calculate-column':
       rows = calculateRows(rows, columns);
       break;
-    case 'remove-row':
-      rows = rows.filter(row => row.key !== command.rowId);
+    case 'remove-row': {
+      const remaining = new Set(rowIds);
+      rows = rows.filter(row => remaining.has(row.key));
       break;
+    }
     case 'filter':
       rows = rows.filter(row => {
         const value = row.cells[command.column], target = command.value;

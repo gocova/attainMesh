@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { addBlankColumn, cell, editCell, pasteCells } from './grid-helpers';
+import { addBlankColumn, addColumnButton, cell, editCell, pasteCells } from './grid-helpers';
 
 async function setup(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -11,9 +11,10 @@ async function setup(page: import('@playwright/test').Page) {
   return page.locator('revo-grid');
 }
 
-test('typed blank columns use the header action and validate drafts', async ({ page }) => {
+test('typed blank columns use the toolbar action and validate drafts', async ({ page }) => {
   const grid = await setup(page), path = page.getByRole('navigation', { name: 'Current path' });
-  const add = grid.getByRole('button', { name: 'Add column', exact: true });
+  const add = addColumnButton(page);
+  await expect(grid.getByRole('button', { name: 'Add column', exact: true })).toHaveCount(0);
   await add.press('Enter');
   await expect(page.getByRole('button', { name: 'Blank column' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -24,7 +25,7 @@ test('typed blank columns use the header action and validate drafts', async ({ p
   await expect(form.getByRole('status', { name: 'Column preview' })).toContainText('currency'); await form.getByRole('button', { name: 'Cancel column' }).click();
   await expect(add).toBeFocused();
   await expect(path.getByRole('button')).toHaveCount(1);
-  const longName = 'A long text column name that would crowd the add-column control';
+  const longName = 'A long text column name that can exceed the header width';
   await addBlankColumn(page, longName); await addBlankColumn(page, 'Ratio field', 'ratio'); await addBlankColumn(page, 'Boolean field', 'boolean'); await addBlankColumn(page, 'Money field', 'money', 'EUR');
   await expect(path.getByRole('button')).toHaveCount(5);
   const download = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export CSV' }).click();
@@ -36,7 +37,7 @@ test('typed blank columns use the header action and validate drafts', async ({ p
 test('calculated column previews, rejects mixed paste and revises as a sibling', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const grid = await setup(page), path = page.getByRole('navigation', { name: 'Current path' });
-  await grid.getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
+  await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
   const form = page.getByRole('group', { name: 'Calculated column' });
   await form.getByLabel('New column name').fill('Result');
   await form.getByLabel('Left input').selectOption({ label: 'A' }); await form.getByLabel('Right input').selectOption({ label: 'B' });
@@ -77,7 +78,7 @@ test('validates all rows while limiting displayed preview', async ({ page }) => 
   await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({ name: 'large-value.csv', mimeType: 'text/csv', buffer: Buffer.from('ID,A,R\n001,1,2\n002,1,2\n003,1,2\n004,1,2\n005,1,2\n006,1e308,2\n') });
   await page.getByLabel('Type for A').selectOption('money'); await page.getByLabel('Type for R').selectOption('ratio'); await page.getByRole('button', { name: 'Import table' }).click();
-  await page.locator('revo-grid').getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
+  await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
   const form = page.getByRole('group', { name: 'Calculated column' });
   await form.getByLabel('New column name').fill('Overflow'); await form.getByLabel('Left input').selectOption({ label: 'A' }); await form.getByLabel('Right input').selectOption({ label: 'R' }); await form.getByLabel('Operation').selectOption('multiply');
   await expect(form.getByRole('status', { name: 'Column preview' })).toContainText('non-finite');

@@ -11,10 +11,11 @@ test('tree navigation restores revisions and panel toggles retain workspace stat
   const editor = page.getByRole('region', { name: 'Table editor' });
   await expect(editor.getByRole('heading', { name: 'Table 1' })).toBeVisible();
   await expect(editor.getByRole('button', { name: 'Add column' })).toBeVisible();
-  await editor.getByRole('button', { name: 'New row' }).click();
+  await editor.getByRole('button', { name: 'Add row', exact: true }).click();
   await expect(editor.getByRole('textbox')).toHaveCount(1);
   await editor.getByRole('button', { name: 'Save row' }).click();
-  await expect(editor.getByRole('button', { name: 'Remove row 1' })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Row 1', exact: true })).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Delete rows' })).toBeDisabled();
   await editor.getByRole('button', { name: 'New table' }).click();
   await expect(editor.getByRole('heading', { name: 'Table 2' })).toBeVisible();
   await page.getByRole('toolbar', { name: 'Operators' }).getByRole('button', { name: 'New table' }).click();

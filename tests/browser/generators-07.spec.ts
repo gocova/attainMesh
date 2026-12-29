@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { revealResultsPanel } from './results-helpers';
 
 test('Quick and graph open the same starter with reproducible previews and exact source overrides', async ({ page }) => {
   await page.goto('/');
+  await revealResultsPanel(page);
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   const results = page.getByRole('region', { name: 'Results and diagnostics' });
   await page.getByRole('button', { name: 'Show fixture result' }).click();
@@ -59,7 +61,7 @@ test('Quick and graph open the same starter with reproducible previews and exact
 
   await page.getByRole('link', { name: /attainMesh/ }).click();
   await page.getByRole('button', { name: 'View table' }).click();
-  await page.getByRole('button', { name: 'New row' }).click();
+  await page.getByRole('button', { name: 'Add row', exact: true }).click();
   await page.getByLabel('New row Source ID').fill('003');
   await page.getByRole('button', { name: 'Save row' }).click();
   await page.getByRole('link', { name: /attainMesh/ }).click();

@@ -69,7 +69,7 @@ test('40 sources over 10000 worlds and replay across batch sizes', async ({ page
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'View table' }).click();
   for (let index = 3; index <= 40; index++) {
-    await page.getByRole('button', { name: 'New row' }).click();
+    await page.getByRole('button', { name: 'Add row', exact: true }).click();
     await page.getByLabel('New row Source ID').fill(String(index).padStart(3, '0'));
     await page.getByLabel('New row Quota').fill('100');
     await page.getByRole('button', { name: 'Save row' }).click();

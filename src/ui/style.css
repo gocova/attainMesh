@@ -110,7 +110,6 @@ caption { font-weight: 700; }
 .table-editor > .table-toolbar { flex: none; margin: 0 0 8px; }
 .editable-table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .editable-table > * { flex: none; }
-.editable-table > button { align-self: flex-start; }
 .unavailable-output { padding: 14px 20px 0; }
 .program-nodes { display: flex; flex-wrap: wrap; gap: 8px; }
 .program-nodes .graph-node { min-width: 145px; padding: 5px 10px; }
@@ -120,6 +119,15 @@ caption { font-weight: 700; }
 .lineage-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) { .workspace-pane-header { align-items: flex-start; flex-wrap: wrap; } }
 .editable-table > .spreadsheet-grid { flex: 1 0 150px; min-width: 0; margin-top: 8px; overflow: hidden; }
+.table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.table-actions button[aria-pressed="true"] { background: #d7f0e9; border-color: var(--teal); color: #124f52; }
+.table-actions button:disabled { opacity: .55; cursor: default; }
+.table-actions [role="status"] { color: #506775; }
+.spreadsheet-grid .grid-row-selector { padding: 0; border: 0; border-radius: 0; background: transparent; width: 100%; height: 100%; user-select: none; }
+.spreadsheet-grid .grid-row-selector:focus-visible { outline-offset: -3px; }
+.spreadsheet-grid .grid-row-selector:hover { background: #e9f4f3; }
+.spreadsheet-grid .grid-row-selector[aria-pressed="true"] { background: #c3e9e3; color: #124f52; font-weight: 650; }
+.spreadsheet-grid .rgCell.grid-row-selected { background: #e6f5f2; }
 .new-row-draft { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 10px 0; }
 .new-row-draft label { display: grid; gap: 3px; font-size: 12px; }
 .grid-column-header { display: flex; align-items: center; width: 100%; }
@@ -127,7 +135,6 @@ caption { font-weight: 700; }
 .grid-column-header .column-sort { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grid-column-header .column-filter { flex-shrink: 0; }
 .grid-column-header .column-filter[data-filtered] { background: #d7f0e9; color: #124f52; }
-.grid-column-header .add-column { flex-shrink: 0; white-space: nowrap; }
 .column-drag { cursor: grab; padding: 2px; }
 .grid-column-header.drop-target { box-shadow: inset 3px 0 #126d72; }
 .column-menu { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 10px; background: #f2f8f7; }

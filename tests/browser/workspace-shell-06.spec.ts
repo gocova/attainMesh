@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { cell } from './grid-helpers';
+import { revealResultsPanel } from './results-helpers';
 
 test('home CSV import selects and exports exactly one source locally', async ({ page }) => {
   const requests: string[] = [];
@@ -90,7 +91,9 @@ test('import dialog traps focus and ignores replaced or cancelled file reads', a
 
 test('expanded results stay below both editors and have bounded scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto('/'); await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.goto('/');
+  await revealResultsPanel(page);
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Show fixture result' }).click();
   await page.getByRole('button', { name: 'View table' }).click();
   const dock = page.getByRole('region', { name: 'Results and diagnostics' });

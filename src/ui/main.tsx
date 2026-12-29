@@ -4,7 +4,7 @@ import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Prog
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
-import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, seedTableGraph } from '../model/table-graph.ts';
+import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, restoreTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import { executeUnified, type UnifiedValue } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
 import { replaceTable, type TableCommand } from '../model/table.ts';
@@ -191,7 +191,8 @@ function App() {
   }
 
   function selectRevision(table: TableId, revision: string) {
-    const graph = draft()?.project.tableGraph;
+    const current = draft();
+    const graph = current?.project.tableGraph;
     const revisions = new Map(graph?.revisions.filter(item => item.tableId === table).map(item => [item.id, item]));
     if (!revisions.has(revision)) return;
     let cursor = revisions.get(pathTips()[table] ?? graph?.heads[table] ?? '');
@@ -203,8 +204,16 @@ function App() {
       cursor = cursor.parent ? revisions.get(cursor.parent) : undefined;
     }
     if (!onPath) setPathTips(current => ({ ...current, [table]: revision }));
+    const head = revisions.get(graph?.heads[table] ?? '');
+    const target = revisions.get(revision)!;
+    const graphNode = graph?.nodes.find(item => item.id === target.nodeId);
+    // Stepping across a deletion on the active path moves the committed table head.
+    if (current && head && head.id === tableSelection()[table]) {
+      const undo = head.parent === revision && graph?.nodes.some(node => node.id === head.nodeId && node.operation === 'remove-row');
+      const redo = onPath && target.parent === head.id && graphNode?.operation === 'remove-row';
+      if (undo || redo) commitDraft(restoreTableRevision(current, table, revision));
+    }
     showRevision(table, revision);
-    const graphNode = graph?.nodes.find(item => item.output === revision && item.tableId === table);
     if (graphNode?.command) setInspectorOpen(true);
   }
   function editTable(table: TableId, action: TableCommand, revisedOutput?: string, nodeId?: NodeId, inputRevision?: string): InputTable {

@@ -56,6 +56,7 @@ function EditableTable(props: {
   let columnOpener: HTMLElement | undefined;
   let rowForm: HTMLDivElement | undefined;
   let newRowButton: HTMLButtonElement | undefined;
+  let gridHelp: HTMLElement | undefined;
   let previousRevision: string | undefined;
   let lastEdit: InputTable | undefined;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
@@ -111,8 +112,8 @@ function EditableTable(props: {
       requestAnimationFrame(() => focusColumn(column, true));
     });
   }
-  function openAddMenu() {
-    columnOpener = editor?.querySelector<HTMLButtonElement>('.add-column') ?? undefined;
+  function openAddMenu(opener: HTMLButtonElement) {
+    columnOpener = opener;
     setMenu(undefined);
     setColumnDraft(undefined);
     setAddMenu(true);
@@ -190,9 +191,20 @@ function EditableTable(props: {
     return editor?.querySelector<HTMLElement>('[data-column-actions]') ?? undefined;
   }
 
+  function openNewRow() {
+    setDraftRow({});
+    queueMicrotask(() => rowForm?.querySelector('input')?.focus());
+  }
+
   return <section class="editable-table" ref={editor} aria-label={props.table.label}>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} openAdd={openAddMenu} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} removeRow={rowId => edit({ kind: 'remove-row', rowId })} edit={edit} report={props.report} before={beforeGrid} after={() => newRowButton} />
+      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
+        tableActions={<>
+          <Show when={props.sourceEditable}>
+            <button type="button" ref={newRowButton} onClick={openNewRow}><OperatorIcon operation="table.add-row" />Add row</button>
+          </Show>
+          <button type="button" onClick={event => openAddMenu(event.currentTarget)}><OperatorIcon operation="table.add-column" />Add column</button>
+        </>} />
     </Loading>
     <p role="status" aria-label="Table updates">{props.message}</p>
     <Show when={groupDraft()}>{draft => <div ref={groupArea} class="group-draft" role="group" aria-label="Group by configuration">
@@ -240,12 +252,15 @@ function EditableTable(props: {
       <button onClick={cancelColumn}>Cancel column</button>
     </div>}</Show>
     <Show when={props.table.grain !== 'group'}>
-      <details class="grid-help"><summary>Grid help</summary>
-        <p>Paste a rectangular tab-separated range into a cell. Add or remove rows from a source table.</p>
+      <details class="grid-help"><summary ref={gridHelp}>Grid help</summary>
+        <p>Paste a rectangular tab-separated range into a cell.</p>
+        <Show when={props.sourceEditable}>
+          <p>Select row numbers, then use Delete rows or press Delete. Use Shift for a range, or Ctrl, Command, or Select multiple to add or remove individual rows.</p>
+          <p>To undo a deletion, go back one node in the current path.</p>
+        </Show>
       </details>
     </Show>
     <Show when={props.sourceEditable}>
-      <button ref={newRowButton} onClick={() => { setDraftRow({}); queueMicrotask(() => rowForm?.querySelector('input')?.focus()); }}><OperatorIcon operation="table.add-row" />New row</button>
       <Show when={draftRow()}>{draft => <div ref={rowForm} class="new-row-draft" aria-label="New row draft">
         <For each={rowColumns()}>{col =>
           <label>{col.label}<input aria-label={`New row ${col.label}`} value={draft()[col.id] ?? ''} onInput={event => setDraftRow({ ...draft(), [col.id]: event.currentTarget.value })} /></label>

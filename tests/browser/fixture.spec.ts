@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
+import { revealResultsPanel } from './results-helpers';
 import type { Page } from '@playwright/test';
 const gridSort = (page: Page) => page.getByRole('button', { name: 'Sort Source ID' });
 
@@ -7,6 +8,7 @@ test('fixture remains local and labeled', async ({ page, baseURL }) => {
   const requests: { url: URL; method: string; body: string | null }[] = [];
   page.on('request', request => requests.push({ url: new URL(request.url()), method: request.method(), body: request.postData() }));
   await page.goto('/');
+  await revealResultsPanel(page);
   const load = page.getByRole('button', { name: 'Load synthetic sample' });
   await load.focus();
   await page.keyboard.press('Enter');
@@ -26,6 +28,7 @@ test('fixture remains local and labeled', async ({ page, baseURL }) => {
 
 test('a rejected table edit retains the result and a committed edit invalidates it', async ({ page }) => {
   await page.goto('/');
+  await revealResultsPanel(page);
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Show fixture result' }).click();
   await page.getByRole('region', { name: 'Results and diagnostics' }).getByRole('button', { name: 'Expand' }).click();

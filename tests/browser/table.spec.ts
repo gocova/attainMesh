@@ -20,11 +20,13 @@ test('import, edit, validate and round-trip a mapped roster', async ({ page, con
   await editCell(grid, 1, 1, '001'); await expect(cell(grid, 1, 1)).toHaveText('001');
   await editCell(grid, 1, 1, '002'); await expect(cell(grid, 1, 1)).toHaveText('002');
   await editCell(grid, 0, 0, '+005'); await expect(cell(grid, 0, 0)).toHaveText('5');
-  await table.getByRole('button', { name: 'New row' }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
+  await table.getByRole('button', { name: 'Add row', exact: true }).click(); await table.getByLabel('New row ID').fill('003'); await table.getByRole('button', { name: 'Save row' }).click(); await expect(cell(grid, 1, 2)).toHaveText('003');
   await addBlankColumn(page, 'Extra');
   await grid.getByRole('button', { name: 'Actions Extra' }).click(); await table.getByLabel('Rename Extra').fill('Flag'); await table.getByLabel('Rename Extra').press('Tab'); await grid.getByRole('button', { name: 'Actions Flag' }).click(); await table.getByLabel('Change type Flag').selectOption('boolean');
   await editCell(grid, 3, 0, 'true'); await expect(cell(grid, 3, 0)).toHaveText('true');
-  await grid.getByRole('button', { name: 'Remove row 3' }).click(); await expect(cell(grid, 1, 2)).toHaveCount(0);
+  await grid.getByRole('button', { name: 'Row 3', exact: true }).click();
+  await table.getByRole('button', { name: 'Delete rows' }).click();
+  await expect(cell(grid, 1, 2)).toHaveCount(0);
   const downloading = page.waitForEvent('download'); await page.getByRole('button', { name: 'Export CSV' }).click(); const data = Buffer.concat(await (await (await downloading).createReadStream()).toArray());
   expect(data.toString()).toBe('"Quota","ID","Note","Flag"\r\n5,"001","line one\nline two",true\r\n20,"002","",\r\n');
   await grid.getByRole('button', { name: 'Actions Flag' }).click(); await table.getByRole('button', { name: 'Remove column Flag' }).click(); await expect(grid.getByRole('columnheader', { name: 'Flag' })).toHaveCount(0);

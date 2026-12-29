@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cell, editCell, pasteCells } from './grid-helpers';
+import { addColumnButton, cell, editCell, pasteCells } from './grid-helpers';
 
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -55,7 +55,8 @@ test('group preview, export, read-only descendants and sibling revision', async 
   await cell(grid, 1, 0).dblclick(); await expect(grid.locator('revogr-edit')).toHaveCount(0);
   await pasteCells(page, grid, 1, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await expect(cell(grid, 1, 0)).toHaveText('a|b'); await expect(path.getByRole('button')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'New row' })).toHaveCount(0); await expect(grid.getByRole('button', { name: /Remove row/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add row', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete rows' })).toHaveCount(0);
   await grid.getByRole('button', { name: 'Actions Team' }).click(); await page.getByRole('button', { name: 'Move right' }).click();
   await pasteCells(page, grid, 2, 0, 'changed'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await grid.getByRole('button', { name: 'Filter Team' }).click();
@@ -79,14 +80,14 @@ test('group preview, export, read-only descendants and sibling revision', async 
 test('integrated source, filter, calculation and grouping share revisions', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const grid = await setup(page), path = page.getByRole('navigation', { name: 'Current path' });
-  await page.getByRole('button', { name: 'New row' }).click(); await page.getByLabel('New row ID').fill('007'); await page.getByLabel('New row Team').fill('a|b'); await page.getByLabel('New row Zone').fill('c'); await page.getByLabel('New row Amount').fill('5'); await page.getByLabel('New row Factor').fill('1'); await page.getByRole('button', { name: 'Save row' }).click();
+  await page.getByRole('button', { name: 'Add row', exact: true }).click(); await page.getByLabel('New row ID').fill('007'); await page.getByLabel('New row Team').fill('a|b'); await page.getByLabel('New row Zone').fill('c'); await page.getByLabel('New row Amount').fill('5'); await page.getByLabel('New row Factor').fill('1'); await page.getByRole('button', { name: 'Save row' }).click();
   await editCell(grid, 3, 0, '12');
   await grid.getByRole('button', { name: 'Sort ID' }).click(); await grid.getByRole('button', { name: 'Sort ID' }).click();
   await expect(cell(grid, 0, 0)).toHaveText('007');
   await grid.getByRole('button', { name: 'Actions Amount' }).click(); await page.getByRole('button', { name: 'Move left' }).click();
   await grid.getByRole('button', { name: 'Filter Amount' }).click();
   const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Comparison').selectOption('not-null'); await filter.getByRole('button', { name: 'Apply filter' }).click();
-  await grid.getByRole('button', { name: 'Add column', exact: true }).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
+  await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
   const calc = page.getByRole('group', { name: 'Calculated column' }); await calc.getByLabel('New column name').fill('Weighted'); await calc.getByLabel('Left input').selectOption({ label: 'Amount' }); await calc.getByLabel('Right input').selectOption({ label: 'Factor' }); await calc.getByLabel('Operation').selectOption('multiply'); await calc.getByRole('button', { name: 'Add column' }).click();
   await page.getByRole('button', { name: 'Add group by', exact: true }).click();
   const form = page.getByRole('region', { name: 'Group by settings' }); await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check(); await aggregate(page, 2, 'Weighted sum', 'sum', 'Weighted'); await aggregate(page, 3, 'Amount mean', 'average', 'Amount');

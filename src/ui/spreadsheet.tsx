@@ -1,10 +1,11 @@
 import { defineCustomElements } from '@revolist/revogrid/loader';
 import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/revogrid';
-import { createEffect, onCleanup } from 'solid-js';
+import type { JSX } from '@solidjs/web';
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
 import { parseClipboardRange, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
-import { operatorSymbol } from './operator-icons.tsx';
+import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
 
 await defineCustomElements();
 
@@ -20,10 +21,10 @@ type Props = {
   sortColumn: (column: ColumnId) => void;
   openMenu: (column: ColumnId) => void;
   openFilter: (column: ColumnId) => void;
-  openAdd: () => void;
   moveColumn: (column: ColumnId, target: number) => void;
   filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
-  sourceEditable: boolean; removeRow: (row: RowKey) => void;
+  sourceEditable: boolean;
+  tableActions: JSX.Element;
   edit: (command: TableCommand) => InputTable | undefined; report: (message: string) => void;
   before: () => HTMLElement | undefined; after: () => HTMLElement | undefined;
 };
@@ -75,18 +76,77 @@ function cellEditor(multiline: boolean): EditorCtrCallable {
 
 export default function Spreadsheet(props: Props) {
   const grid: Grid = document.createElement('revo-grid');
+  const [selectedRows, setSelectedRows] = createSignal<ReadonlySet<RowKey>>(new Set());
+  const [selectMultiple, setSelectMultiple] = createSignal(false);
   let displayedRows: readonly RowKey[] = [];
-  let rowKeys = new Map<RowKey, Cell | undefined>();
+  let anchor: RowKey | undefined;
+  function clearRowSelection() {
+    if (selectedRows().size) setSelectedRows(new Set<RowKey>());
+    setSelectMultiple(false);
+    anchor = undefined;
+  }
+  function selectRow(row: RowKey, event: MouseEvent) {
+    event.stopPropagation();
+    (event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+    void grid.clearFocus();
+    const toggle = event.ctrlKey || event.metaKey || selectMultiple();
+    const start = anchor === undefined ? -1 : displayedRows.indexOf(anchor);
+    if (event.shiftKey && start >= 0) {
+      const end = displayedRows.indexOf(row);
+      const range = displayedRows.slice(Math.min(start, end), Math.max(start, end) + 1);
+      setSelectedRows(new Set(toggle ? [...selectedRows(), ...range] : range));
+    } else {
+      const next = new Set(toggle ? selectedRows() : []);
+      if (next.has(row)) next.delete(row);
+      else next.add(row);
+      setSelectedRows(next);
+      anchor = row;
+    }
+  }
+  function deleteRows() {
+    if (!props.sourceEditable || previousRevision !== props.revision) return;
+    const rowIds = [...selectedRows()];
+    if (!rowIds.length) return;
+    const command: TableCommand = rowIds.length === 1
+      ? { kind: 'remove-row', rowId: rowIds[0] }
+      : { kind: 'remove-row', rowIds };
+    if (props.edit(command)) clearRowSelection();
+  }
   grid.range = true; grid.useClipboard = true;
   grid.filter = false; // The project owns filter revisions and the rows projected into the grid.
   grid.editors = { multiline: cellEditor(true), typed: cellEditor(false) };
-  grid.rowHeaders = { prop: '__row_number__', size: 90, cellProperties: () => ({ role: 'rowheader' }), cellTemplate: (h, cell) => {
+  const rowHeaders: Exclude<Grid['rowHeaders'], boolean> = { prop: '__row_number__', size: 56, cellProperties: () => ({ role: 'rowheader' }), cellTemplate: (h, cell) => {
     const row = displayedRows[cell.rowIndex];
-    const key = rowKeys.get(row);
-    return h('span', {}, [h('span', {}, String(cell.rowIndex + 1)), props.sourceEditable && row ? h('button', {
-      'aria-label': `Remove row ${key ?? cell.rowIndex + 1}`, onClick: (event: Event) => { event.stopPropagation(); props.removeRow(row); },
-    }, gridOperatorIcon(h, 'table.remove-row')) : null]);
+    const number = String(cell.rowIndex + 1);
+    if (!props.sourceEditable || row === undefined) return h('span', {}, number);
+    return h('button', {
+      class: 'grid-row-selector',
+      'aria-label': `Row ${number}`,
+      'aria-pressed': String(selectedRows().has(row)),
+      onClick: (event: MouseEvent) => selectRow(row, event),
+      onKeyDown: (event: KeyboardEvent) => {
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) deleteRows();
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          clearRowSelection();
+        }
+      },
+    }, number);
   } };
+  grid.rowHeaders = rowHeaders;
+  createEffect(selectedRows, rows => {
+    grid.rowHeaders = { ...rowHeaders };
+    grid.additionalData = rows;
+  });
+  grid.addEventListener('beforecellfocus', clearRowSelection);
+  grid.addEventListener('pointerdown', event => {
+    if (event.target instanceof Element && event.target.closest('.rgCell') && !event.target.closest('revogr-row-headers')) clearRowSelection();
+  });
   grid.setAttribute('aria-label', 'Materialized table');
   let version = 0, previousRevision: string | undefined, previousRows: readonly RowKey[] | undefined, disposed = false;
   let restoreCell: { row: RowKey; column: ColumnId; x: number; y: number } | undefined;
@@ -217,6 +277,7 @@ export default function Spreadsheet(props: Props) {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows);
     const target = changed ? restoreCell : undefined;
     if (changed) {
+      if (state.revision !== previousRevision) clearRowSelection();
       version++;
       editing = undefined;
       restoreCell = undefined;
@@ -231,6 +292,7 @@ export default function Spreadsheet(props: Props) {
       return {
         prop: column.id, name: column.label, size: index === state.table.columns.length - 1 ? 250 : 150, readonly: state.table.grain === 'group' || !!column.calculation, editor: column.type === 'text' ? 'multiline' : 'typed',
         columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
+        cellProperties: ({ rowIndex }) => ({ class: { 'grid-row-selected': selectedRows().has(state.rows[rowIndex]) } }),
         columnTemplate: h => h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (dragged?.revision === props.revision) props.moveColumn(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
           h('span', { draggable: true, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),
           h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': description, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${conditions.map(condition => ` • ${condition}`).join('')}`),
@@ -244,16 +306,11 @@ export default function Spreadsheet(props: Props) {
             },
           }, gridOperatorIcon(h, 'table.filter')),
           h('button', { 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu(column.id); } }, '⋮'),
-          index === state.table.columns.length - 1 ? h('button', { class: 'add-column', 'aria-label': 'Add column', onClick: (event: Event) => { event.stopPropagation(); props.openAdd(); } }, [
-            gridOperatorIcon(h, 'table.add-column'), h('span', {}, 'Add column'),
-          ]) : null,
         ]),
       };
     });
     const byId = new Map(state.table.rows.map(row => [row.key, row]));
     displayedRows = state.rows;
-    const keyColumn = state.table.keyColumn;
-    rowKeys = keyColumn === undefined ? new Map() : new Map(state.table.rows.map(row => [row.key, row.cells[keyColumn]]));
     grid.source = state.rows.map(id => ({ ...byId.get(id)?.cells }));
     if (target) {
       const y = state.rows.indexOf(target.row), x = state.table.columns.findIndex(column => column.id === target.column);
@@ -272,5 +329,18 @@ export default function Spreadsheet(props: Props) {
     clearTimeout(resetPanelToggle);
     grid.remove();
   });
-  return <div class="spreadsheet-grid" ref={host => host.append(grid)} />;
+  return <>
+    <div class="table-actions" role="group" aria-label="Table actions">
+      <Show when={props.sourceEditable}>
+        <button type="button" aria-pressed={selectMultiple() ? 'true' : 'false'} disabled={!props.rows.length}
+          onClick={() => setSelectMultiple(active => !active)}>Select multiple</button>
+        <span role="status" aria-label="Selected rows">{selectedRows().size} selected</span>
+        <button type="button" disabled={!selectedRows().size} onClick={deleteRows}>
+          <OperatorIcon operation="table.remove-row" />Delete rows
+        </button>
+      </Show>
+      {props.tableActions}
+    </div>
+    <div class="spreadsheet-grid" ref={host => host.append(grid)} />
+  </>;
 }

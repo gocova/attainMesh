@@ -8,8 +8,9 @@ export async function pasteCells(page: Page, grid: Locator, x: number, y: number
   await cell(grid, x, y).click(); await page.evaluate(value => navigator.clipboard.writeText(value), text);
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+V`);
 }
+export const addColumnButton = (page: Page) => page.getByRole('group', { name: 'Table actions' }).getByRole('button', { name: 'Add column', exact: true });
 export async function addBlankColumn(page: Page, name: string, type = 'text', currency?: string) {
-  await page.locator('revo-grid').getByRole('button', { name: 'Add column', exact: true }).click();
+  await addColumnButton(page).click();
   await page.getByRole('button', { name: 'Blank column' }).click();
   const form = page.getByRole('group', { name: 'Blank column' });
   await form.getByLabel('New column name').fill(name);

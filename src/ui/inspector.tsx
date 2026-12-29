@@ -114,7 +114,7 @@ export default function Inspector(props: {
   };
   const rowCommand = () => {
     const command = props.tableOperator?.command;
-    return command?.kind === 'add-row' || command?.kind === 'remove-row' ? command : undefined;
+    return command?.kind === 'add-row' || (command?.kind === 'remove-row' && 'rowId' in command) ? command : undefined;
   };
   return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}`} aria-label="Inspector">
     <div class="panel-title"><strong>Inspector</strong></div>
