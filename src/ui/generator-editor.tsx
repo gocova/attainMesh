@@ -120,7 +120,7 @@ function DistributionFields(props: {
   </fieldset>;
 }
 
-function Preview(props: { value: Distribution; identity: DrawIdentity; sourceLabel?: string }) {
+export function Preview(props: { value: Distribution; identity: DrawIdentity; sourceLabel?: string }) {
   const result = createMemo(() => {
     try { return { preview: previewDistribution(props.value, props.identity) }; }
     catch (cause) { return { error: cause instanceof Error ? cause.message : 'Preview failed.' }; }

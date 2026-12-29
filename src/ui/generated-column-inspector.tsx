@@ -1,9 +1,9 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
-import { branches, defaultDistribution, maxRoutingDepth, parameterFields, type Branch, type Distribution, type DistributionKind } from '../core/generators.ts';
+import { branches, defaultDistribution, maxRoutingDepth, parameterFields, previewSeed, type Branch, type Distribution, type DistributionKind } from '../core/generators.ts';
 import { compatibleColumn, prepareGeneratedColumn, withParameters, type GenerateColumn, type ParameterBinding } from '../model/generated-column.ts';
 import { compatibleVariable, parameterAddress } from '../model/generator.ts';
 import type { Column, ColumnId, ProjectVariable } from '../model/project.ts';
-import { NumberField } from './generator-editor.tsx';
+import { NumberField, Preview } from './generator-editor.tsx';
 
 export interface GenerateSettings {
   readonly key: string;
@@ -33,6 +33,18 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
   const [modes, setModes] = createSignal<Readonly<Record<string, string>>>({});
   const [message, setMessage] = createSignal('');
   const columns = () => props.settings.revisions.find(revision => revision.id === input())?.columns ?? [];
+  const preview = createMemo(() => {
+    try {
+      for (const [key, mode] of Object.entries(modes())) {
+        if (mode !== 'fixed' && !bindings().some(entry => parameterAddress(entry.path, entry.field) === key)) {
+          throw new Error(`Choose a source for ${key} to preview the distribution.`);
+        }
+      }
+      const prepared = prepareGeneratedColumn({ kind: 'generate-column', id: props.settings.id, label: name(), distribution: distribution(), bindings: bindings() }, columns(), props.settings.variables);
+      if (prepared.inputs.length) throw new Error('Preview is unavailable for input column parameters because their values depend on the row.');
+      return { value: prepared.base };
+    } catch (cause) { return { error: (cause as Error).message }; }
+  });
   const savedBindingError = createMemo(() => {
     const recipe = props.settings.recipe;
     if (!recipe) return '';
@@ -153,5 +165,10 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
     {fields([])}
     <div class="prompt-actions"><button type="button" onClick={() => props.settings.cancel()}>Cancel</button><button type="submit">Apply</button></div>
     <Show when={message() || savedBindingError()}><p role="alert">{message() || savedBindingError()}</p></Show>
+    <Show when={preview().value} fallback={<section class="generator-preview" aria-label="Distribution preview">
+      <h3>Distribution preview</h3><p class="generator-error">{preview().error}</p>
+    </section>}>{value => <Preview value={value()} sourceLabel="Generate column draft" identity={{
+      seed: previewSeed, binding: props.settings.id, source: 'Generate column draft', stream: 'distribution',
+    }} />}</Show>
   </form>;
 }

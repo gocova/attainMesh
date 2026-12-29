@@ -31,6 +31,23 @@ async function run(page: Page, worlds: number, batch: number) {
   return page.getByRole('region', { name: 'World replay' });
 }
 
+test('previews the generate column draft and explains row-dependent parameters', async ({ page }) => {
+  await importRoster(page, 2);
+  await fromTable(page);
+  const form = settings(page);
+  const preview = form.getByRole('region', { name: 'Distribution preview' });
+  await expect(preview).toContainText('Empirical mean');
+  await form.getByLabel('Distribution', { exact: true }).selectOption('fixed');
+  await form.getByLabel('Value', { exact: true }).fill('3');
+  await expect(preview).toContainText('Empirical mean 3');
+  await form.getByLabel('Value source').selectOption('column');
+  await expect(preview).toContainText('Choose a source');
+  await form.getByLabel('Value input column').selectOption({ label: 'Expected' });
+  await expect(preview).toContainText('values depend on the row');
+  await form.getByLabel('Value source').selectOption('fixed');
+  await expect(preview).toContainText('Empirical mean 3');
+});
+
 test('author, reopen, and replay Generate column from both workspace actions', async ({ page }) => {
   await importRoster(page, 2);
   await page.getByRole('button', { name: 'Expand project tree' }).click();

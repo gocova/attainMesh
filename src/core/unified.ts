@@ -214,23 +214,51 @@ const tableJoin: UnifiedOperator = {
   infer(node, inputs) {
     const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params?.command;
     if (!left || !right || command?.kind !== 'join') return;
+    const columns = joinColumns(left, right, command).columns;
+    const world = columns.some(column => column.worldVarying) ? left.world ?? right.world : undefined;
     return {
-      ...left, columns: joinColumns(left, right, command).columns,
+      ...left, columns, world,
       keyColumn: undefined, dynamicRows: true, rowSetKind: 'joined',
     };
   },
   validate(node, inputs) {
     try {
       if (node.inputs.length !== 2 || !tableJoin.infer(node, inputs)) throw new Error('Join requires two tables and match rules.');
+      const left = getTable(inputs[0])!, right = getTable(inputs[1])!, command = node.params!.command!;
+      if (command.kind === 'join' && left.columns.some(column => column.worldVarying) &&
+          command.columns.some(id => right.columns.some(column => column.id === id && column.worldVarying)) &&
+          left.world && right.world && (left.world.id !== right.world.id || left.world.keys.length !== right.world.keys.length || left.world.keys.some((key, i) => key !== right.world!.keys[i]))) {
+        throw new Error('Join inputs must use the same world identities.');
+      }
       return [];
     } catch (cause) {
       return [error(node, 'invalid-table-join', cause instanceof Error ? cause.message : 'Invalid join.')];
     }
   },
-  execute(node, inputs) {
+  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
     const [left, right] = inputs, command = node.params?.command;
     if (left?.kind !== 'table' || right?.kind !== 'table' || command?.kind !== 'join') throw new Error('Expected two tables and match rules.');
-    return { kind: 'table', table: joinTables(left.table, right.table, command).table };
+    if (schema.kind !== 'table') throw new Error('Expected a table schema.');
+    const { table, rowSources } = joinTables(left.table, right.table, command);
+    const { appended } = joinColumns(left.table, right.table, command);
+    const sources = [...left.table.columns.map(column => ({ output: column.id, source: left.worldColumns?.get(column.id), side: 'left' as const })),
+      ...appended.map(({ source, column }) => ({ output: column.id, source: right.worldColumns?.get(source), side: 'right' as const }))];
+    const worldColumns = new Map<ColumnId, ColumnView>();
+    for (const { output, source, side } of sources) {
+      if (!source) continue;
+      const columnSchema = { ...source.schema, entity: { id: table.id, keys: table.rows.map(row => row.key) }, world: schema.world, nullable: source.schema.nullable || side === 'right' };
+      const { values, validity } = allocate(columnSchema);
+      for (let world = 0; world < (schema.world?.keys.length ?? 0); world++) {
+        rowSources.forEach((row, index) => {
+          const position = row[side];
+          if (position === undefined) return;
+          const from = columnOffset(source, world, position), to = world * rowSources.length + index;
+          values[to] = source.values[from]; validity[to] = source.validity[from];
+        });
+      }
+      worldColumns.set(output, { schema: columnSchema, values, validity, ownership: 'produced' });
+    }
+    return { kind: 'table', table, ...(worldColumns.size && { worldColumns }) };
   },
 };
 const tableConcat: UnifiedOperator = {
@@ -667,7 +695,7 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
     const inputs = node.inputs.map(id => schemas.get(id)).filter((s): s is UnifiedSchema => s !== undefined);
     if (inputs.length !== node.inputs.length) { diagnostics.push(error(node, 'unresolved-input', 'An input schema is unresolved.')); continue; }
     if (inputs.some(input => input.kind === 'table' && input.world) &&
-        op !== tableCommand && op !== tableConcat && op !== generateColumn && op !== tableView && op !== projection && op !== generatorDraw) {
+        op !== tableCommand && op !== tableJoin && op !== tableConcat && op !== generateColumn && op !== tableView && op !== projection && op !== generatorDraw) {
       diagnostics.push(error(node, 'unsupported-world-table', 'This operator cannot consume a table with world-varying columns.'));
       continue;
     }

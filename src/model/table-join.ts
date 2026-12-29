@@ -2,15 +2,13 @@ import type { Cell, ColumnId, InputTable, RowKey } from './project.ts';
 import { availableName, checkTableSize, preserveColumnVisibility, type ColumnLayout, type JoinCommand } from './table.ts';
 
 export function joinColumns(left: ColumnLayout, right: ColumnLayout, command: JoinCommand) {
-  if ([left, right].some(input => input.columns.some(column => column.worldVarying))) {
-    throw new Error('Join cannot consume world-varying columns. Remove generated columns first.');
-  }
   if (!Array.isArray(command.rules) || !command.rules.length) throw new Error('Add at least one match rule.');
   const leftById = new Map(left.columns.map(col => [col.id, col]));
   const rightById = new Map(right.columns.map(col => [col.id, col]));
   for (const rule of command.rules) {
     const a = leftById.get(rule?.left), b = rightById.get(rule?.right);
     if (!a || !b) throw new Error('Choose a column from each table for every match rule.');
+    if (a.worldVarying || b.worldVarying) throw new Error('Join match columns must not vary by world. Choose invariant columns.');
     if (a.type !== b.type || (a.type === 'money' && b.type === 'money' && a.currency !== b.currency)) {
       throw new Error(`“${a.label}” and “${b.label}” must have the same type and currency.`);
     }
@@ -66,6 +64,8 @@ export function joinTables(left: InputTable, right: InputTable, command: JoinCom
   }
   checkTableSize(rowCount, columns.length);
   const rows: Row[] = [];
+  const rowSources: { left: number; right?: number }[] = [];
+  const rightPositions = new Map(right.rows.map((row, index) => [row, index]));
   const ids = new Set(left.rows.map(row => row.key));
   const limit = previewRows ?? rowCount;
   for (let i = 0; i < left.rows.length && rows.length < limit; i++) {
@@ -78,8 +78,9 @@ export function joinTables(left: InputTable, right: InputTable, command: JoinCom
       const generatedCells = [...row.generatedCells ?? [], ...appended
         .filter(({ source }) => match?.generatedCells?.includes(source)).map(({ column }) => column.id)];
       rows.push({ key, cells: { ...row.cells, ...Object.fromEntries(values) }, ...(generatedCells.length && { generatedCells }) });
+      rowSources.push({ left: i, right: match === undefined ? undefined : rightPositions.get(match) });
     }
   }
   const table: InputTable = { ...left, columns, rows, keyColumn: undefined };
-  return { table, rowCount, unmatched, multiple, extraRows: rowCount - left.rows.length };
+  return { table, rowSources, rowCount, unmatched, multiple, extraRows: rowCount - left.rows.length };
 }
