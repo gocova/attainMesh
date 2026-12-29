@@ -1,7 +1,7 @@
 import {
-  compileDistribution, resolveDistribution, validateDistribution, type Distribution, type ParameterOverride,
+  branches, compileDistribution, parameterFields, resolveDistribution, validateDistribution, type Branch, type Distribution, type ParameterOverride,
 } from '../core/generators.ts';
-import type { Draft, GeneratorId, Node, NodeId, Project, Revision, RowKey } from './project.ts';
+import type { Draft, GeneratorId, Node, NodeId, Project, ProjectVariable, Revision, RowKey, VariableId } from './project.ts';
 
 export interface GeneratorAsset {
   readonly id: GeneratorId;
@@ -12,7 +12,18 @@ export interface SourceOverride {
   readonly source: RowKey;
   readonly fields: readonly ParameterOverride[];
 }
+export interface VariableBinding {
+  readonly path: readonly Branch[];
+  readonly field: string;
+  readonly variable: VariableId;
+  readonly type: ProjectVariable['type'];
+}
+export const parameterAddress = (path: readonly Branch[], field: string) => [...path, field].join('.');
+export const compatibleVariable = (value: unknown, type: ProjectVariable['type']) =>
+  typeof value === 'boolean' ? type === 'boolean' : typeof value === 'number' && (type === 'number' || type === 'percentage');
+
 export interface GeneratorBinding {
+  readonly variables?: readonly VariableBinding[];
   readonly stream: string;
   readonly overrides?: readonly SourceOverride[];
 }
@@ -23,7 +34,63 @@ export interface ResolvedGenerator {
   readonly bySource: ReadonlyMap<RowKey, Distribution>;
 }
 
-export function resolveGenerator(project: Pick<Project, 'generators'>, node: Node): ResolvedGenerator {
+export function resolveGeneratorVariables(base: Distribution, bindings: readonly VariableBinding[], variables: readonly ProjectVariable[]): Distribution {
+  if (!bindings.length) return base;
+  const byId = new Map(variables.map(variable => [variable.id, variable]));
+  const pending = new Map<string, VariableBinding>();
+  for (const binding of bindings) {
+    if (!Array.isArray(binding.path) || Array.from(binding.path).some(branch => !branches.includes(branch))) {
+      throw new Error('Project variable binding paths must contain valid branch names.');
+    }
+    const address = parameterAddress(binding.path, binding.field);
+    const key = JSON.stringify([binding.path, binding.field]);
+    if (pending.has(key)) throw new Error(`Duplicate variable binding for ${address}.`);
+    pending.set(key, binding);
+  }
+  function visit(distribution: Distribution, path: readonly Branch[]): Distribution {
+    const parameters = { ...distribution.parameters };
+    for (const field of parameterFields[distribution.kind]) {
+      const key = JSON.stringify([path, field]);
+      const binding = pending.get(key);
+      if (!binding) continue;
+      pending.delete(key);
+      const variable = byId.get(binding.variable);
+      if (!variable || variable.type !== binding.type || !compatibleVariable(Reflect.get(parameters, field), variable.type)) {
+        throw new Error(`Project variable for ${parameterAddress(path, field)} is missing or incompatible. Choose a compatible variable or restore the asset default.`);
+      }
+      Reflect.set(parameters, field, variable.value);
+    }
+    const resolved = { ...distribution, parameters } as Distribution;
+    if (resolved.kind !== 'router') return resolved;
+    return { ...resolved, branches: {
+      under: visit(resolved.branches.under, [...path, 'under']),
+      core: visit(resolved.branches.core, [...path, 'core']),
+      over: visit(resolved.branches.over, [...path, 'over']),
+    } };
+  }
+  const resolved = visit(base, []);
+  const obsolete = pending.values().next().value;
+  if (obsolete) throw new Error(`Parameter ${parameterAddress(obsolete.path, obsolete.field)} no longer exists. Remove its project variable binding.`);
+  try { validateDistribution(resolved); }
+  catch (cause) { throw new Error(`${(cause as Error).message} Check the bound project variables or restore the asset defaults.`, { cause }); }
+  return resolved;
+}
+
+export function generatorVariableErrors(project: Pick<Project, 'generators' | 'variables'>, node: Node): string[] {
+  const bindings = node.execution?.generator?.variables;
+  if (!bindings?.length) return [];
+  const errors = bindings.flatMap(binding => {
+    const variable = project.variables?.find(item => item.id === binding.variable);
+    return variable?.type === binding.type ? [] : [
+      `${node.label}: Project variable for ${parameterAddress(binding.path, binding.field)} is missing or incompatible. Choose a compatible variable or restore the asset default.`,
+    ];
+  });
+  if (errors.length) return errors;
+  try { resolveGenerator(project, node); return []; }
+  catch (cause) { return [`${node.label}: ${(cause as Error).message}`]; }
+}
+
+export function resolveGenerator(project: Pick<Project, 'generators' | 'variables'>, node: Node): ResolvedGenerator {
   const config = node.execution?.generator;
   const refs = node.references.filter(ref => ref.kind === 'generator');
   if (node.operation !== 'generator.draw' || refs.length !== 1 || !config?.stream || typeof config.stream !== 'string') {
@@ -31,8 +98,11 @@ export function resolveGenerator(project: Pick<Project, 'generators'>, node: Nod
   }
   const candidates = project.generators?.filter(asset => asset.id === refs[0].id);
   if (candidates?.length !== 1) throw new Error('Generator asset is missing or ambiguous.');
-  const asset = candidates[0];
-  validateDistribution(asset.distribution);
+  const original = candidates[0];
+  const asset = config.variables?.length
+    ? { ...original, distribution: resolveGeneratorVariables(original.distribution, config.variables, project.variables ?? []) }
+    : original;
+  if (!config.variables?.length) validateDistribution(asset.distribution);
   const bySource = new Map<RowKey, Distribution>();
   for (const override of config.overrides ?? []) {
     if (typeof override.source !== 'string' || !override.source || bySource.has(override.source)) {
@@ -52,6 +122,7 @@ export function compileGeneratorSource(generator: ResolvedGenerator, seed: strin
 export type GeneratorCommand =
   | { readonly kind: 'save-generator'; readonly asset: GeneratorAsset }
   | { readonly kind: 'assign-generator'; readonly node: NodeId; readonly asset: GeneratorId }
+  | { readonly kind: 'variable-bindings'; readonly node: NodeId; readonly bindings: readonly VariableBinding[] }
   | { readonly kind: 'source-override'; readonly node: NodeId; readonly override: SourceOverride };
 
 export function commitGeneratorCommand(draft: Draft, command: GeneratorCommand): Draft {
@@ -78,6 +149,10 @@ export function commitGeneratorCommand(draft: Draft, command: GeneratorCommand):
         ...previous,
         references: [...previous.references.filter(ref => ref.kind !== 'generator'), { kind: 'generator', id: command.asset }],
       };
+    } else if (command.kind === 'variable-bindings') {
+      node = { ...previous, execution: { ...previous.execution, generator: {
+        ...previous.execution.generator, variables: structuredClone(command.bindings),
+      } } };
     } else {
       const config = previous.execution.generator;
       const { override } = command;

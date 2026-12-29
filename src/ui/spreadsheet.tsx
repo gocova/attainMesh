@@ -19,14 +19,15 @@ function gridOperatorIcon(h: HyperFunc<VNode>, operation: string) {
 }
 type Props = {
   table: InputTable; revision: string; rows: readonly RowKey[];
+  fixedColumns?: boolean;
   sort?: { column: ColumnId; direction: 'ascending' | 'descending' };
-  sortColumn: (column: ColumnId) => void;
-  openMenu: (column: ColumnId) => void;
-  openFilter: (column: ColumnId) => void;
-  moveColumn: (column: ColumnId, target: number) => void;
+  sortColumn?: (column: ColumnId) => void;
+  openMenu?: (column: ColumnId) => void;
+  openFilter?: (column: ColumnId) => void;
+  moveColumn?: (column: ColumnId, target: number) => void;
   filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
   sourceEditable: boolean;
-  batch: CellBatchControls;
+  batch?: Pick<CellBatchControls, 'current' | 'error' | 'stage'>;
   tableActions: JSX.Element;
   edit: (command: TableCommand) => InputTable | undefined; report: (message: string) => void;
   before: () => HTMLElement | undefined; after: () => HTMLElement | undefined;
@@ -84,7 +85,7 @@ export default function Spreadsheet(props: Props) {
   const [selectMultiple, setSelectMultiple] = createSignal(false);
   const staged = createMemo(() => {
     const rows = new Map<RowKey, Map<ColumnId, string | null>>();
-    for (const edit of props.batch.current?.edits ?? []) {
+    for (const edit of props.batch?.current?.edits ?? []) {
       const cells = rows.get(edit.rowId) ?? new Map<ColumnId, string | null>();
       cells.set(edit.columnId, edit.value);
       rows.set(edit.rowId, cells);
@@ -93,7 +94,7 @@ export default function Spreadsheet(props: Props) {
   });
   const invalid = createMemo(() => {
     const cells = new Set<string>();
-    if (!props.batch.error) return cells;
+    if (!props.batch?.error) return cells;
     const columns = new Map(props.table.columns.map(column => [column.id, column]));
     const key = props.table.keyColumn;
     const keys = new Map<Cell | undefined, number>();
@@ -144,7 +145,8 @@ export default function Spreadsheet(props: Props) {
     const command: TableCommand = rowIds.length === 1
       ? { kind: 'remove-row', rowId: rowIds[0] }
       : { kind: 'remove-row', rowIds };
-    if (props.edit(command)) clearRowSelection();
+    try { if (props.edit(command)) clearRowSelection(); }
+    catch (error) { fail(error); }
   }
   grid.range = true; grid.useClipboard = true;
   grid.filter = false; // The project owns filter revisions and the rows projected into the grid.
@@ -181,7 +183,7 @@ export default function Spreadsheet(props: Props) {
   grid.addEventListener('pointerdown', event => {
     if (event.target instanceof Element && event.target.closest('.rgCell') && !event.target.closest('revogr-row-headers')) clearRowSelection();
   });
-  grid.setAttribute('aria-label', 'Materialized table');
+  grid.setAttribute('aria-label', props.fixedColumns ? props.table.label : 'Materialized table');
   let version = 0, previousRevision: string | undefined, previousRows: readonly RowKey[] | undefined, disposed = false;
   let restoreCell: { row: RowKey; column: ColumnId; x: number; y: number } | undefined;
   let editing: { version: number; revision: string; table: InputTable; row: RowKey; column: ColumnId; index: number; model: unknown } | undefined;
@@ -206,7 +208,7 @@ export default function Spreadsheet(props: Props) {
     const displayedColumns = columns();
     const column = displayedColumns.findIndex(item => item.id === columnId);
     if (row < 0 || column < 0) throw new Error('The selected cell is no longer available.');
-    if (props.batch.current) {
+    if (props.batch?.current) {
       const start = props.rows.indexOf(rowId), width = values[0]?.length;
       if (!width || values.some(line => line.length !== width)) throw new Error('Enter a rectangular range.');
       if (start < 0 || start + values.length > props.rows.length || column + width > displayedColumns.length) throw new Error('The range extends beyond the table.');
@@ -329,7 +331,7 @@ export default function Spreadsheet(props: Props) {
   grid.addEventListener('focus', () => { if (!props.rows.length || !columns().length) return; const start = { x: 0, y: 0 }; void grid.setCellsFocus(start, start); void grid.scrollToRow(0); void grid.scrollToColumnIndex(0); });
   let batchActive = false;
   createEffect(() => ({ table: props.table, columns: columns(), revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters,
-    active: !!props.batch.current, staged: staged(), invalid: invalid() }), state => {
+    active: !!props.batch?.current, staged: staged(), invalid: invalid() }), state => {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows || batchActive !== state.active);
     const target = changed || state.active ? restoreCell : undefined;
     batchActive = state.active;
@@ -359,19 +361,19 @@ export default function Spreadsheet(props: Props) {
             'grid-cell-invalid': invalid,
           } };
         },
-        columnTemplate: h => h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (!state.active && dragged?.revision === props.revision) props.moveColumn(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
+        columnTemplate: h => props.fixedColumns ? h('span', {}, column.label) : h('span', { class: 'grid-column-header', onDragOver: (event: DragEvent) => { if (dragged) { event.preventDefault(); (event.currentTarget as HTMLElement).classList.add('drop-target'); } }, onDragLeave: (event: DragEvent) => (event.currentTarget as HTMLElement).classList.remove('drop-target'), onDrop: (event: DragEvent) => { event.preventDefault(); (event.currentTarget as HTMLElement).classList.remove('drop-target'); if (!state.active && dragged?.revision === props.revision) props.moveColumn?.(dragged.column, index); else if (dragged) props.report('The selected revision changed; try again.'); dragged = undefined; } }, [
           h('span', { draggable: !state.active, class: 'column-drag', 'aria-label': `Drag ${column.label}`, onDragStart: (event: DragEvent) => { dragged = { column: column.id, revision: props.revision }; event.dataTransfer?.setData('text/plain', column.id); }, onDragEnd: () => { dragged = undefined; grid.querySelectorAll('.drop-target').forEach(element => element.classList.remove('drop-target')); } }, '⠿'),
-          h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': description, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${conditions.map(condition => ` • ${condition}`).join('')}`),
+          h('button', { class: 'column-sort', 'aria-label': `Sort ${column.label}`, 'aria-description': description, onClick: (event: Event) => { event.stopPropagation(); props.sortColumn?.(column.id); } }, `${column.label} ${state.sort?.column === column.id ? state.sort.direction === 'ascending' ? '↑' : '↓' : '↕'}${conditions.map(condition => ` • ${condition}`).join('')}`),
           h('button', {
             class: 'column-filter', disabled: state.active, 'aria-label': `Filter ${column.label}`, 'aria-controls': 'inspector',
             title: 'Configure filter in Inspector',
             'aria-description': description, 'data-column-filter': column.id, 'data-filtered': conditions.length ? 'true' : undefined,
             onClick: (event: Event) => {
               event.stopPropagation();
-              props.openFilter(column.id);
+              props.openFilter?.(column.id);
             },
           }, gridOperatorIcon(h, 'table.filter')),
-          h('button', { disabled: state.active, 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu(column.id); } }, '⋮'),
+          h('button', { disabled: state.active, 'aria-label': `Actions ${column.label}`, 'data-column-actions': column.id, onClick: (event: Event) => { event.stopPropagation(); props.openMenu?.(column.id); } }, '⋮'),
         ]),
       };
     });

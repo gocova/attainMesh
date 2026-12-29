@@ -1,5 +1,6 @@
 import type { Draft, NodeId, TableId } from '../model/project.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
+import { generatorVariableErrors } from '../model/generator.ts';
 import { captureProjectExecution } from '../model/table-graph.ts';
 import { hasDraftErrors, type JobId, type RunIdentity } from './run.ts';
 
@@ -39,6 +40,10 @@ export function validateSimulationBounds(count: number, batchSize: number) {
 export function makeManifest(draft: Draft, table: TableId, revision: string, count: number, batchSize = 256): SimulationManifest {
   validateSimulationBounds(count, batchSize);
   if (hasDraftErrors(draft)) throw new Error('Resolve project errors before running.');
+  for (const program of draft.project.programs) for (const node of program.nodes) {
+    const [error] = generatorVariableErrors(draft.project, node);
+    if (error) throw new Error(error);
+  }
   const snapshot = captureProjectExecution(draft.project, table, revision);
   if (snapshot.sourceTable.rows.length > simulationLimits.tableRows) {
     throw new Error(`Simulation tables are limited to ${simulationLimits.tableRows} rows.`);

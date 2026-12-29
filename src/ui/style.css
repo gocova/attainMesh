@@ -260,3 +260,6 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .sheet-pane .workspace-pane-header { flex-wrap: wrap; }
 .sheet-pane .pane-heading { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
 .sheet-pane .pane-actions { margin-inline-start: auto; }
+
+.project-variable-sheet > .spreadsheet-grid { height: clamp(180px, 40vh, 420px); }
+.project-variable-sheet form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 12px; }

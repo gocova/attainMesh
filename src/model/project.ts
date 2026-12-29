@@ -19,6 +19,12 @@ export type CurveId = Id<'curve'>;
 export type AssetId = Id<'asset'>;
 export type RowKey = Id<'row-key'>;
 export type Revision = number & { readonly [idBrand]: 'revision' };
+export type VariableId = Id<'variable'>;
+export type ProjectVariable = { readonly id: VariableId; readonly name: string } & (
+  | { readonly type: 'number' | 'percentage'; readonly value: number }
+  | { readonly type: 'boolean'; readonly value: boolean }
+  | { readonly type: 'text'; readonly value: string }
+);
 
 export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
 export type Calculation = { readonly left: ColumnId; readonly right: ColumnId; readonly operation: 'add' | 'subtract' | 'multiply' | 'divide' };
@@ -85,6 +91,8 @@ export interface Program {
   readonly edges: readonly Edge[];
 }
 export interface Project {
+  readonly variables?: readonly ProjectVariable[];
+  readonly settingsRevision?: number;
   readonly tableGraph?: TableGraph;
   readonly generators?: readonly GeneratorAsset[];
   readonly id: ProjectId;

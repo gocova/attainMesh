@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from 'solid-js';
 import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
-import type { ColumnId, InputTable, Node, RowKey } from '../model/project.ts';
+import type { ColumnId, InputTable, Node, ProjectVariable, Revision, RowKey } from '../model/project.ts';
 import type { ReplayValue, SimulationManifest } from '../services/simulation.ts';
 import OperatorInspector from './operator-inspector.tsx';
 import type { ComponentProps } from 'solid-js';
@@ -100,10 +100,12 @@ export default function Inspector(props: {
   node?: Node;
   asset?: GeneratorAsset;
   assets: readonly GeneratorAsset[];
+  variables: readonly ProjectVariable[];
   binding?: Node;
   sources: readonly GeneratorSourceOption[];
   commitGenerator: (command: GeneratorCommand) => void;
   simulation?: SimulationManifest;
+  draftRevision?: Revision;
   world: number;
   pendingOperator: boolean;
   setWorld: (world: number) => void;
@@ -140,6 +142,7 @@ export default function Inspector(props: {
   };
   const worldReplay = () => <Show when={props.simulation}>{run => <section aria-label="World replay">
       <h3>Selected world</h3>
+      <Show when={run().projectRevision !== props.draftRevision}><p>Previous run · replays captured settings</p></Show>
       <label>World index <input type="number" min="0" max={run().count - 1} value={Number.isFinite(props.world) ? props.world : ''} onInput={event => props.setWorld(event.currentTarget.valueAsNumber)} /></label>
       <Show when={!props.pendingOperator && props.replay} fallback={<p aria-live="polite">{
         props.pendingOperator ? 'Apply the operator to make its output available for a new run.' : props.replayError || 'Loading world…'
@@ -200,7 +203,7 @@ export default function Inspector(props: {
         <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
       </>}</Show>
     }>
-      {_id => <GeneratorEditor asset={props.asset!} assets={props.assets} binding={props.binding}
+      {_id => <GeneratorEditor asset={props.asset!} assets={props.assets} variables={props.variables} binding={props.binding}
         sources={props.sources} commit={props.commitGenerator} />}
     </Show>
     </Show>

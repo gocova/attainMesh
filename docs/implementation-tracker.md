@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0E · Prompt 01
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Create the Project variables sheet](impl/261227_0E-draw_node_improvement/01-project-variables.md).
+
+- The shared spreadsheet edits Number, Percentage, Boolean, and Text settings with stable IDs, atomic validation, and a settings revision. The draw Inspector binds individual parameters by ID and expected type. Referenced deletions and type changes show their impact before applying, and broken bindings block fresh runs.
+- Review fixed workspace navigation, add-row keyboard focus, and nested binding path validation. The Inspector labels retained runs as previous runs. Chrome replayed captured values `[1, 1]` after an edit, then produced `[2, 2]` in a fresh run.
+- Typecheck, production build, 50 affected unit tests, and 22 affected headless Chrome tests passed. The 40-row, 10,000-world standalone draw benchmark reported 79.9 ms worker time and 92,520 bytes of peak column buffers.
+- [Prompt 02](impl/261227_0E-draw_node_improvement/02-generate-column.md) owns Generate column integration and its benchmark. [Prompt 03](impl/261227_0E-draw_node_improvement/03-world-preview.md) owns replay in the table world preview. Completed snapshots are currently held in memory.
+
+**Evidence** — [Stage ledger and independent review](impl/261227_0E-draw_node_improvement/STATUS.md#prompt-01-independent-review).
+
 ## v0.5 · Set 261227_0A · Prompt 01
 
 **Status** — Implemented and independently verified. [Prompt 01](impl/261227_0A/01-commercial-operators.md) and its [operator editor addendum](impl/261227_0A/OPERATOR-EDITOR-ADDENDUM.md).

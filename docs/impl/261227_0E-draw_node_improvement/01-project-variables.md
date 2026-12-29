@@ -31,3 +31,11 @@ Successful changes advance the project settings revision and create zero table r
 ## Completion report
 
 Record the sheet, validation, reference, and snapshot evidence in [STATUS.md](STATUS.md). Record pending integration checks as open until the dependent prompt verifies them.
+
+## Implementation handoff
+
+Project variables use the workspace spreadsheet with fixed columns, a typed form for adding rows, and direct cell and clipboard edits. Percentage values display as decimal fractions. The value editor accepts either a fraction such as `0.25` or a percent such as `25%`. Successful changes advance the settings and draft revisions.
+
+The existing `generator.draw` Inspector provides end-to-end binding and replay coverage for this prompt. It stores stable variable IDs and expected types for individual distribution fields, including fields in routing branches. Numeric fields accept Number or Percentage, and Boolean fields accept Boolean. Per-source overrides take precedence over the resolved node defaults. A completed run stays available in memory and is marked as a previous run after a settings edit. Its worker replay uses the captured values.
+
+Prompt 02 owns these bindings in the Generate column Inspector and their use in downstream tables. Prompt 03 owns replay in the table world preview. See the [independent review](STATUS.md#prompt-01-independent-review) for verification.

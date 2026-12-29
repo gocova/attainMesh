@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, lazy, Show } from 'solid-js';
 import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, Revision, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
-import { commitGeneratorCommand, type GeneratorCommand } from '../model/generator.ts';
+import { commitGeneratorCommand, generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
 import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, renameGraphNode, renameTable, restoreTableRevision, revisionLabels, seedTableGraph, tableExecutionSources, updateTableJoin, validateTableName } from '../model/table-graph.ts';
 import { executeUnified } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
@@ -17,6 +17,8 @@ import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../
 import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
 import CsvImport from './csv-import.tsx';
 import './style.css';
+
+const ProjectVariables = lazy(() => import('./project-variables.tsx'));
 
 const TableWorkspace = lazy(() => import('./table-workspace.tsx'));
 const Inspector = lazy(() => import('./inspector.tsx'));
@@ -33,6 +35,7 @@ function App() {
   const [pathTips, setPathTips] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [tableSelection, setTableSelection] = createSignal<Readonly<Partial<Record<TableId, string>>>>({});
   const [quick, setQuick] = createSignal(true);
+  const [variablesOpen, setVariablesOpen] = createSignal(false);
   const [selected, setSelected] = createSignal<NodeId>();
   const [pendingOperator, setPendingOperator] = createSignal<{
     id: NodeId; operation: string; tableInput?: { revision?: string };
@@ -246,6 +249,7 @@ function App() {
   }
 
   function openWorkspace() {
+    setVariablesOpen(false);
     if (!draft()?.project.tables.length) createTable(suggestNewTableName());
     else setQuick(false);
   }
@@ -270,14 +274,14 @@ function App() {
     commitDraft(createSampleDraft());
   }
 
-  function commitDraft(next: Draft) {
+  function commitDraft(next: Draft, keepCompletedRun = false) {
     controller?.abort();
     simulationController?.abort();
     replayController?.abort();
     simulationController = undefined;
     replayController = undefined;
     setSimulationRunning(false);
-    setSimulation(undefined);
+    if (!keepCompletedRun) setSimulation(undefined);
     setReplay(undefined);
     setReplayError('');
     setSimulationMessage('');
@@ -294,6 +298,7 @@ function App() {
   }
 
   function selectTable(table: TableId | undefined) {
+    setVariablesOpen(false);
     setPendingOperator(undefined);
     setFilterHandoff(undefined);
     setActiveTable(table);
@@ -303,6 +308,7 @@ function App() {
   }
 
   function selectProgram(node: NodeId) {
+    setVariablesOpen(false);
     setInspectorOpen(true);
     setGeneratorInspection(undefined);
     if (pendingOperator()?.id === node) return;
@@ -338,6 +344,7 @@ function App() {
   }
 
   function openProgram(program: Program) {
+    setVariablesOpen(false);
     const node = program.nodes.find(node => node.id === selected()) ?? program.nodes[0];
     if (node) selectProgram(node.id);
     else {
@@ -703,6 +710,10 @@ function App() {
     if (result?.status === 'cancelled') return 'Example request cancelled.';
     return 'No results yet. Load the sample and show its fixture result.';
   };
+  const variableErrors = createMemo(() => {
+    const project = draft()?.project;
+    return project?.programs.flatMap(program => program.nodes.flatMap(node => generatorVariableErrors(project, node))) ?? [];
+  });
   const programNodes = () => draft()?.project.programs.flatMap(program => program.nodes) ?? [];
   const selectedNode = () => programNodes().find(node => node.id === selected());
   const binding = () => {
@@ -787,10 +798,12 @@ function App() {
       <Show when={treeOpen()}><aside id="project-tree" class="side-panel tree" aria-label="Project tree">
         <div class="panel-title"><strong>Project</strong></div>
         <Show when={draft()} fallback={<p class="muted">No project assets yet.</p>}>{loaded => <>
+          <p class="tree-heading">SETTINGS</p>
+          <button class="tree-item" aria-current={variablesOpen() && !quick() ? 'true' : undefined} onClick={() => afterBatch(() => { setVariablesOpen(true); setQuick(false); setInspectorOpen(false); })}>Project variables</button>
           <div role="group" aria-labelledby="data-tables-heading">
             <p class="tree-heading" id="data-tables-heading">DATA TABLES</p>
             {loaded().project.tables.map(table => <button class="tree-item"
-              aria-current={!quick() && !selected() && activeTable() === table.id ? 'true' : undefined}
+              aria-current={!quick() && !variablesOpen() && !selected() && activeTable() === table.id ? 'true' : undefined}
               onClick={() => afterBatch(() => openTable(table.id))}><OperatorIcon operation="table.source" />{table.label}</button>)}
           </div>
           <p class="tree-heading">GENERATORS</p>
@@ -802,14 +815,14 @@ function App() {
           <button class="tree-item" onClick={createGenerator}><OperatorIcon operation="generator.draw" />Add generator</button>
           <p class="tree-heading">PROGRAMS</p>
           {loaded().project.programs.map(program => <button class="tree-item"
-            aria-current={!quick() && program.nodes.some(node => node.id === selected()) ? 'true' : undefined}
+            aria-current={!quick() && !variablesOpen() && program.nodes.some(node => node.id === selected()) ? 'true' : undefined}
             onClick={() => afterBatch(() => openProgram(program))}>{program.kind} program</button>)}
           <p class="tree-heading">SCENARIOS</p>{loaded().project.scenarios.map(scenario => <p class="empty">{scenario.label}</p>)}
           <p class="tree-heading">POLICIES</p><p class="empty">No policies</p>
           <p class="tree-heading">SNAPSHOTS &amp; RESULTS</p><p class="empty">No snapshots</p>
         </>}</Show>
       </aside></Show>
-      <Show when={!quick()}><OperatorToolbar newTable={openNewTable} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
+      <Show when={!quick() && !variablesOpen()}><OperatorToolbar newTable={openNewTable} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
       <main class={quick() ? 'content' : 'content authoring-content'}>
         <Show when={quick()}>
           <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
@@ -855,6 +868,7 @@ function App() {
               <p role="status">Processed {progress()} of {worldCount()} worlds</p></Show>
             <p aria-live="polite">{simulationMessage()}</p>
             <Show when={simulation()}>{result => <>
+              <Show when={draft()?.revision !== result().manifest.projectRevision}><p>Previous run · replays captured settings</p></Show>
               <p>{result().manifest.count} worlds · {result().elapsed.toFixed(1)} ms · peak column buffers {result().peakBytes} bytes</p>
               <button onClick={() => setInspectorOpen(true)} aria-controls="inspector">Inspect simulation world</button>
             </>}</Show>
@@ -862,7 +876,8 @@ function App() {
           <section class="card"><h2>Example result</h2><p class="muted">The fixed fixture shows how a result will be presented.</p>
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
-        <Show when={!quick()}>
+        <Show when={variablesOpen() && !quick() ? draft() : undefined}>{current => <ProjectVariables draft={current()} commit={next => commitDraft(next, true)} />}</Show>
+        <Show when={!quick() && !variablesOpen()}>
           <TableWorkspace draft={draft()} newTable={openNewTable} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={table => afterBatch(() => selectTable(table))} tableSelection={tableSelection()} pathTips={pathTips()}
             renameTable={(id, name) => { const current = draft(); if (current) { const next = renameTable(current, id, name); if (next !== current) commitDraft(next); } }}
@@ -874,17 +889,18 @@ function App() {
         </Show>
         <section class="results card" aria-label="Results and diagnostics">
           <div class="panel-title"><div><p class="eyebrow">OUTPUT</p><h2>Results &amp; diagnostics</h2></div>
-            <span class="results-status" aria-live={resultsOpen() ? 'off' : 'polite'}>{running() ? 'Run active' : response()?.status === 'completed' ? 'Result available' : response() || (draft()?.diagnostics.length ?? 0) ? 'Diagnostics available' : 'No results'}</span><button aria-expanded={resultsOpen() ? "true" : "false"} aria-controls="results-content" onClick={() => setResultsOpen(!resultsOpen())}>{resultsOpen() ? 'Collapse' : 'Expand'}</button></div>
+            <span class="results-status" aria-live={resultsOpen() ? 'off' : 'polite'}>{running() ? 'Run active' : response()?.status === 'completed' ? 'Result available' : response() || ((draft()?.diagnostics.length ?? 0) + variableErrors().length) ? 'Diagnostics available' : 'No results'}</span><button aria-expanded={resultsOpen() ? "true" : "false"} aria-controls="results-content" onClick={() => setResultsOpen(!resultsOpen())}>{resultsOpen() ? 'Collapse' : 'Expand'}</button></div>
           <div id="results-content" hidden={!resultsOpen()}><p role="status">{status()}</p>
-            <Show when={(draft()?.diagnostics.length ?? 0) > 0} fallback={<p class="muted">No diagnostics to display.</p>}>
+            <Show when={(draft()?.diagnostics.length ?? 0) + variableErrors().length > 0} fallback={<p class="muted">No diagnostics to display.</p>}>
+              {variableErrors().map(error => <p>error: {error}</p>)}
               {draft()!.diagnostics.map(diagnostic => <p>{diagnostic.severity}: {diagnostic.message}</p>)}
             </Show>
           </div>
         </section>
       </main>
       <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} tableTransform={tableTransformSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
-        simulation={simulation()?.manifest} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
+        assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} tableTransform={tableTransformSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
+        simulation={simulation()?.manifest} draftRevision={draft()?.revision} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
         replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
     </div>
   </div>;

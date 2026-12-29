@@ -239,6 +239,8 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
   const lineage = resolveTableLineage(graph, tableId, revisionId);
   const generators = new Set(project.programs.flatMap(program => program.nodes
     .flatMap(node => node.references.flatMap(ref => ref.kind === 'generator' ? [ref.id] : []))));
+  const variableIds = new Set(project.programs.flatMap(program => program.nodes
+    .flatMap(node => node.execution?.generator?.variables?.map(binding => binding.variable) ?? [])));
   const related = new Map<string, ReturnType<typeof resolveTableLineage> & { isHead: boolean }>();
   for (const program of project.programs) for (const node of program.nodes) {
     const binding = node.execution?.tableInput;
@@ -250,7 +252,7 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
     const key = JSON.stringify([binding.table, revision]);
     if (!related.has(key)) related.set(key, { ...resolveTableLineage(graph, binding.table, revision), isHead: revision === head });
   }
-  return { ...lineage, related: [...related.values()], programs: project.programs, generators: project.generators?.filter(asset => generators.has(asset.id)) };
+  return { ...lineage, related: [...related.values()], programs: project.programs, variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)), generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
@@ -259,7 +261,7 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
 }
 
 export function planProjectExecution(snapshot: ReturnType<typeof captureProjectExecution>, scope?: GeneratorScope, target?: NodeId) {
-  const { nodes, related, programs, generators, ...lineage } = snapshot;
+  const { nodes, related, programs, generators, variables, ...lineage } = snapshot;
   const tableId = lineage.sourceTable.id;
   const diagnostics: CoreDiagnostic[] = [];
   const report = (node: NodeId, code: string, message: string) => {
@@ -346,7 +348,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
           const outputs = node.ports.filter(port => port.direction === 'output');
           if (outputs.length !== 1 || outputs[0].type !== 'ratio') throw new Error('A generator needs one ratio output port.');
           if (!scope) throw new Error('Specify a seed and world axis for stochastic execution.');
-          params = { ...params, generator: { ...scope, resolved: resolveGenerator({ generators }, node) } };
+          params = { ...params, generator: { ...scope, resolved: resolveGenerator({ generators, variables }, node) } };
         } catch (cause) {
           report(node.id, 'invalid-generator-binding', cause instanceof Error ? cause.message : 'Invalid generator binding.');
           continue;
@@ -363,7 +365,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
   let relevant = diagnostics;
   if (target !== undefined) {
     const byId = new Map(definitions.map(node => [node.id, node]));
-    if (!byId.has(target)) throw new Error('The selected node is unavailable in this run.');
+    if (!byId.has(target)) throw new Error(diagnostics.find(item => item.node === target)?.message ?? 'The selected node is unavailable in this run.');
     const required = new Set<NodeId>();
     const pending = [target];
     while (pending.length) {

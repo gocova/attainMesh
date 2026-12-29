@@ -4,8 +4,8 @@ import {
   previewDistribution, previewSeed, previewWorldCount, resolveDistribution, routingBoundaries, streamVersion, validateDistribution,
   type Branch, type Distribution, type DistributionKind, type DrawIdentity, type ParameterOverride,
 } from '../core/generators.ts';
-import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
-import type { GeneratorId, Node, RowKey } from '../model/project.ts';
+import { compatibleVariable, generatorVariableErrors, parameterAddress, resolveGeneratorVariables, type GeneratorAsset, type GeneratorCommand, type VariableBinding } from '../model/generator.ts';
+import type { GeneratorId, Node, ProjectVariable, RowKey } from '../model/project.ts';
 
 const names: Record<DistributionKind, string> = {
   fixed: 'Fixed', gaussian: 'Gaussian', beta: 'Beta', lognormal: 'Lognormal', uniform: 'Uniform', router: 'Probability router',
@@ -183,7 +183,7 @@ function OverrideFields(props: {
 }
 
 function SourceEditor(props: {
-  asset: GeneratorAsset; binding: Node; source: RowKey; label: string; commit: (command: GeneratorCommand) => void;
+  asset: GeneratorAsset; variables: readonly ProjectVariable[]; binding: Node; source: RowKey; label: string; commit: (command: GeneratorCommand) => void;
 }) {
   const saved = () => props.binding.execution?.generator?.overrides?.find(item => item.source === props.source)?.fields ?? [];
   const [fields, setFields] = createSignal<readonly ParameterOverride[]>(saved);
@@ -195,8 +195,13 @@ function SourceEditor(props: {
       return Object.keys(entry.parameters).length ? [...rest, entry] : rest;
     });
   }
+  const effective = createMemo(() => {
+    try { return { value: resolveGeneratorVariables(props.asset.distribution, props.binding.execution?.generator?.variables ?? [], props.variables) }; }
+    catch (cause) { return { error: (cause as Error).message }; }
+  });
   const resolution = createMemo(() => {
-    try { return { value: resolveDistribution(props.asset.distribution, fields()) }; }
+    if (!effective().value) return { error: effective().error };
+    try { return { value: resolveDistribution(effective().value!, fields()) }; }
     catch (cause) { return { error: cause instanceof Error ? cause.message : 'Invalid override.' }; }
   });
   const save = () => {
@@ -206,8 +211,8 @@ function SourceEditor(props: {
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Could not save source override.'); }
   };
   return <div>
-    <p class="muted">Blank fields inherit the saved asset values. Overrides apply only to source {props.label}.</p>
-    <OverrideFields distribution={props.asset.distribution} path={[]} overrides={fields()} edit={edit} />
+    <p class="muted">Blank fields inherit the saved {props.binding.execution?.generator?.variables?.length ? 'node defaults' : 'asset values'}. Overrides apply only to source {props.label}.</p>
+    <OverrideFields distribution={effective().value ?? props.asset.distribution} path={[]} overrides={fields()} edit={edit} />
     <p class={resolution().error ? 'generator-error' : 'muted'} aria-live="polite">{resolution().error ?? message()}</p>
     <div class="generator-actions">
       <button type="button" data-action="apply" disabled={!resolution().value} onClick={save}>Save source override</button>
@@ -220,9 +225,55 @@ function SourceEditor(props: {
   </div>;
 }
 
+function variableFields(distribution: Distribution, path: readonly Branch[] = []): { path: readonly Branch[]; field: Field; value: unknown }[] {
+  const fields = parameterFields[distribution.kind].map(field => ({ path, field, value: readField(distribution, field) }));
+  if (distribution.kind !== 'router') return fields;
+  return [...fields, ...branches.flatMap(branch => variableFields(distribution.branches[branch], [...path, branch]))];
+}
+
+function VariableBindings(props: {
+  asset: GeneratorAsset; node: Node; variables: readonly ProjectVariable[];
+  save: (bindings: readonly VariableBinding[]) => boolean;
+}) {
+  const saved = () => props.node.execution?.generator?.variables ?? [];
+  const [draft, setDraft] = createSignal<readonly VariableBinding[]>();
+  const bindings = () => draft() ?? saved();
+  const address = (entry: Pick<VariableBinding, 'path' | 'field'>) => parameterAddress(entry.path, entry.field);
+  const fields = createMemo(() => variableFields(props.asset.distribution));
+  const error = () => generatorVariableErrors({ generators: [props.asset], variables: props.variables }, props.node);
+  return <section aria-label="Project variable bindings">
+    <h3>Project variable bindings</h3>
+    <For each={error()}>{message => <p role="alert">{message}</p>}</For>
+    <For each={fields()}>{entry => {
+      const current = () => bindings().find(item => address(item) === address(entry));
+      const choices = () => props.variables.filter(variable => compatibleVariable(entry.value, variable.type));
+      const valid = () => choices().some(item => item.id === current()?.variable && item.type === current()?.type);
+      return <label>{[...entry.path, fieldLabels[entry.field]].join(' / ')} project variable
+        <select value={current() ? valid() ? current()!.variable : 'unresolved' : ''} onChange={event => {
+          const variable = choices().find(item => item.id === event.currentTarget.value);
+          const remaining = bindings().filter(item => address(item) !== address(entry));
+          setDraft(variable ? [...remaining, { path: entry.path, field: entry.field, variable: variable.id, type: variable.type }] : remaining);
+        }}>
+          <option value="">Asset default</option>
+          <Show when={current() && !valid()}><option value="unresolved" disabled>Missing or incompatible variable</option></Show>
+          <For each={choices()}>{item => <option value={item.id}>{item.name}{item.id === current()?.variable && !valid() ? ' (use new type)' : ''}</option>}</For>
+        </select>
+      </label>;
+    }}</For>
+    <For each={bindings().filter(item => !fields().some(field => address(field) === address(item)))}>{item =>
+      <button type="button" onClick={() => setDraft(bindings().filter(other => other !== item))}>Remove obsolete {address(item)} binding</button>}
+    </For>
+    <Show when={draft()}>
+      <button type="button" onClick={() => { if (props.save(bindings())) setDraft(undefined); }}>Apply variable bindings</button>
+      <button type="button" onClick={() => setDraft(undefined)}>Cancel variable changes</button>
+    </Show>
+  </section>;
+}
+
 export default function GeneratorEditor(props: {
   asset: GeneratorAsset;
   assets: readonly GeneratorAsset[];
+  variables: readonly ProjectVariable[];
   binding?: Node;
   sources: readonly GeneratorSourceOption[];
   commit: (command: GeneratorCommand) => void;
@@ -240,6 +291,10 @@ export default function GeneratorEditor(props: {
     catch (cause) { setFeedback({ text: cause instanceof Error ? cause.message : 'Could not save generator.', error: true }); return false; }
   };
   const bound = () => props.binding?.references.some(ref => ref.kind === 'generator' && ref.id === props.asset.id) ? props.binding : undefined;
+  const variableBindingNode = () => {
+    const node = bound();
+    return props.variables.length || node?.execution?.generator?.variables?.length ? node?.id : undefined;
+  };
   const activeSource = () => {
     const key = source();
     return props.sources.find(option => option.id === key)?.id;
@@ -255,6 +310,8 @@ export default function GeneratorEditor(props: {
       }}><For each={props.assets}>{item => <option value={item.id}>{item.label}</option>}</For></select></label>
     }</Show>
     <div class={feedback()?.error ? 'generator-error' : 'muted'} aria-live="polite">{feedback()?.text}</div>
+    <Show when={variableBindingNode()} keyed>{id => <VariableBindings asset={props.asset} node={bound()!} variables={props.variables}
+      save={bindings => update({ kind: 'variable-bindings', node: id, bindings }, 'Variable bindings saved.')} />}</Show>
     <Show when={bound()}><label>Preview source<select value={activeSource() ?? ''} onChange={event => setSource(event.currentTarget.value as RowKey || undefined)}>
       <option value="">Asset defaults</option>
       <For each={props.sources}>{option => <option value={option.id}>{option.label}</option>}</For>
@@ -272,7 +329,7 @@ export default function GeneratorEditor(props: {
       <Show when={!validation()}><Preview value={distribution()} identity={{
         seed: previewSeed, binding: props.asset.id, source: 'Asset defaults', stream: 'distribution',
       }} /></Show>
-    </>}>{key => <SourceEditor asset={props.asset} binding={bound()!} source={key}
+    </>}>{key => <SourceEditor asset={props.asset} variables={props.variables} binding={bound()!} source={key}
       label={props.sources.find(option => option.id === key)?.label ?? key} commit={props.commit} />}</Show>
   </section>;
 }
