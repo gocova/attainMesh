@@ -89,3 +89,58 @@ test('dragging nodes and panning the canvas preserve revision selection', async 
   await expect(source).toHaveAttribute('aria-pressed', 'true');
   await expect(cell(page.locator('revo-grid'), 1, 0)).toHaveText('500');
 });
+
+test('Edit cells stages changes, validates them together, and reopens as a branch', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
+  const grid = page.locator('revo-grid');
+  const toolbar = page.getByRole('group', { name: 'Table actions' });
+  const batch = page.getByRole('group', { name: 'Edit cells batch' });
+  const nodes = page.getByRole('region', { name: 'Node editor' });
+  const batchNodes = nodes.getByRole('button', { name: /^Edit cells revision/ });
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+
+  await toolbar.getByRole('button', { name: 'Edit cells', exact: true }).click();
+  await editCell(grid, 1, 0, 'bad');
+  await editCell(grid, 0, 1, '003');
+  await expect(batch.getByRole('status')).toHaveText('2 cell edits');
+  await expect(cell(grid, 0, 1)).toHaveClass(/grid-cell-staged/);
+  await expect(batchNodes).toHaveCount(0);
+  await expect(batch.getByRole('button', { name: 'Apply' })).toHaveCSS('background-color', 'rgb(217, 243, 231)');
+  await expect(batch.getByRole('button', { name: 'Cancel' })).toHaveCSS('background-color', 'rgb(253, 233, 233)');
+  await batch.getByRole('button', { name: 'Apply' }).click();
+  await expect(batch.getByRole('alert')).toContainText('Expected a finite money');
+  await expect(cell(grid, 1, 0)).toHaveAttribute('aria-invalid', 'true');
+  await editCell(grid, 1, 0, '125');
+  await batch.getByRole('button', { name: 'Apply' }).click();
+  await expect(batchNodes).toHaveCount(1);
+  await expect(cell(grid, 1, 0)).toHaveText('125');
+  await expect(cell(grid, 0, 1)).toHaveText('003');
+
+  await addBlankColumn(page, 'Notes');
+  await batchNodes.click();
+  await inspector.getByRole('button', { name: 'Edit batch' }).click();
+  await expect(cell(grid, 1, 0)).toHaveClass(/grid-cell-staged/);
+  await editCell(grid, 0, 1, '002');
+  await expect(batch.getByRole('status')).toHaveText('1 cell edit');
+  await nodes.getByRole('button', { name: /^Source revision/ }).click();
+  await page.getByRole('dialog', { name: 'Unapplied cell edits' }).getByRole('button', { name: 'Stay' }).click();
+  await batch.getByRole('button', { name: 'Apply as new branch' }).click();
+  await expect(batchNodes).toHaveCount(2);
+  await expect(cell(grid, 0, 1)).toHaveText('002');
+  await nodes.getByRole('button', { name: /^Edit: add-column revision/ }).click();
+  await expect(cell(grid, 0, 1)).toHaveText('003');
+  await expect(grid.getByRole('columnheader', { name: 'Notes' })).toBeVisible();
+
+  await toolbar.getByRole('button', { name: 'Edit cells', exact: true }).click();
+  await grid.getByRole('button', { name: 'Sort Quota' }).click();
+  await grid.getByRole('button', { name: 'Sort Quota' }).click();
+  await pasteCells(page, grid, 1, 0, '900\n200');
+  await expect(batch.getByRole('status')).toHaveText('2 cell edits');
+  await batch.getByRole('button', { name: 'Cancel' }).click();
+  await expect(batch).toHaveCount(0);
+  await expect(batchNodes).toHaveCount(2);
+  await expect(cell(grid, 1, 0)).toHaveText('750');
+});

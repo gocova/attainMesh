@@ -100,8 +100,8 @@ export default function FilterInspector(props: {
         : preview().error}</p>
       <Show when={error()}><p role="alert">{error()}</p></Show>
       <div class="filter-inspector-actions">
-        <button type="submit" class="primary" disabled={!preview().command}>Apply filter</button>
-        <button type="button" onClick={cancel}>Cancel</button>
+        <button data-action="apply" type="submit" disabled={!preview().command}>Apply filter</button>
+        <button data-action="cancel" type="button" onClick={cancel}>Cancel</button>
       </div>
     </form>
   </section>;

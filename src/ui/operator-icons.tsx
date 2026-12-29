@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js';
 import { operatorDetails, operatorGroups } from './operator-catalog.ts';
 import sprite from './operator-icons.svg?url';
 
-export const operatorSymbol = (operation: string) => `${sprite}#${operation}`;
+export const operatorSymbol = (operation: string) => `${sprite}#${operation === 'table.edit-cells' ? 'table.range' : operation}`;
 
 export function OperatorIcon(props: { operation: string }) {
   return <Show when={operatorDetails(props.operation)}>{item =>
@@ -18,7 +18,7 @@ export function WorkspaceIcon(props: { name: 'new-table' | 'import-csv' | 'expor
   </svg>;
 }
 
-export function OperatorToolbar(props: { enabled: boolean; newTable: () => void; create: (operation: string) => void }) {
+export function OperatorToolbar(props: { enabled: boolean; canEditCells: boolean; newTable: () => void; create: (operation: string) => void }) {
   return <aside class="operator-rail" aria-label="Operator palette">
     <div class="operator-toolbar" role="toolbar" aria-label="Operators" aria-orientation="vertical">
       <div class="operator-group" role="group" aria-label="Tables">
@@ -30,7 +30,7 @@ export function OperatorToolbar(props: { enabled: boolean; newTable: () => void;
         <div class="operator-group" role="group" aria-label={group.label}>
           <span class="operator-group-label" aria-hidden="true">{group.label}</span>
           <div class="operator-buttons"><For each={group.items}>{item =>
-            <button aria-label={`Add ${item.label.toLowerCase()}`} title={item.label} disabled={!props.enabled}
+            <button aria-label={`Add ${item.label.toLowerCase()}`} title={item.label} disabled={!props.enabled || (item.operation === 'table.edit-cells' && !props.canEditCells)}
               onClick={() => props.create(item.operation)}><OperatorIcon operation={item.operation} /></button>
           }</For></div>
         </div>

@@ -210,7 +210,7 @@ function SourceEditor(props: {
     <OverrideFields distribution={props.asset.distribution} path={[]} overrides={fields()} edit={edit} />
     <p class={resolution().error ? 'generator-error' : 'muted'} aria-live="polite">{resolution().error ?? message()}</p>
     <div class="generator-actions">
-      <button type="button" class="primary" disabled={!resolution().value} onClick={save}>Save source override</button>
+      <button type="button" data-action="apply" disabled={!resolution().value} onClick={save}>Save source override</button>
       <button type="button" onClick={() => { setFields(saved()); setMessage(''); }}>Reset source draft</button>
       <button type="button" onClick={() => { setFields([]); setMessage(''); }}>Inherit all</button>
     </div>
@@ -264,7 +264,7 @@ export default function GeneratorEditor(props: {
       <DistributionFields title="Asset parameters" depth={0} value={distribution()} change={value => { setDistribution(value); setFeedback(undefined); }} />
       <p class={validation() ? 'generator-error' : 'muted'} aria-live="polite">{validation()}</p>
       <div class="generator-actions">
-        <button type="button" class="primary" disabled={!!validation()} onClick={() => update({
+        <button type="button" data-action="apply" disabled={!!validation()} onClick={() => update({
           kind: 'save-generator', asset: { ...props.asset, label: name(), distribution: distribution() },
         }, 'Generator saved.')}>Save generator</button>
         <button type="button" onClick={() => { setDistribution(props.asset.distribution); setName(props.asset.label); setFeedback(undefined); }}>Reset asset draft</button>

@@ -12,7 +12,9 @@ test('import, edit, validate and round-trip a mapped roster', async ({ page, con
   const table = page.getByRole('region', { name: 'roster', exact: true }), grid = table.locator('revo-grid');
   await expect(cell(grid, 1, 0)).toHaveText('001'); await expect(cell(grid, 0, 0)).toHaveText('0');
   await page.getByRole('link', { name: /attainMesh/ }).click(); await expect(page.getByText(/Table: roster · Quota \(money, EUR\)/)).toBeVisible();
-  page.once('dialog', dialog => dialog.dismiss()); await page.getByRole('button', { name: 'Load synthetic sample' }).click(); await expect(page.getByText(/Table: roster/)).toBeVisible();
+  await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('dialog', { name: 'Replace project with sample?' }).getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText(/Table: roster/)).toBeVisible();
   await page.getByRole('button', { name: 'View table' }).click();
   await pasteCells(page, grid, 0, 0, '10\t001\t"line one\nline two"\n20\t002\t""');
   await expect(cell(grid, 0, 0)).toHaveText('10'); await expect(cell(grid, 0, 1)).toHaveText('20'); await expect(cell(grid, 2, 0)).toHaveText('line one\nline two');

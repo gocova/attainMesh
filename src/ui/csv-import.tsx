@@ -90,7 +90,7 @@ export default function CsvImport(props: {
           <td>{parsed.csv.rows[0]?.[i]?.text ?? '—'}</td>
         </tr>)}
       </tbody></table></div>
-      <button class="primary" onClick={importTable}>Import table</button>
+      <button data-action="apply" onClick={importTable}>Import table</button>
     </div>}</Show>
-    <button onClick={() => closeImport()}>Cancel</button></dialog>;
+    <button data-action="cancel" onClick={() => closeImport()}>Cancel</button></dialog>;
 }

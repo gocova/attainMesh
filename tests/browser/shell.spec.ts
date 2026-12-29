@@ -25,8 +25,8 @@ test('tree navigation restores revisions and panel toggles retain workspace stat
   await expect(page.getByLabel('Active table').getByRole('option')).toHaveText(['Table 1', 'Table 2', 'Table 3']);
   await expect(editor.getByRole('heading', { name: 'Table 3' })).toBeVisible();
   await page.getByRole('link', { name: 'Home' }).click();
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
+  await page.getByRole('dialog', { name: 'Replace project with sample?' }).getByRole('button', { name: 'Replace project' }).click();
   await page.getByRole('button', { name: 'Expand project tree' }).click();
   const tree = page.getByRole('complementary', { name: 'Project tree' });
   await tree.getByRole('button', { name: 'Sample sources' }).click();

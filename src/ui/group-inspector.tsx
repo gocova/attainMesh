@@ -66,12 +66,12 @@ export default function GroupInspector(props: {
     <button onClick={() => setAggregates(current => [...current, { id: crypto.randomUUID() as ColumnId, label: '', operation: 'count' }])}>Add aggregation</button>
     <p role="status" aria-label="Inspector grouping preview">{previewText()}</p>
     <p aria-live="polite">{message()}</p>
-    <button disabled={!preview().table} onClick={() => {
+    <button data-action="apply" disabled={!preview().table} onClick={() => {
       const command = preview().command;
       if (!command) return;
       try { props.save(command); setMessage('Grouping saved.'); }
       catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save grouping.'); }
     }}>Apply grouping</button>
-    <Show when={props.cancel}><button onClick={() => props.cancel?.()}>Cancel</button></Show>
+    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

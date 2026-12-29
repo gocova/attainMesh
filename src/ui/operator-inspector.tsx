@@ -201,7 +201,7 @@ export default function OperatorInspector(props: {
       </Show>
     </Show>
     <p role="status" aria-label="Operator configuration">{message()}</p>
-    <button onClick={apply}>Apply operator</button>
-    <Show when={props.cancel}><button onClick={() => props.cancel?.()}>Cancel</button></Show>
+    <button data-action="apply" onClick={apply}>Apply operator</button>
+    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

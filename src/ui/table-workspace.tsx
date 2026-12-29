@@ -4,7 +4,7 @@ import type { TableCommand } from '../model/table.ts';
 import { getTableRevision } from '../model/table-graph.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, WorkspaceIcon } from './operator-icons.tsx';
-import TableEditor, { download } from './table.tsx';
+import TableEditor, { download, type CellBatchControls } from './table.tsx';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
 
@@ -20,6 +20,7 @@ function scrollDelta(start: number, end: number, viewportStart: number, viewport
 
 type Props = {
   draft?: Draft;
+  batch: CellBatchControls;
   newTable: () => void;
   openImport: (trigger: HTMLElement) => void;
   importedTable?: TableId;
@@ -86,7 +87,7 @@ export default function TableWorkspace(props: Props) {
     return ancestry.reverse();
   });
 
-  const label = (operation: string) => operation === 'source' ? 'Source' : `Edit: ${operation}`;
+  const label = (operation: string) => operation === 'source' ? 'Source' : operation === 'edit-cells' ? 'Edit cells' : `Edit: ${operation}`;
   const columnLabel = (revision: string | undefined, column: ColumnId) => graph()?.revisions.find(item => item.id === revision)?.table.columns.find(item => item.id === column)?.label ?? column;
   const select = (revision: string) => {
     if (props.activeTable) props.selectRevision(props.activeTable, revision);
@@ -191,7 +192,11 @@ export default function TableWorkspace(props: Props) {
     <nav class="workspace-path" aria-label="Current path">
       <span>Workspace</span><span aria-hidden="true">/</span><span>{props.draft?.project.label ?? 'No project'}</span><span aria-hidden="true">/</span>
       <Show when={props.draft?.project.tables.length} fallback={<span>Tables</span>}>
-        <label>Table <select ref={tableSelector} aria-label="Active table" value={props.activeTable ?? ''} onChange={event => props.selectTable(event.currentTarget.value as TableId)}>
+        <label>Table <select ref={tableSelector} aria-label="Active table" value={props.activeTable ?? ''} onChange={event => {
+          const requested = event.currentTarget.value as TableId;
+          event.currentTarget.value = props.activeTable ?? '';
+          props.selectTable(requested);
+        }}>
           <For each={props.draft?.project.tables ?? []}>{table => <option value={table.id}>{table.label}</option>}</For>
         </select></label>
       </Show>
@@ -210,10 +215,10 @@ export default function TableWorkspace(props: Props) {
           <Show when={nodeVisible()}><button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button></Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
-          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'calculate-column'}>
+          <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'calculate-column'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
           </Show>
-          <Show when={!selectedProgram() && selectedTableNode()?.command?.kind === 'group-by'}>
+          <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'group-by'}>
             <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
           </Show>
           <div class={dragging() ? 'node-viewport dragging' : 'node-viewport'} ref={viewport} style={{ 'background-position': translate(pan()) }}
@@ -223,8 +228,8 @@ export default function TableWorkspace(props: Props) {
               <div class="program-nodes"><Show when={props.pendingOperator}>{pending =>
                 <button class="graph-node" aria-pressed="true" data-drag-node={programKey(pending().id)}
                   style={{ translate: translate(offset(programKey(pending().id))) }}
-                  onClick={event => clickNode(event, () => props.selectProgram(pending().id))}>
-                  <strong class="operator-label"><OperatorIcon operation={pending().operation} />{pendingLabel()}</strong><small>Configure in Inspector</small>
+                  onClick={event => clickNode(event, () => { if (pending().operation !== 'table.edit-cells') props.selectProgram(pending().id); })}>
+                  <strong class="operator-label"><OperatorIcon operation={pending().operation} />{pendingLabel()}</strong><small>{pending().operation === 'table.edit-cells' ? 'Edit in table' : 'Configure in Inspector'}</small>
                 </button>
               }</Show><For each={programs()}>{node =>
                 <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"}
@@ -260,6 +265,7 @@ export default function TableWorkspace(props: Props) {
                       <small>{node.input ? `Input: revision ${parent()!.column + 1}` : 'Table source'}</small>
                       <small class="lineage-table-name" title={placement().label}>{placement().label}</small>
                       {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
+                      {node.command?.kind === 'edit-cells' && <small>{node.command.edits.length} cell {node.command.edits.length === 1 ? 'edit' : 'edits'}</small>}
                       {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
                     </button>;
                   }}</For>
@@ -295,7 +301,7 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
-          <TableEditor registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
+          <TableEditor batch={props.batch} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
         </div>

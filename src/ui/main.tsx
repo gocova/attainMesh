@@ -7,9 +7,10 @@ import { commitGeneratorCommand, type GeneratorCommand } from '../model/generato
 import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, restoreTableRevision, seedTableGraph } from '../model/table-graph.ts';
 import { executeUnified, type UnifiedValue } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
-import { replaceTable, type TableCommand } from '../model/table.ts';
+import { parseTypedValue, replaceTable, type CellEdit, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
+import type { CellBatch } from './table.tsx';
 import type { WorkspaceLayout } from './table-workspace.tsx';
 import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
 import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
@@ -22,6 +23,8 @@ type GeneratorInspection = { kind: 'asset'; id: GeneratorId } | { kind: 'binding
 type SimulationResult = { manifest: SimulationManifest; elapsed: number; peakBytes: number; lastWorld: readonly ReplayValue[] };
 type WorldPreview = { value: ReplayValue; origin: 'batch' | 'replay' };
 const authoringScope = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
+const cellAddress = (edit: CellEdit) => JSON.stringify([edit.rowId, edit.columnId]);
+
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
   const [activeTable, setActiveTable] = createSignal<TableId>();
@@ -51,6 +54,122 @@ function App() {
   const [replay, setReplay] = createSignal<WorldPreview>();
   const [replayError, setReplayError] = createSignal('');
   const [simulationMessage, setSimulationMessage] = createSignal('');
+  const [cellBatch, setCellBatch] = createSignal<CellBatch>();
+  const [batchError, setBatchError] = createSignal('');
+  let batchPrompt: HTMLDialogElement | undefined;
+  let samplePrompt: HTMLDialogElement | undefined;
+  let leaveBatch: (() => void) | undefined;
+
+  function cancelBatch() {
+    setCellBatch(undefined);
+    setBatchError('');
+    if (pendingOperator()?.operation === 'table.edit-cells') cancelOperator();
+  }
+
+  function startBatch(table: TableId, revisionId: string, reopen = false) {
+    const current = draft();
+    if (!current) return false;
+    const revision = getTableRevision(current, table, revisionId);
+    const command = current.project.tableGraph?.nodes.find(node => node.output === revisionId)?.command;
+    const input = reopen && revision?.parent ? getTableRevision(current, table, revision.parent) : revision;
+    if (!input || input.table.grain === 'group' || (reopen && command?.kind !== 'edit-cells')) return false;
+    if (pendingOperator()) cancelOperator();
+    setLayout(layout => layout === 'node' ? 'both' : layout);
+    setBatchError('');
+    setCellBatch({
+      input, replacing: reopen ? revisionId : undefined,
+      edits: reopen && command?.kind === 'edit-cells' ? command.edits : [],
+    });
+    return true;
+  }
+
+  function stageCells(updates: readonly CellEdit[]) {
+    const batch = cellBatch();
+    if (!batch) return;
+    const edits = new Map(batch.edits.map(edit => [cellAddress(edit), edit]));
+    const columns = new Map(batch.input.table.columns.map(column => [column.id, column]));
+    const rows = new Map(batch.input.table.rows.map(row => [row.key, row]));
+    for (const edit of updates) {
+      const column = columns.get(edit.columnId)!;
+      const original = rows.get(edit.rowId)?.cells[edit.columnId];
+      const address = cellAddress(edit);
+      let matchesInput = edit.value === null && original == null;
+      if (edit.value !== null) {
+        try { matchesInput = parseTypedValue(edit.value, column.type) === original; }
+        catch { /* Retain invalid input so the user can correct it. */ }
+      }
+      if (matchesInput) edits.delete(address);
+      else edits.set(address, edit);
+    }
+    setCellBatch({ ...batch, edits: [...edits.values()] });
+    setBatchError('');
+  }
+
+  const selectedBatch = () => {
+    const current = draft(), table = activeTable();
+    if (!current || !table || selected() || generatorInspection()) return;
+    const revision = getTableRevision(current, table, tableSelection()[table]);
+    const command = current.project.tableGraph?.nodes.find(node => node.output === revision?.id)?.command;
+    if (revision && command?.kind === 'edit-cells') return {
+      count: command.edits.length, open: () => startBatch(table, revision.id, true),
+    };
+  };
+
+  const batchChanged = () => {
+    const batch = cellBatch();
+    if (!batch) return false;
+    if (!batch.replacing) return batch.edits.length > 0;
+    const previous = draft()?.project.tableGraph?.nodes.find(node => node.output === batch.replacing)?.command;
+    if (previous?.kind !== 'edit-cells' || previous.edits.length !== batch.edits.length) return true;
+    const values = new Map(previous.edits.map(edit => [cellAddress(edit), edit.value]));
+    return batch.edits.some(edit => values.get(cellAddress(edit)) !== edit.value);
+  };
+
+  const batchBranches = () => {
+    const replacing = cellBatch()?.replacing;
+    const project = draft()?.project;
+    if (!replacing || !project) return false;
+    const original = project.tableGraph?.nodes.find(node => node.output === replacing);
+    return !!project.tableGraph?.nodes.some(node => node.input === replacing) ||
+      project.programs.some(program =>
+        program.nodes.some(node => node.execution?.tableInput?.revision === replacing) ||
+        program.edges.some(edge => edge.from.node === original?.id));
+  };
+
+  const batchApplyLabel = () => batchBranches() ? 'Apply as new branch' : 'Apply';
+
+  function applyBatch() {
+    const batch = cellBatch();
+    if (!batch || !batchChanged()) return false;
+    try {
+      editTable(batch.input.tableId, { kind: 'edit-cells', edits: batch.edits }, batch.replacing, pendingOperator()?.operation === 'table.edit-cells' ? pendingOperator()?.id : undefined, batch.replacing ?? batch.input.id);
+      cancelBatch();
+      return true;
+    } catch (error) {
+      setBatchError(error instanceof Error ? error.message : 'Cell edits could not be applied.');
+      return false;
+    }
+  }
+
+  function afterBatch(next: () => void) {
+    if (batchChanged()) {
+      leaveBatch = next;
+      batchPrompt?.showModal();
+      return;
+    }
+    cancelBatch();
+    next();
+  }
+
+  function finishBatchPrompt(action: 'apply' | 'discard' | 'stay') {
+    const next = leaveBatch;
+    leaveBatch = undefined;
+    batchPrompt?.close();
+    if (action === 'stay' || (action === 'apply' && !applyBatch())) return;
+    if (action === 'discard') cancelBatch();
+    if (next) queueMicrotask(next);
+  }
+
   let simulationController: AbortController | undefined;
   let replayController: AbortController | undefined;
   let active: ReturnType<typeof sampleRequest> | undefined;
@@ -97,13 +216,21 @@ function App() {
   function load() {
     const sample = createSampleDraft();
     const current = draft();
-    if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision) &&
-        !window.confirm('Replace the current project and its edits with the synthetic sample?')) return;
+    if (current && (current.project.id !== sample.project.id || current.revision !== sample.revision)) {
+      samplePrompt?.showModal();
+      return;
+    }
+    replaceWithSample();
+  }
+
+  function replaceWithSample() {
+    samplePrompt?.close();
+    cancelBatch();
     setSelected(undefined);
     setGeneratorInspection(undefined);
     setTableSelection({}); setPathTips({}); setActiveTable(undefined);
     setLayout('both');
-    commitDraft(sample);
+    commitDraft(createSampleDraft());
   }
 
   function commitDraft(next: Draft) {
@@ -222,7 +349,7 @@ function App() {
     const input = getTableRevision(current, table, inputRevision ?? tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     if (revisedOutput !== undefined && revisedOutput !== input.id) throw new Error('The selected revision changed; reopen the editor.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by' });
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by', replaceCells: revisedOutput !== undefined && action.kind === 'edit-cells' });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);
@@ -306,7 +433,7 @@ function App() {
     };
     if (selected()) return;
     const command = current.project.tableGraph?.nodes.find(node => node.id === revision?.nodeId)?.command;
-    if (!revision?.parent || !command || command.kind === 'group-by') return;
+    if (!revision?.parent || !command || command.kind === 'group-by' || command.kind === 'edit-cells') return;
     const input = getTableRevision(current, table, revision.parent);
     if (!input) return;
     return {
@@ -346,6 +473,14 @@ function App() {
     setGeneratorInspection(undefined);
     setFilterHandoff(undefined);
     const id = crypto.randomUUID() as NodeId;
+    if (operation === 'table.edit-cells') {
+      showRevision(revision.tableId, revision.id);
+      if (startBatch(revision.tableId, revision.id)) {
+        setPendingOperator({ id, operation });
+        setInspectorOpen(true);
+      }
+      return;
+    }
     const tableCommand = operation === 'table.group-by' || !!tableCommandDraft(operation);
     const sourceRows = operation === 'table.add-row' || operation === 'table.remove-row';
     const canUseRevision = !upstream && (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id));
@@ -405,7 +540,7 @@ function App() {
 
   const operatorSettings = () => {
     const current = draft(), pending = pendingOperator(), node = selectedNode();
-    if (!current || generatorInspection() || pending?.tableInput || (!pending && !node?.execution)) return;
+    if (!current || generatorInspection() || pending?.operation === 'table.edit-cells' || pending?.tableInput || (!pending && !node?.execution)) return;
     const selection = pending ?? node!;
     return { project: current.project, operation: selection.operation, id: selection.id,
       activeTable: activeTable(), upstream: pending?.upstream, selectedRevision: pending?.upstreamRevision, node, save: saveOperator,
@@ -530,10 +665,32 @@ function App() {
   createEffect(() => ({ result: inspectorOpen() ? simulation() : undefined, target: replayTarget(), selectedWorld: world() }),
     ({ result, target, selectedWorld }) => showWorld(result, target, selectedWorld));
 
+  const canEditCells = () => {
+    const table = simulationInput()?.table;
+    return !!table?.rows.length && table.grain !== 'group' && table.columns.some(column => !column.calculation);
+  };
+
   return <div class="app">
+    <dialog ref={batchPrompt} aria-labelledby="unsaved-cells-title" onCancel={event => { event.preventDefault(); finishBatchPrompt('stay'); }}>
+      <h2 id="unsaved-cells-title">Unapplied cell edits</h2>
+      <p>Apply or discard this batch before leaving the table revision.</p>
+      <div class="prompt-actions">
+        <button data-action="apply" onClick={() => finishBatchPrompt('apply')}>{batchApplyLabel()}</button>
+        <button data-action="cancel" onClick={() => finishBatchPrompt('discard')}>Discard changes</button>
+        <button autofocus onClick={() => finishBatchPrompt('stay')}>Stay</button>
+      </div>
+    </dialog>
+    <dialog ref={samplePrompt} aria-labelledby="replace-sample-title">
+      <h2 id="replace-sample-title">Replace project with sample?</h2>
+      <p>Loading the synthetic sample will remove the current project and its edits.</p>
+      <div class="prompt-actions">
+        <button data-action="apply" onClick={replaceWithSample}>Replace project</button>
+        <button data-action="cancel" autofocus onClick={() => samplePrompt?.close()}>Cancel</button>
+      </div>
+    </dialog>
     <CsvImport registerImport={open => { openCsvImport = open; }} importTable={importTable} />
-    <header class="topbar"><a class="brand" href="#quick" onClick={() => setQuick(true)}><span class="logo">A</span> attainMesh</a>
-      <Show when={!quick()}><a class="home-link" href="#quick" onClick={() => setQuick(true)}>Home</a></Show>
+    <header class="topbar"><a class="brand" href="#quick" onClick={event => { event.preventDefault(); afterBatch(() => setQuick(true)); }}><span class="logo">A</span> attainMesh</a>
+      <Show when={!quick()}><a class="home-link" href="#quick" onClick={event => { event.preventDefault(); afterBatch(() => setQuick(true)); }}>Home</a></Show>
       <span class="top-project">{draft()?.project.label ?? 'No project loaded'}</span>
       <span class="local-badge">Local workspace</span>
     </header>
@@ -547,7 +704,7 @@ function App() {
             <p class="tree-heading" id="data-tables-heading">DATA TABLES</p>
             {loaded().project.tables.map(table => <button class="tree-item"
               aria-current={!quick() && !selected() && activeTable() === table.id ? 'true' : undefined}
-              onClick={() => openTable(table.id)}><OperatorIcon operation="table.source" />{table.label}</button>)}
+              onClick={() => afterBatch(() => openTable(table.id))}><OperatorIcon operation="table.source" />{table.label}</button>)}
           </div>
           <p class="tree-heading">GENERATORS</p>
           <Show when={loaded().project.generators?.length} fallback={<p class="empty">No generators</p>}>
@@ -559,13 +716,13 @@ function App() {
           <p class="tree-heading">PROGRAMS</p>
           {loaded().project.programs.map(program => <button class="tree-item"
             aria-current={!quick() && program.nodes.some(node => node.id === selected()) ? 'true' : undefined}
-            onClick={() => openProgram(program)}>{program.kind} program</button>)}
+            onClick={() => afterBatch(() => openProgram(program))}>{program.kind} program</button>)}
           <p class="tree-heading">SCENARIOS</p>{loaded().project.scenarios.map(scenario => <p class="empty">{scenario.label}</p>)}
           <p class="tree-heading">POLICIES</p><p class="empty">No policies</p>
           <p class="tree-heading">SNAPSHOTS &amp; RESULTS</p><p class="empty">No snapshots</p>
         </>}</Show>
       </aside></Show>
-      <Show when={!quick()}><OperatorToolbar newTable={newTable} enabled={!!simulationInput()} create={createOperator} /></Show>
+      <Show when={!quick()}><OperatorToolbar newTable={() => afterBatch(newTable)} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
       <main class={quick() ? 'content' : 'content authoring-content'}>
         <Show when={quick()}>
           <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
@@ -607,7 +764,7 @@ function App() {
             <label>World count <input type="number" min="1" max="100000" value={worldCount()} disabled={simulationRunning()} onInput={event => setWorldCount(event.currentTarget.valueAsNumber)} /></label>
             <label>Batch size <input type="number" min="1" max="1024" value={batchSize()} disabled={simulationRunning()} onInput={event => setBatchSize(event.currentTarget.valueAsNumber)} /></label>
             <button onClick={() => void runSimulation()} disabled={simulationRunning() || !simulationInput()}>Run simulation</button>
-            <Show when={simulationRunning()}><button onClick={() => simulationController?.abort()}>Cancel simulation</button>
+            <Show when={simulationRunning()}><button data-action="cancel" onClick={() => simulationController?.abort()}>Cancel simulation</button>
               <p role="status">Processed {progress()} of {worldCount()} worlds</p></Show>
             <p aria-live="polite">{simulationMessage()}</p>
             <Show when={simulation()}>{result => <>
@@ -619,10 +776,12 @@ function App() {
             <button onClick={() => void run()} disabled={running()}>Show fixture result</button></section></Show>
         </Show>
         <Show when={!quick()}>
-          <TableWorkspace draft={draft()} newTable={newTable} openImport={element => openCsvImport(element)} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={selectProgram} pendingOperator={pendingOperator()}
-            activeTable={activeTable()} selectTable={selectTable} tableSelection={tableSelection()} pathTips={pathTips()}
+          <TableWorkspace draft={draft()} newTable={() => afterBatch(newTable)} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
+            activeTable={activeTable()} selectTable={table => afterBatch(() => selectTable(table))} tableSelection={tableSelection()} pathTips={pathTips()}
             layout={layout()} setLayout={setLayout}
-            selectRevision={selectRevision} editTable={editTable} openColumnFilter={openColumnFilter} />
+            selectRevision={(table, revision) => afterBatch(() => selectRevision(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter}
+            batch={{ current: cellBatch(), start: startBatch, stage: stageCells, apply: applyBatch, cancel: cancelBatch,
+              changed: batchChanged(), branches: batchBranches(), applyLabel: batchApplyLabel(), error: batchError() }} />
         </Show>
         <section class="results card" aria-label="Results and diagnostics">
           <div class="panel-title"><div><p class="eyebrow">OUTPUT</p><h2>Results &amp; diagnostics</h2></div>
@@ -635,7 +794,7 @@ function App() {
         </section>
       </main>
       <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
+        assets={draft()?.project.generators ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
         simulation={simulation()?.manifest} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
         replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
     </div>

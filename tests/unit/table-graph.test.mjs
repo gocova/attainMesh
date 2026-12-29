@@ -133,3 +133,27 @@ test('filter predicates preserve null, empty text, booleans and dynamic downstre
   assert.deepEqual(replay.outputs.get(outputNode).table.rows.map(row => row.key), ['r2', 'r3']);
   assert.deepEqual([...replay.outputs.get('numeric').column.values], [-2, 10]);
 });
+
+test('sparse cell edits replay by identity and reopening can remove every edit', () => {
+  const start = seedTableGraph(createSampleDraft(), id);
+  const table = start.project.tables[0];
+  const root = getTableRevision(start, table.id);
+  const command = { kind: 'edit-cells', edits: [
+    { rowId: table.rows[1].key, columnId: table.keyColumn, value: '003' },
+    { rowId: table.rows[0].key, columnId: 'quota', value: '0' },
+  ] };
+  const edited = commitTableCommand(start, table.id, root.id, command, id);
+  const first = getTableRevision(edited, table.id);
+  assert.equal(edited.project.tableGraph.nodes.length, 2);
+  assert.equal(first.rowSet, root.rowSet);
+  assert.equal(first.table.rows[1].cells[table.keyColumn], '003');
+  assert.equal(first.table.rows[0].cells.quota, 0);
+  const lineage = compileTableLineage(edited.project.tableGraph, table.id, first.id);
+  const replay = executeUnified(lineage.plan, new Map([[root.id, { kind: 'table', table: root.table }]]));
+  assert.deepEqual(replay.outputs.get(first.nodeId).table, first.table);
+  assert.equal(commitTableCommand(edited, table.id, first.id, command, id, { replaceCells: true }), edited);
+
+  const reset = commitTableCommand(edited, table.id, first.id, { kind: 'edit-cells', edits: [] }, id, { replaceCells: true });
+  assert.deepEqual(getTableRevision(reset, table.id).table, root.table);
+  assert.deepEqual(getTableRevision(reset, table.id, first.id).table, first.table);
+});

@@ -425,7 +425,7 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['constant', constant], ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw], ['allocate', allocation], ['group.sum', allocation], ['allocate.table', tableAllocation], ['group.sum.table', tableAllocation], ['lookup', lookup], ['table.lookup', tableLookup], ['table.view', tableView], ['publish', publication], ['consume', publication],
-  ...(['range', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
+  ...(['range', 'edit-cells', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
   const diagnostics: CoreDiagnostic[] = [], byId = new Map<NodeId, UnifiedNode>(), ordered: UnifiedNode[] = [];
@@ -492,7 +492,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }
       const command = node.params?.command;
-      if (result.kind === 'table' && (command?.kind === 'calculate-column' || command?.kind === 'range' || command?.kind === 'add-row')) {
+      if (result.kind === 'table' && (command?.kind === 'calculate-column' || command?.kind === 'range' || command?.kind === 'edit-cells' || command?.kind === 'add-row')) {
         const diagnostics = divisionWarnings(result.table, command.kind === 'calculate-column' ? command.id : undefined);
         warnings.push(...diagnostics.map(diagnostic => ({ ...diagnostic, node: node.id })));
       }

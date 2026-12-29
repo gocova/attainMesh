@@ -101,7 +101,10 @@ export function exportCsv(table: InputTable): string {
     const value = row.cells[c.id]; return value == null ? '' : typeof value === 'string' ? quote(value) : String(value);
   }).join(','))].join('\r\n') + '\r\n';
 }
+export type CellEdit = { readonly rowId: RowKey; readonly columnId: ColumnId; readonly value: string | null };
+
 export type TableCommand =
+  | { kind: 'edit-cells'; edits: readonly CellEdit[] }
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
   | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
   | { kind: 'remove-row'; rowId: RowKey }
@@ -185,7 +188,7 @@ function calculateRows(rows: InputTable['rows'], columns: readonly Column[]): In
 /** Validate references and derive row and column metadata without touching values. */
 export function describeTableCommand<T extends TableStructure>(input: T, command: TableCommand): T {
   let { columns, rows } = input;
-  if (input.grain === 'group' && ['range', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
+  if (input.grain === 'group' && ['range', 'edit-cells', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
   if (command.kind === 'range') {
     const width = command.values[0]?.length;
     if (!width || command.values.some(row => row.length !== width)) throw new Error('Enter a rectangular range.');
@@ -194,6 +197,21 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
       throw new Error('The range extends beyond the table.');
     }
     if (columns.slice(command.column, command.column + width).some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
+  } else if (command.kind === 'edit-cells') {
+    if (!Array.isArray(command.edits)) throw new Error('Provide a list of cell edits.');
+    const rowIds = new Set(rows);
+    const byColumn = new Map(columns.map(column => [column.id, column]));
+    const seen = new Map<RowKey, Set<ColumnId>>();
+    for (const edit of command.edits) {
+      if (!edit || !rowIds.has(edit.rowId)) throw new Error('An edited row is unavailable.');
+      const column = byColumn.get(edit.columnId);
+      if (!column) throw new Error('An edited column is unavailable.');
+      if (column.calculation) throw new Error('Calculated columns are read-only.');
+      const edited = seen.get(edit.rowId) ?? new Set<ColumnId>();
+      if (edited.has(edit.columnId)) throw new Error('A cell can only be edited once in a batch.');
+      edited.add(edit.columnId);
+      seen.set(edit.rowId, edited);
+    }
   } else if (command.kind === 'add-row') {
     if (typeof command.rowId !== 'string' || !command.rowId.trim()) throw new Error('A row requires a nonempty identity.');
     if (rows.includes(command.rowId)) throw new Error('Row identity already exists.');
@@ -306,6 +324,32 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
         return { ...row, cells };
       });
       break;
+    case 'edit-cells': {
+      const byRow = new Map<RowKey, CellEdit[]>();
+      const byColumn = new Map(columns.map(column => [column.id, column]));
+      for (const edit of command.edits) {
+        const edits = byRow.get(edit.rowId) ?? [];
+        edits.push(edit);
+        byRow.set(edit.rowId, edits);
+      }
+      if (!byRow.size) return table;
+      rows = rows.map((row, index) => {
+        const edits = byRow.get(row.key);
+        if (!edits) return row;
+        const cells = { ...row.cells };
+        for (const edit of edits) {
+          const column = byColumn.get(edit.columnId)!;
+          try {
+            cells[column.id] = convert(edit.value, column.type);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'invalid value';
+            throw new Error(`Row ${index + 1}, ${column.label}: ${message}`);
+          }
+        }
+        return calculateRows([{ ...row, cells }], columns)[0];
+      });
+      break;
+    }
     case 'add-row':
       {
         const cells: Partial<Record<ColumnId, Cell>> = {};
