@@ -50,6 +50,9 @@ function App() {
   const [resultsOpen, setResultsOpen] = createSignal(false);
   const [response, setResponse] = createSignal<RunResponse>();
   const [running, setRunning] = createSignal(false);
+  const [tablePreviewOpen, setTablePreviewOpen] = createSignal(false);
+  const [tablePreviewWorld, setTablePreviewWorld] = createSignal(0);
+  const [completedTableRun, setCompletedTableRun] = createSignal<SimulationManifest>();
   const [simulation, setSimulation] = createSignal<SimulationResult>();
   const [simulationRunning, setSimulationRunning] = createSignal(false);
   const [progress, setProgress] = createSignal(0);
@@ -266,16 +269,24 @@ function App() {
   }
 
   function replaceWithSample() {
+    const sample = createSampleDraft();
     samplePrompt?.close();
     cancelBatch();
-    setSelected(undefined);
-    setGeneratorInspection(undefined);
-    setTableSelection({}); setPathTips({}); setActiveTable(undefined);
+    setTableSelection({}); setPathTips({});
+    selectTable(sample.project.tables[0]?.id);
     setLayout('both');
-    commitDraft(createSampleDraft());
+    resetTablePreview();
+    commitDraft(sample);
+  }
+
+  function resetTablePreview() {
+    setCompletedTableRun(undefined);
+    setTablePreviewWorld(0);
+    setTablePreviewOpen(false);
   }
 
   function commitDraft(next: Draft, keepCompletedRun = false) {
+    if (draft()?.project.id !== next.project.id) resetTablePreview();
     controller?.abort();
     simulationController?.abort();
     replayController?.abort();
@@ -696,6 +707,7 @@ function App() {
       if (simulationController !== task || task.signal.aborted || !latest || !matchesDraft(manifest, latest)) return;
       setWorld(manifest.count - 1);
       setSimulation({ manifest, elapsed: result.elapsed, peakBytes: result.peakBytes, lastWorld: result.lastWorld });
+      setCompletedTableRun(manifest);
       setSimulationMessage('Simulation complete.');
     } catch (cause) {
       if (simulationController === task) setSimulationMessage(task.signal.aborted ? 'Simulation cancelled.' : cause instanceof Error ? cause.message : 'Simulation failed.');
@@ -908,7 +920,9 @@ function App() {
         </Show>
         <Show when={variablesOpen() && !quick() ? draft() : undefined}>{current => <ProjectVariables draft={current()} commit={next => commitDraft(next, true)} />}</Show>
         <Show when={!quick() && !variablesOpen()}>
-          <TableWorkspace draft={draft()} newTable={openNewTable} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
+          <TableWorkspace draft={draft()} preview={{ open: tablePreviewOpen(), world: tablePreviewWorld(), setWorld: setTablePreviewWorld,
+            setOpen: open => afterBatch(() => setTablePreviewOpen(open)), completed: completedTableRun(),
+            draftWorlds: Number.isInteger(worldCount()) && worldCount() >= 1 && worldCount() <= 100000 ? worldCount() : 1 }} newTable={openNewTable} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={table => afterBatch(() => selectTable(table))} tableSelection={tableSelection()} pathTips={pathTips()}
             renameTable={(id, name) => { const current = draft(); if (current) { const next = renameTable(current, id, name); if (next !== current) commitDraft(next); } }}
             renameNode={(id, name) => { const current = draft(); if (current) { const next = renameGraphNode(current, id, name); if (next !== current) commitDraft(next); } }}

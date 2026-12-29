@@ -71,7 +71,11 @@ test('group preview, export, read-only descendants and sibling revision', async 
   const editForm = page.getByRole('group', { name: 'Group by configuration' });
   const editGroup = page.getByRole('button', { name: 'Edit selected grouping' });
   const nodes = page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: group-by revision/ });
+  await page.getByRole('button', { name: 'Preview world', exact: true }).click();
+  const worldPreview = page.getByRole('region', { name: 'World table preview' });
+  await expect(worldPreview.getByRole('status')).toContainText('World 1');
   await editGroup.click();
+  await expect(worldPreview).toHaveCount(0);
   await expect(editForm.getByLabel('Aggregation input 3').locator('option:checked')).toHaveText('Amount');
   await editForm.getByRole('button', { name: 'Apply grouping' }).click();
   await expect(editGroup).toBeFocused(); await expect(nodes).toHaveCount(1);

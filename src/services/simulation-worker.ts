@@ -1,8 +1,9 @@
 import { executeUnified, outputColumns, type UnifiedValue } from '../core/unified.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
-import type { NodeId } from '../model/project.ts';
+import { visibleCell, visibleColumns } from '../model/table.ts';
+import type { Cell, ColumnId, NodeId } from '../model/project.ts';
 import { planProjectExecution, tableExecutionSources } from '../model/table-graph.ts';
-import { executionVersion, simulationLimits, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
+import { executionVersion, simulationLimits, tablePreviewLimits, type TablePreviewContext, type TablePreviewPage, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
 
 function preview(node: NodeId, output: UnifiedValue, worldIndex: number): ReplayValue {
   const column = output.kind === 'column' ? output.column : [...outputColumns(output)].at(-1);
@@ -15,6 +16,42 @@ function preview(node: NodeId, output: UnifiedValue, worldIndex: number): Replay
   return { node, kind: 'column', rows, values };
 }
 
+function tablePage(context: TablePreviewContext, output: UnifiedValue): TablePreviewPage {
+  if (output.kind !== 'table') throw new Error('This node has no table output.');
+  const { table } = output;
+  const columns = visibleColumns(table);
+  if (columns.length > tablePreviewLimits.columns) throw new Error('This table has too many columns to preview. Select fewer columns.');
+  const totalRows = table.rows.length;
+  const start = context.page * tablePreviewLimits.rows;
+  if (start >= totalRows && context.page !== 0) throw new Error('This page is outside the table output.');
+  const visibleTable = {
+    id: table.id, label: table.label, columns, grain: table.grain,
+    keyColumn: columns.some(column => column.id === table.keyColumn) ? table.keyColumn : undefined,
+    rows: [] as { key: typeof table.rows[number]['key']; cells: Record<ColumnId, Cell> }[],
+  };
+  const page = { context, table: visibleTable, totalRows };
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify(page)).length;
+  const tooLarge = () => new Error('This preview page exceeds the payload limit. Select fewer columns or shorten large text cells.');
+  if (bytes > tablePreviewLimits.bytes) throw tooLarge();
+  for (let index = start; index < Math.min(totalRows, start + tablePreviewLimits.rows); index++) {
+    const source = table.rows[index];
+    const cells = Object.create(null) as Record<ColumnId, Cell>;
+    bytes += encoder.encode(JSON.stringify({ key: source.key, cells: {} })).length + Number(index > start);
+    for (const [columnIndex, column] of columns.entries()) {
+      const buffer = output.worldColumns?.get(column.id);
+      const cell = buffer ? (buffer.validity[index] ? buffer.values[index] : null) : visibleCell(source, column.id) ?? null;
+      if (typeof cell === 'string' && cell.length > tablePreviewLimits.bytes - bytes) throw tooLarge();
+      bytes += encoder.encode(JSON.stringify(column.id)).length + encoder.encode(JSON.stringify(cell)).length + 1 + Number(columnIndex > 0);
+      if (bytes > tablePreviewLimits.bytes) throw tooLarge();
+      cells[column.id] = cell;
+    }
+    if (bytes > tablePreviewLimits.bytes) throw tooLarge();
+    visibleTable.rows.push({ key: source.key, cells });
+  }
+  return page;
+}
+
 const send = (message: WorkerReply) => self.postMessage(message);
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   try {
@@ -23,7 +60,13 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
     if (manifest.executionVersion !== executionVersion || manifest.streamVersion !== streamVersion ||
         manifest.keyEncodingVersion !== keyEncodingVersion) throw new Error('Unsupported simulation version.');
     validateSimulationBounds(manifest.count, manifest.batchSize);
-    const replay = request.kind === 'replay' ? request : undefined;
+    const context = request.kind === 'table-preview' ? request.context : undefined;
+    if (context && (!Number.isSafeInteger(context.page) || context.page < 0 ||
+        context.page >= Math.ceil(simulationLimits.tableRows / tablePreviewLimits.rows) ||
+        !manifest.snapshot.tableTargets.some(item => item.table === context.table && item.revision === context.revision && item.node === context.target))) {
+      throw new Error('This table revision or page is unavailable in the snapshot.');
+    }
+    const replay = request.kind === 'replay' ? request : context;
     if (replay && (!Number.isInteger(replay.world) || replay.world < 0 || replay.world >= manifest.count)) {
       throw new Error('Selected world is outside this run.');
     }
@@ -46,7 +89,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       if (replay) {
         const output = result.outputs.get(replay.target);
         if (!output) throw new Error('The selected node has no output in this run.');
-        send({ kind: 'replay', value: preview(replay.target, output, 0) });
+        if (context) send({ kind: 'table-preview', value: tablePage(context, output) });
+        else send({ kind: 'replay', value: preview(replay.target, output, 0) });
         return;
       }
 

@@ -13,7 +13,7 @@ This ledger records the approved stage plan and the evidence for each completed 
 |---|---|
 | [01 · Project variables](01-project-variables.md) | Complete and independently verified. |
 | [02 · Generate column](02-generate-column.md) | Complete and independently verified. |
-| [03 · World preview](03-world-preview.md) | Pending |
+| [03 · World preview](03-world-preview.md) | Complete and independently verified. |
 | [04 · Sort rows](04-sort-rows.md) | Pending |
 | [05 · Concat](05-concat.md) | Pending |
 
@@ -138,3 +138,53 @@ Typecheck, production build, and 66 affected unit tests passed. Chrome passed 29
 The 40-row, 10,000-world generated-column run at batch size 256 took 76.6 ms in the worker and 238.9 ms wall time. Peak column buffers used 92,160 bytes. A 10 ms UI timer saw a maximum gap of 40.8 ms during execution. All 40 final-world values matched an explicit replay and a fresh run at batch size 97. This measures timer responsiveness during simulation.
 
 The spreadsheet world picker, paged output, and world-picker responsiveness remain Prompt 03 gates. Dedicated bundle sizing was outside this review.
+
+## Prompt 03 implementation plan
+
+1. Trace the existing worker replay, manifest coverage, selection and spreadsheet interfaces with CodeGraph. Preserve numeric Inspector replay and parameter editing in the Inspector.
+2. Add a bounded table-page request to the shared worker. Resolve the selected revision and ancestors, page only after full evaluation, and enforce independent row and payload limits.
+3. Add read-only world preview to the spreadsheet with one-based world selection and paging. Preserve selection across covered revisions, cancel obsolete requests and switch to the edited draft when the run is stale. Keep captured replay available through the existing Inspector.
+4. Verify page boundaries, draft and completed replay parity, stable row identities and nulls, rapid selection changes, captured variables and the browser benchmark. Record results and limitations here.
+
+## Prompt 03 implementation and acceptance
+
+- The table editor’s **Preview world** opens the shared spreadsheet in read-only mode for the selected table revision. The browser verifies reopening from the graph, preserving the displayed world through covered revisions, and returning to normal editing. Generator parameters continue to use the shared Inspector from Prompt 02.
+- Draft and completed previews evaluate the selected target and its upstream dependencies with the same addressed draws and buffer limits as simulation. The worker checks table, revision, node, world and page context, then pages the resulting table. Visible schema, stable row keys and numeric validity are included. Chrome verified null and empty text remain distinct in the worker reply and checked 205 rows across three pages, including the final five rows.
+- The 205-row test checked full-table buffer allocation for batches of two and three worlds. All 100 values on the first page of world 3 matched draft preview and the worker’s completed batch values for both batch sizes.
+- The preview clears obsolete values while loading and terminates the previous worker when selection changes. Chrome held a reply in transit, then changed the node, world and page. Delivering the old reply after termination left the active page unchanged. The preview also shows empty and invalid-world states.
+- Changing the captured project variable from 1 to 2 switched the active table to the draft preview with value 2. Explicit replay of the captured table still returned 1. Replaying a captured table outside its covered revisions uses the run’s original table revision.
+- Pages are limited to 100 rows, 512 visible columns and 256 KiB of serialized preview data. Oversize pages show an error. Page size and payload limits are independent of simulation limits. The latest completed run remains available in memory for the current project session. Each page is evaluated on demand and the spreadsheet preview is read-only.
+
+### Prompt 03 initial verification (historical)
+
+- CodeGraph reported 84 indexed files before implementation. Symbol exploration and affected-test discovery covered replay, the worker, workspace selection and spreadsheet rendering. The index was synced after the changes.
+- `yarn typecheck`, `yarn test` (81/81), `yarn build`, and `git diff --check` passed. Bundle sizing was skipped.
+- The focused Chrome suite passed 4/4. The final `CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1` passed 53/53 in 57.9 seconds.
+- The 40-row, 10,000-world generated table used 73.3 ms of worker time and 92,160 bytes of peak column buffers at batch size 256. Changing the picker to world 37 took 117 ms from the Playwright input action to verified grid rendering. All 40 rows of world 37 matched exactly in the completed previews at batch sizes 256 and 97. The picker measurement includes browser automation and assertion overhead.
+- The preview covers table revisions in the lineage. Program nodes continue to use the Inspector’s existing replay views. Saved preview snapshots are session-local, and world preview is read-only. Prompt 04 remains pending.
+
+## Prompt 03 independent review
+
+The explicit **Replay captured table** action is a useful addition to the draft and completed preview workflow. It keeps captured replay available after an edit. When the selection falls outside the snapshot, the app identifies the original run revision it replays. The [implementation handoff](03-world-preview.md#implementation-handoff) records this behavior and the page limits.
+
+- Fixed out-of-range world input. The preview clears the previous page and reports the valid range before sending any request.
+- Fixed the graph shortcuts for editing a saved calculation or grouping. They leave preview and open the table editor form. Returning to the table restores focus to **Preview world**.
+- Reloading the synthetic sample now selects its source table and clears the previous capture. The captured replay choice is scoped to the selected revision and run.
+- Preserved visible key metadata and retained pagination controls after a later page exceeds the payload limit. The worker counts serialized UTF-8 bytes and validates page, target, revision, and world.
+- Added real worker tests for mismatched context and oversized payloads, and browser coverage for keyboard focus, replay fallback, sample replacement, and navigating past an oversized page. Delayed replies and timing measurements are instrumented in Playwright. The production audit found no test-only hooks.
+
+### Review commands
+
+```sh
+yarn typecheck
+yarn build
+yarn node --experimental-strip-types --test tests/unit/{simulation,table-graph,generated-column,generators,variables,unified,allocation-0a}.test.mjs
+CHROME_BIN='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' yarn test:browser --workers=1 \
+  world-preview-0e.spec.ts generated-column-0e.spec.ts simulation-07.spec.ts variables-0e.spec.ts spreadsheet.spec.ts \
+  group-by-06.spec.ts add-columns-06.spec.ts shell.spec.ts table-graph.spec.ts commercial-0a.spec.ts
+git diff --check
+```
+
+Typecheck, the production build, 54 affected unit tests, and all 30 affected Chrome tests passed. The final Chrome run completed in 36.9 seconds. Prompt 04 remains pending. Dedicated bundle sizing was outside this review.
+
+The 40-row, 10,000-world benchmark at batch size 256 took 75.3 ms in the worker and used 92,160 bytes of peak column buffers. Picker input to verified grid rendering for world 37 took 116 ms, including Playwright overhead. All 40 rows of that world matched at batch sizes 256 and 97.

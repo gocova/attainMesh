@@ -266,7 +266,11 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
       for (const binding of command.bindings) if (binding.kind === 'variable') variableIds.add(binding.variable);
     }
   }
-  return { ...lineage, related: [...related.values()], programs: project.programs, variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)), generators: project.generators?.filter(asset => generators.has(asset.id)) };
+  const coveredNodes = new Set([...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)].map(node => node.id));
+  const labels = revisionLabels(graph);
+  const tableTargets = graph.nodes.filter(node => coveredNodes.has(node.id))
+    .map(node => ({ node: node.id, table: node.tableId, revision: node.output, label: labels.get(node.output) }));
+  return { ...lineage, tableTargets, related: [...related.values()], programs: project.programs, variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)), generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
@@ -275,7 +279,7 @@ export function compileProjectExecution(project: Project, tableId: TableId, revi
 }
 
 export function planProjectExecution(snapshot: ReturnType<typeof captureProjectExecution>, scope?: GeneratorScope, target?: NodeId) {
-  const { nodes, related, programs, generators, variables, ...lineage } = snapshot;
+  const { nodes, tableTargets: _tableTargets, related, programs, generators, variables, ...lineage } = snapshot;
   const tableId = lineage.sourceTable.id;
   const diagnostics: CoreDiagnostic[] = [];
   const report = (node: NodeId, code: string, message: string) => {

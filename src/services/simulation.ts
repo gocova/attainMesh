@@ -1,4 +1,4 @@
-import type { Draft, NodeId, TableId } from '../model/project.ts';
+import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { generatorVariableErrors } from '../model/generator.ts';
 import { captureProjectExecution, planProjectExecution } from '../model/table-graph.ts';
@@ -6,6 +6,19 @@ import { hasDraftErrors, type JobId, type RunIdentity } from './run.ts';
 
 export const executionVersion = 'unified-v1';
 export const simulationLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024, previewRows: 100, cachedNodes: 64 };
+export const tablePreviewLimits = { rows: 100, bytes: 256 * 1024, columns: 512 };
+export interface TablePreviewContext {
+  readonly table: TableId;
+  readonly revision: string;
+  readonly target: NodeId;
+  readonly world: number;
+  readonly page: number;
+}
+export interface TablePreviewPage {
+  readonly context: TablePreviewContext;
+  readonly table: InputTable;
+  readonly totalRows: number;
+}
 export interface SimulationManifest extends RunIdentity {
   readonly snapshot: ReturnType<typeof captureProjectExecution>;
   readonly table: TableId;
@@ -24,11 +37,12 @@ export interface ReplayValue {
   readonly rows: number;
   readonly values?: readonly (number | null)[];
 }
-export type WorkerRequest = { readonly kind: 'run'; readonly manifest: SimulationManifest } |
+export type WorkerRequest = { readonly kind: 'table-preview'; readonly manifest: SimulationManifest; readonly context: TablePreviewContext } | { readonly kind: 'run'; readonly manifest: SimulationManifest } |
   { readonly kind: 'replay'; readonly manifest: SimulationManifest; readonly world: number; readonly target: NodeId };
 export type WorkerReply = { readonly kind: 'progress'; readonly completed: number } |
   { readonly kind: 'complete'; readonly elapsed: number; readonly peakBytes: number; readonly lastWorld: readonly ReplayValue[] } |
   { readonly kind: 'replay'; readonly value: ReplayValue } |
+  { readonly kind: 'table-preview'; readonly value: TablePreviewPage } |
   { readonly kind: 'error'; readonly message: string };
 
 export function validateSimulationBounds(count: number, batchSize: number) {
@@ -67,7 +81,17 @@ export function makeManifest(draft: Draft, table: TableId, revision: string, cou
   };
 }
 
-type TaskResult<Request extends WorkerRequest> = Extract<WorkerReply, { kind: Request['kind'] extends 'run' ? 'complete' : 'replay' }>;
+export function makeTablePreviewManifest(draft: Draft, table: TableId, revision: string, count: number): SimulationManifest {
+  validateSimulationBounds(count, 1);
+  const snapshot = captureProjectExecution({ ...draft.project, programs: [] }, table, revision);
+  return {
+    snapshot, projectId: draft.project.id, projectRevision: draft.revision, jobId: crypto.randomUUID() as JobId,
+    table, revision, defaultNode: snapshot.outputNode, seed: 'simulation-v1', count, batchSize: 1,
+    executionVersion, streamVersion, keyEncodingVersion,
+  };
+}
+
+type TaskResult<Request extends WorkerRequest> = Extract<WorkerReply, { kind: Request['kind'] extends 'run' ? 'complete' : Request['kind'] }>;
 
 export function workerTask<Request extends WorkerRequest>(request: Request, signal: AbortSignal, progress?: (completed: number) => void): Promise<TaskResult<Request>> {
   return new Promise((resolve, reject) => {
@@ -89,7 +113,7 @@ export function workerTask<Request extends WorkerRequest>(request: Request, sign
       if (event.data.kind === 'progress') { progress?.(event.data.completed); return; }
       finish();
       if (event.data.kind === 'error') reject(new Error(event.data.message));
-      else if (event.data.kind === (request.kind === 'run' ? 'complete' : 'replay')) resolve(event.data as TaskResult<Request>);
+      else if (event.data.kind === (request.kind === 'run' ? 'complete' : request.kind)) resolve(event.data as TaskResult<Request>);
       else reject(new Error('Unexpected simulation worker reply.'));
     };
     // Structured cloning keeps authoring and published buffers owned by the UI.

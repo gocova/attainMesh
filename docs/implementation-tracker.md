@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261227_0E · Prompt 03
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Inspect table output for a selected world](impl/261227_0E-draw_node_improvement/03-world-preview.md).
+
+- **Preview world** shows read-only spreadsheet pages from the selected table revision. It uses the same worker kernels for draft and captured replay, preserves row identity and null values, and discards obsolete replies.
+- Review fixed out-of-range world input, graph edit shortcuts, and captured state after sample replacement. Captured fallback identifies the original run revision. Adjacent pages remain reachable after a payload-limit error.
+- Typecheck, the production build, 54 affected unit tests, and 30 affected Chrome tests passed. Chrome matched all 40 rows of world 37 across batch sizes 256 and 97. The 10,000-world benchmark took 75.3 ms in the worker with 92,160 bytes of peak column buffers. Picker input to rendered verification took 116 ms, including Playwright overhead.
+- Preview snapshots are session-local. [Prompt 04](impl/261227_0E-draw_node_improvement/04-sort-rows.md) remains pending.
+
+**Evidence** — [Stage ledger and independent review](impl/261227_0E-draw_node_improvement/STATUS.md#prompt-03-independent-review).
+
 ## v0.5 · Set 261227_0E · Prompt 02
 
 **Status** — Implemented and independently verified.

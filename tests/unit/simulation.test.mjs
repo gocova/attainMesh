@@ -3,7 +3,7 @@ import test from 'node:test';
 import { executeUnified } from '../../src/core/unified.ts';
 import { commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph } from '../../src/model/table-graph.ts';
 import { createSampleDraft, quickGeneratorNode } from '../../src/services/fixture.ts';
-import { makeManifest, workerTask } from '../../src/services/simulation.ts';
+import { makeManifest, makeTablePreviewManifest, tablePreviewLimits, workerTask } from '../../src/services/simulation.ts';
 
 function sample() {
   let id = 0;
@@ -29,6 +29,9 @@ test('simulation captures the selected lineage and replays only the requested de
   const withSibling = edit(edited, '700');
   const manifest = makeManifest(withSibling, table, selected.id, 2);
   assert.deepEqual(manifest.snapshot.revisionIds, [root.id, selected.id]);
+  assert.deepEqual(manifest.snapshot.tableTargets.map(item => [item.node, item.table, item.revision]), [
+    [root.nodeId, table, root.id], [selected.nodeId, table, selected.id],
+  ]);
   assert.notEqual(manifest.snapshot.sourceTable, root.table);
   assert.equal(manifest.projectRevision, withSibling.revision);
   assert.equal(manifest.snapshot.sourceTable.rows[0].cells.quota, 500);
@@ -105,4 +108,44 @@ test('worker transport settles and terminates on cancellation and message failur
   failPost = true;
   await assert.rejects(workerTask(request, new AbortController().signal), /Cannot clone/);
   assert.equal(worker.terminated, true);
+});
+
+test('table preview worker validates the target tuple and bounds serialized page data', async t => {
+  const original = createSampleDraft();
+  const source = original.project.tables[0];
+  const rows = Array.from({ length: 102 }, (_, index) => ({
+    key: `row-${index}`,
+    cells: { 'source-id': index === 100 ? 'é'.repeat(tablePreviewLimits.bytes / 2) : String(index), quota: index },
+  }));
+  const draft = seedTableGraph({ ...original, project: { ...original.project, tables: [{ ...source, rows }] } },
+    (() => { let id = 0; return () => `preview-${++id}`; })());
+  const root = getTableRevision(draft, source.id);
+  const manifest = makeTablePreviewManifest(draft, source.id, root.id, 4);
+  assert.deepEqual(manifest.snapshot.programs, []);
+
+  let reply;
+  const worker = { postMessage: message => { reply = message; } };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'self');
+  Object.defineProperty(globalThis, 'self', { configurable: true, value: worker });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'self', previous);
+    else delete globalThis.self;
+  });
+  await import('../../src/services/simulation-worker.ts');
+  const context = { table: source.id, revision: root.id, target: root.nodeId, world: 2, page: 0 };
+  const send = change => {
+    worker.onmessage({ data: { kind: 'table-preview', manifest, context: { ...context, ...change } } });
+    return reply;
+  };
+  const first = send({});
+  assert.equal(first.kind, 'table-preview');
+  assert.deepEqual(first.value.context, context);
+  assert.equal(first.value.totalRows, 102);
+  assert.equal(first.value.table.keyColumn, source.keyColumn);
+  assert.deepEqual(first.value.table.rows.map(row => row.key), rows.slice(0, 100).map(row => row.key));
+  assert.match(send({ revision: 'wrong' }).message, /unavailable/);
+  assert.match(send({ target: quickGeneratorNode }).message, /unavailable/);
+  assert.match(send({ world: 4 }).message, /outside this run/);
+  assert.match(send({ page: 1 }).message, /payload limit/);
+  assert.match(send({ page: 2 }).message, /outside the table output/);
 });

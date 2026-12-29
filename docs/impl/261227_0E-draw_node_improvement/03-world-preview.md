@@ -32,3 +32,11 @@ Keep the preview row and payload limits separate from the simulation's row and w
 ## Completion report
 
 Record preview parity, cancellation, snapshot, and browser benchmark evidence in [STATUS.md](STATUS.md).
+
+## Implementation handoff
+
+Use **Preview world** after selecting a table revision or its graph node. World numbers start at 1 and the picker reports out-of-range input. **Return to table** restores editing. The selected world follows navigation between covered revisions.
+
+After a project edit, the preview uses the current draft. **Replay captured table** opens the completed snapshot on demand. If the current revision is outside that snapshot, replay uses the run’s original table revision and identifies it in the preview. Only the latest completed run is available in the current project session.
+
+The worker evaluates all required rows and returns up to 100 visible rows, 512 visible columns, and 256 KiB of serialized data. If a later page exceeds the payload limit, the neighboring pages remain reachable. Generator parameter authoring remains in the Inspector. See the [independent review](STATUS.md#prompt-03-independent-review).

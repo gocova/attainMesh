@@ -1,3 +1,4 @@
+import TableWorldPreview, { type TablePreviewSettings } from './table-world-preview.tsx';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { visibleColumns, type TableCommand } from '../model/table.ts';
@@ -20,6 +21,7 @@ function scrollDelta(start: number, end: number, viewportStart: number, viewport
 
 type Props = {
   draft?: Draft;
+  preview: TablePreviewSettings;
   batch: CellBatchControls;
   newTable: (trigger: HTMLButtonElement) => void;
   openImport: (trigger: HTMLElement) => void;
@@ -46,6 +48,7 @@ export default function TableWorkspace(props: Props) {
   let editCalculation: (() => void) | undefined;
   let editGroup: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
+  let previewTrigger: HTMLButtonElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
   const inputLabels = createMemo(() => { const current = graph(); return current && revisionLabels(current); });
   const tableNodes = createMemo(() => graph()?.nodes ?? []);
@@ -125,6 +128,15 @@ export default function TableWorkspace(props: Props) {
   };
   const nodeVisible = () => props.layout !== 'table';
   const tableVisible = () => props.layout !== 'node';
+  function openTableEditor(open: () => void) {
+    if (!tableVisible()) props.setLayout('both');
+    if (!props.preview.open) { open(); return; }
+    const revision = selectedRevision();
+    props.preview.setOpen(false);
+    requestAnimationFrame(() => {
+      if (!props.preview.open && revision === selectedRevision()) open();
+    });
+  }
   const [offsets, setOffsets] = createSignal(new Map<string, Point>());
   const [pan, setPan] = createSignal(origin);
   const [dragging, setDragging] = createSignal(false);
@@ -267,10 +279,10 @@ export default function TableWorkspace(props: Props) {
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
           <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'calculate-column'}>
-            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editCalculation?.(); }}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
+            <button onClick={() => openTableEditor(() => editCalculation?.())}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
           </Show>
           <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'group-by'}>
-            <button onClick={() => { if (!tableVisible()) props.setLayout('both'); editGroup?.(); }}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
+            <button onClick={() => openTableEditor(() => editGroup?.())}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
           </Show>
           <div class={dragging() ? 'node-viewport dragging' : 'node-viewport'} ref={viewport} style={{ 'background-position': translate(pan()) }}
             onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
@@ -355,7 +367,11 @@ export default function TableWorkspace(props: Props) {
             if (!tableVisible()) props.setLayout('both');
             props.openImport(event.currentTarget);
           }}><WorkspaceIcon name="import-csv" />Import CSV</button>
-          <button disabled={!visibleTable()} onClick={() => {
+          <Show when={visibleTable() && !props.preview.open}><button ref={previewTrigger} onClick={() => {
+            if (!tableVisible()) props.setLayout('both');
+            props.preview.setOpen(true);
+          }}>Preview world</button></Show>
+          <button disabled={!visibleTable() || props.preview.open} onClick={() => {
             const table = visibleTable();
             if (table) download(table);
           }}><WorkspaceIcon name="export-csv" />Export CSV</button>
@@ -364,9 +380,14 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
+          <Show when={tableVisible() && props.preview.open && !selectedProgram() && !props.batch.current && materialized()} fallback={
           <TableEditor openGenerateColumn={props.openGenerateColumn} batch={props.batch} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
+          }>{revision => <TableWorldPreview draft={props.draft!} revision={revision()} settings={props.preview} returnToTable={() => {
+            props.preview.setOpen(false);
+            queueMicrotask(() => previewTrigger?.focus());
+          }} />}</Show>
         </div>
       </section>
     </div>
