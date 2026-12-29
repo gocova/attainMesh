@@ -1,9 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seedTableGraph, commitTableCommand, getTableRevision, tableChildren, compileTableLineage } from '../../src/model/table-graph.ts';
+import { seedTableGraph, commitTableCommand, getTableRevision, tableChildren, compileTableLineage, compileProjectExecution, tableExecutionSources, updateTableJoin } from '../../src/model/table-graph.ts';
 import { executeUnified } from '../../src/core/unified.ts';
 import { createSampleDraft, fixtureService, sampleRequest } from '../../src/services/fixture.ts';
 let n = 0; const id = () => `id-${++n}`;
+
+test('resize preserves retained identities and generates valid blank rows for a keyed table', () => {
+  const start = seedTableGraph(createSampleDraft(), id);
+  const table = start.project.tables[0], root = getTableRevision(start, table.id);
+  const draft = commitTableCommand(start, table.id, root.id, { kind: 'resize', id: 'resize', rows: 3, columns: 3 }, id);
+  const output = getTableRevision(draft, table.id);
+  assert.deepEqual(output.table.rows.slice(0, 2).map(row => row.key), ['001', '002']);
+  assert.deepEqual(output.table.rows[2].cells, { 'source-id': 'Row 3', quota: null, 'resize:column:3': null });
+  const trimmed = commitTableCommand(draft, table.id, output.id, { kind: 'resize', id: 'trim', rows: 0, columns: 1 }, id);
+  const result = getTableRevision(trimmed, table.id);
+  const lineage = compileTableLineage(trimmed.project.tableGraph, table.id, result.id);
+  assert.deepEqual(executeUnified(lineage.plan, tableExecutionSources(lineage)).outputs.get(result.nodeId).table, result.table);
+  assert.equal(result.table.rows.length, 0);
+  assert.deepEqual(result.table.columns.map(column => column.id), ['source-id']);
+});
+
+test('join pins the right revision, replays both lineages and projects onto realized row identities', () => {
+  const sample = createSampleDraft(), left = sample.project.tables[0];
+  const right = {
+    id: 'notes', label: 'Notes', columns: [{ id: 'source-id', label: 'Source ID', type: 'text' }, { id: 'quota', label: 'Quota', type: 'text' }],
+    rows: [
+      { key: 'a', cells: { 'source-id': '001', quota: 'first' } },
+      { key: 'b', cells: { 'source-id': '001', quota: 'second' } },
+    ],
+  };
+  const start = seedTableGraph({ ...sample, project: { ...sample.project, tables: [left, right] } }, id);
+  const a = getTableRevision(start, left.id), b = getTableRevision(start, right.id);
+  const renamed = commitTableCommand(start, right.id, b.id, { kind: 'rename-column', id: 'quota', label: 'Detail' }, id);
+  const inputB = getTableRevision(renamed, right.id).id;
+  const command = { kind: 'join', rules: [{ left: 'source-id', right: 'source-id' }], columns: ['quota'] };
+  const joined = commitTableCommand(renamed, left.id, a.id, command, id, { inputB });
+  const output = getTableRevision(joined, left.id);
+  const updatedRight = commitTableCommand(joined, right.id, inputB, { kind: 'range', row: 0, column: 1, values: [['changed']] }, id);
+  assert.deepEqual(output.table.rows.map(row => row.cells['B:quota']), ['first', 'second', null]);
+  assert.equal(new Set(output.table.rows.map(row => row.key)).size, 3);
+  assert.equal(output.table.keyColumn, undefined);
+  const compiled = compileProjectExecution(updatedRight.project, left.id, output.id, { seed: 'test', worlds: { id: 'worlds', keys: ['0'] } });
+  const execution = executeUnified(compiled.plan, tableExecutionSources(compiled));
+  assert.deepEqual(execution.diagnostics, []);
+  assert.deepEqual(execution.outputs.get(output.nodeId).table, output.table);
+  assert.deepEqual([...execution.outputs.get('sample-source').column.values], [500, 500, 750]);
+});
+
+test('updating a join keeps its identity and refreshes downstream tables atomically', () => {
+  const sample = createSampleDraft(), left = sample.project.tables[0];
+  const right = {
+    id: 'notes', label: 'Notes', columns: [{ id: 'match', label: 'Match', type: 'text' }, { id: 'note', label: 'Note', type: 'text' }],
+    rows: [
+      { key: 'x', cells: { match: '001', note: 'first' } },
+      { key: 'y', cells: { match: '002', note: 'second' } },
+    ],
+  };
+  const start = seedTableGraph({ ...sample, project: { ...sample.project, tables: [left, right] } }, id);
+  const a = getTableRevision(start, left.id), b = getTableRevision(start, right.id);
+  const command = { kind: 'join', rules: [{ left: 'source-id', right: 'match' }], columns: ['note'] };
+  const joined = commitTableCommand(start, left.id, a.id, command, id, { inputB: b.id });
+  const join = getTableRevision(joined, left.id);
+  const filtered = commitTableCommand(joined, left.id, join.id, { kind: 'filter', column: 'note', operator: 'eq', value: 'first' }, id);
+  const filter = getTableRevision(filtered, left.id);
+  const crossTable = commitTableCommand(filtered, right.id, b.id, {
+    kind: 'join', rules: [{ left: 'match', right: 'source-id' }], columns: ['note'],
+  }, id, { inputB: filter.id });
+  const cross = getTableRevision(crossTable, right.id);
+  const changedB = commitTableCommand(crossTable, right.id, b.id, { kind: 'range', row: 1, column: 1, values: [['first']] }, id);
+  const nextB = getTableRevision(changedB, right.id);
+
+  const updated = updateTableJoin(changedB, join.nodeId, a.id, nextB.id, command);
+  assert.equal(updated.project.tableGraph.nodes.length, changedB.project.tableGraph.nodes.length);
+  assert.equal(getTableRevision(updated, left.id, join.id).nodeId, join.nodeId);
+  assert.equal(getTableRevision(updated, left.id).id, filter.id);
+  assert.equal(getTableRevision(updated, left.id).table.rows.length, 2);
+  assert.deepEqual(getTableRevision(updated, right.id, cross.id).table.rows.map(row => row.cells['B:note']), ['first', 'first']);
+  assert.equal(getTableRevision(changedB, left.id).table.rows.length, 1);
+  const lineage = compileTableLineage(updated.project.tableGraph, right.id, cross.id);
+  assert.deepEqual(executeUnified(lineage.plan, tableExecutionSources(lineage)).outputs.get(cross.nodeId).table,
+    getTableRevision(updated, right.id, cross.id).table);
+  assert.throws(() => updateTableJoin(updated, join.nodeId, a.id, b.id, { ...command, columns: [] }), /refresh filter/i);
+  assert.throws(() => updateTableJoin(updated, join.nodeId, a.id, cross.id, command), /depends on it/);
+  assert.equal(getTableRevision(updated, left.id).table.rows.length, 2);
+});
 
 test('one range and one transform create linked revisions with shared untouched columns', () => {
   const start = seedTableGraph(createSampleDraft(), id), table = start.project.tables[0], original = getTableRevision(start, table.id);

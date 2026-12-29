@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, ProgramId, Project, TableId } from '../model/project.ts';
 import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
-import { OperatorIcon } from './operator-icons.tsx';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);
@@ -37,7 +37,7 @@ export default function OperatorInspector(props: {
   upstream?: NodeId;
   node?: Node;
   save: Save;
-  cancel?: () => void;
+  cancel: () => void;
 }) {
   const existing = createMemo(() => props.project.programs.find(program => program.nodes.some(node => node.id === props.id)));
   const label = () => operatorDetails(props.operation)?.label ?? props.operation;
@@ -148,7 +148,8 @@ export default function OperatorInspector(props: {
   }
 
   return <section class="group-inspector" aria-label="Operator settings">
-    <h2 class="operator-label"><OperatorIcon operation={props.operation} />{label()}</h2>
+    <OperatorInspectorHeader title={label()} cancel={props.cancel} applyLabel="Apply operator" apply={apply}
+      disabled={!name().trim() || bindings().some(binding => !binding)} />
     <label>Node name <input value={name()} autofocus onInput={event => setName(event.currentTarget.value)} /></label>
     <Show when={!existing()}>
       <label>Program <select value={programId()} onChange={event => changeProgram(event.currentTarget.value)}>
@@ -201,7 +202,5 @@ export default function OperatorInspector(props: {
       </Show>
     </Show>
     <p role="status" aria-label="Operator configuration">{message()}</p>
-    <button data-action="apply" onClick={apply}>Apply operator</button>
-    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

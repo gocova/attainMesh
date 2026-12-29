@@ -4,12 +4,16 @@ import type { ColumnId, InputTable, Node, RowKey } from '../model/project.ts';
 import type { ReplayValue, SimulationManifest } from '../services/simulation.ts';
 import OperatorInspector from './operator-inspector.tsx';
 import type { ComponentProps } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import GroupInspector from './group-inspector.tsx';
 import FilterInspector from './filter-inspector.tsx';
 import type { tableCommandDraft } from './operator-catalog.ts';
 import type { TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
+import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import { operatorDetails } from './operator-catalog.ts';
 
 type RowCommand = (Omit<Extract<TableCommand, { kind: 'add-row' }>, 'rowId'> | { kind: 'remove-row' }) & { rowId: string };
 
@@ -17,7 +21,8 @@ function RowCommandEditor(props: {
   command: RowCommand;
   input: InputTable;
   save: (command: TableCommand) => InputTable | void;
-  cancel?: () => void;
+  cancel: () => void;
+  inputPicker?: JSX.Element;
 }) {
   const [values, setValues] = createSignal<Partial<Record<ColumnId, string | null>>>(() => {
     const command = props.command;
@@ -29,7 +34,21 @@ function RowCommandEditor(props: {
   const [message, setMessage] = createSignal('');
   const adding = () => props.command.kind === 'add-row';
   return <section class="group-inspector" aria-label="Table operator settings">
-    <h2 class="operator-label"><OperatorIcon operation={`table.${props.command.kind}`} />{adding() ? 'Add row' : 'Remove row'}</h2>
+    <OperatorInspectorHeader title={adding() ? 'Add row' : 'Remove row'} cancel={props.cancel} applyLabel="Apply table operator"
+      disabled={!adding() && !rowId()} apply={() => {
+        const command = props.command;
+        const keyColumn = props.input.keyColumn;
+        try {
+          props.save(command.kind === 'remove-row' ? { ...command, rowId: rowId() as RowKey } : {
+            ...command,
+            rowId: command.rowId as RowKey,
+            key: keyColumn === undefined ? undefined : values()[keyColumn] ?? undefined,
+            values: Object.fromEntries(Object.entries(values()).filter(([id]) => id !== keyColumn)),
+          });
+          setMessage('Operator saved.');
+        } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
+      }} />
+    {props.inputPicker}
     <Show when={adding()} fallback={<label>Row <select value={rowId()} onChange={event => setRowId(event.currentTarget.value)}>
       <option value="">Choose a row</option>
       <For each={props.input.rows}>{(row, index) => <option value={row.key}>Row {index() + 1}</option>}</For>
@@ -41,20 +60,6 @@ function RowCommandEditor(props: {
         }} /></label>
       }</For>
     </Show>
-    <button data-action="apply" disabled={!adding() && !rowId()} onClick={() => {
-      const command = props.command;
-      const keyColumn = props.input.keyColumn;
-      try {
-        props.save(command.kind === 'remove-row' ? { ...command, rowId: rowId() as RowKey } : {
-          ...command,
-          rowId: command.rowId as RowKey,
-          key: keyColumn === undefined ? undefined : values()[keyColumn] ?? undefined,
-          values: Object.fromEntries(Object.entries(values()).filter(([id]) => id !== keyColumn)),
-        });
-        setMessage('Operator saved.');
-      } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
-    }}>Apply table operator</button>
-    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
     <p role="status" aria-label="Table operator configuration">{message()}</p>
   </section>;
 }
@@ -63,25 +68,26 @@ function TableCommandEditor(props: {
   command: TableCommand | NonNullable<ReturnType<typeof tableCommandDraft>>;
   input: InputTable;
   save: (command: TableCommand) => InputTable | void;
-  cancel?: () => void;
+  cancel: () => void;
+  inputPicker?: JSX.Element;
 }) {
   const [parameters, setParameters] = createSignal(() => JSON.stringify(props.command, null, 2));
   const [message, setMessage] = createSignal('');
   return <section class="group-inspector" aria-label="Table operator settings">
-    <h2 class="operator-label"><OperatorIcon operation={`table.${props.command.kind}`} />{props.command.kind.replaceAll('-', ' ')}</h2>
-    <label>Table parameters (JSON)<textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
-    <details><summary>Input columns</summary><For each={props.input.columns}>{column =>
-      <p>{column.label} ({column.id})</p>
-    }</For></details>
-    <button data-action="apply" onClick={() => {
+    <OperatorInspectorHeader title={operatorDetails(`table.${props.command.kind}`)?.label ?? props.command.kind} cancel={props.cancel}
+      applyLabel="Apply table operator" apply={() => {
       try {
         const command: TableCommand = JSON.parse(parameters());
         if (command?.kind !== props.command.kind) throw new Error('Keep the selected operator kind.');
         props.save(command);
         setMessage('Operator saved.');
       } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save operator.'); }
-    }}>Apply table operator</button>
-    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
+    }} />
+    {props.inputPicker}
+    <label>Table parameters (JSON)<textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
+    <details><summary>Input columns</summary><For each={props.input.columns}>{column =>
+      <p>{column.label} ({column.id})</p>
+    }</For></details>
     <p role="status" aria-label="Table operator configuration">{message()}</p>
   </section>;
 }
@@ -104,13 +110,22 @@ export default function Inspector(props: {
   cellBatch?: { count: number; open: () => void };
   editingCells: boolean;
   pendingCellBatch: boolean;
-  tableOperator?: ComponentProps<typeof TableCommandEditor> & { key: string; inputLabel: string };
-  tableInputPicker?: { selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
+  tableOperator?: Omit<ComponentProps<typeof TableCommandEditor>, 'cancel'> & { key: string; inputLabel: string; cancel?: () => void };
+  tableTransform?: TableTransformSettings;
+  tableInputPicker?: { title: string; selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
   filterHandoff?: (output?: InputTable) => void;
-  operator?: ComponentProps<typeof OperatorInspector>;
+  operator?: Omit<ComponentProps<typeof OperatorInspector>, 'cancel'> & { cancel?: () => void };
   saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
   cancelGroup: () => void;
 }) {
+  const [reset, setReset] = createSignal(0);
+  const discard = () => setReset(value => value + 1);
+  const inputPicker = () => <Show when={props.tableInputPicker}>{picker =>
+    <label>Input revision <select value={picker().selected} onChange={event => picker().change(event.currentTarget.value)}>
+      <option value="">Select a table revision</option>
+      <For each={picker().options}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
+    </select></label>
+  }</Show>;
   const filterCommand = () => {
     const command = props.tableOperator?.command;
     return command?.kind === 'filter' ? command : undefined;
@@ -119,9 +134,7 @@ export default function Inspector(props: {
     const command = props.tableOperator?.command;
     return command?.kind === 'add-row' || (command?.kind === 'remove-row' && 'rowId' in command) ? command : undefined;
   };
-  return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}`} aria-label="Inspector">
-    <div class="panel-title"><strong>Inspector</strong></div>
-    <Show when={props.simulation}>{run => <section aria-label="World replay">
+  const worldReplay = () => <Show when={props.simulation}>{run => <section aria-label="World replay">
       <h3>Selected world</h3>
       <label>World index <input type="number" min="0" max={run().count - 1} value={Number.isFinite(props.world) ? props.world : ''} onInput={event => props.setWorld(event.currentTarget.valueAsNumber)} /></label>
       <Show when={!props.pendingOperator && props.replay} fallback={<p aria-live="polite">{
@@ -134,15 +147,17 @@ export default function Inspector(props: {
         </Show>
         <Show when={result().origin === 'batch'}><button onClick={() => props.replayWorld()}>Replay world</button></Show>
       </>}</Show>
-    </section>}</Show>
-    <Show when={props.tableInputPicker}>{picker =>
-      <div class="group-inspector operator-input-picker">
-        <label>Input revision <select value={picker().selected} onChange={event => picker().change(event.currentTarget.value)}>
-          <option value="">Select a table revision</option>
-          <For each={picker().options}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
-        </select></label>
-        <Show when={!picker().selected}><button data-action="cancel" onClick={() => picker().cancel()}>Cancel</button></Show>
-      </div>
+    </section>}</Show>;
+  const configuring = () => props.tableTransform || props.operator || props.group || props.tableOperator || props.tableInputPicker;
+  return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
+    <Show when={!props.tableTransform}>
+    <div class="panel-title"><strong>Inspector</strong></div>
+    {worldReplay()}
+    <Show when={!props.tableOperator && !props.group && props.tableInputPicker}>{picker =>
+      <section class="group-inspector" aria-label="Table operator settings">
+        <OperatorInspectorHeader title={picker().title} cancel={picker().cancel} disabled />
+        {inputPicker()}
+      </section>
     }</Show>
     <Show when={props.pendingCellBatch}>
       <section aria-label="Table operator settings">
@@ -157,18 +172,24 @@ export default function Inspector(props: {
         <button disabled={props.editingCells} onClick={() => batch().open()}>Edit batch</button>
       </section>
     }</Show>
-    <Show when={!props.editingCells && props.tableOperator?.key} keyed>{_key =>
+    <Show when={!props.editingCells && props.tableOperator && JSON.stringify([props.tableOperator.key, reset()])} keyed>{_key =>
       <Show when={filterCommand()} fallback={
-        <Show when={rowCommand()} fallback={<TableCommandEditor {...props.tableOperator!} />}>{command =>
-          <RowCommandEditor {...props.tableOperator!} command={command()} />
+        <Show when={rowCommand()} fallback={<TableCommandEditor {...props.tableOperator!}
+          cancel={props.tableOperator?.cancel ?? discard} inputPicker={props.tableInputPicker ? inputPicker() : undefined} />}>{command =>
+          <RowCommandEditor {...props.tableOperator!} command={command()} cancel={props.tableOperator?.cancel ?? discard}
+            inputPicker={props.tableInputPicker ? inputPicker() : undefined} />
         }</Show>
       }>{command =>
-        <FilterInspector {...props.tableOperator!} command={command()} handoff={props.filterHandoff} />
+        <FilterInspector {...props.tableOperator!} command={command()} handoff={props.filterHandoff}
+          inputPicker={props.tableInputPicker ? inputPicker() : undefined} />
       }</Show>
     }</Show>
-    <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node])} keyed>{_id => <OperatorInspector {...props.operator!} />}</Show>
-    <Show when={!props.editingCells && props.group?.key} keyed>{_key => <GroupInspector input={props.group!.input}
-      command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? undefined : props.cancelGroup} />}</Show>
+    <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node, reset()])} keyed>{_id =>
+      <OperatorInspector {...props.operator!} cancel={props.operator?.cancel ?? discard} />
+    }</Show>
+    <Show when={!props.editingCells && props.group && JSON.stringify([props.group.key, reset()])} keyed>{_key => <GroupInspector input={props.group!.input}
+      command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? discard : props.cancelGroup}
+      inputPicker={props.tableInputPicker ? inputPicker() : undefined} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
       <Show when={props.node} fallback={<Show when={!props.group && !props.operator && !props.tableOperator && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
         <p class="eyebrow">NODE</p><h2 class="operator-label"><OperatorIcon operation={node().operation} />{node().label}</h2><p class="muted">{node().operation}</p>
@@ -178,5 +199,9 @@ export default function Inspector(props: {
       {_id => <GeneratorEditor asset={props.asset!} assets={props.assets} binding={props.binding}
         sources={props.sources} commit={props.commitGenerator} />}
     </Show>
+    </Show>
+    <Show when={props.tableTransform?.key} keyed>{_key =>
+      <TableTransformInspector {...props.tableTransform!}>{worldReplay()}</TableTransformInspector>
+    }</Show>
   </aside>;
 }

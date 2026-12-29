@@ -1,7 +1,8 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, InputTable } from '../model/project.ts';
 import { applyTableCommand, type TableCommand } from '../model/table.ts';
-import { OperatorIcon } from './operator-icons.tsx';
+import type { JSX } from '@solidjs/web';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 type Group = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregate = Group['aggregates'][number];
@@ -9,7 +10,8 @@ export default function GroupInspector(props: {
   input: InputTable;
   command?: Group;
   save: (command: Group) => void;
-  cancel?: () => void;
+  cancel: () => void;
+  inputPicker?: JSX.Element;
 }) {
   const configuredCommand = createMemo(() => props.command);
   const [keys, setKeys] = createSignal<readonly ColumnId[]>(() => configuredCommand()?.keys ?? []);
@@ -41,7 +43,13 @@ export default function GroupInspector(props: {
     setAggregates(current => current.map(item => item.id === id ? { ...item, ...change } : item));
   }
   return <section class="group-inspector" aria-label="Group by settings">
-    <h2 class="operator-label"><OperatorIcon operation="table.group-by" />Group by</h2>
+    <OperatorInspectorHeader title="Group by" cancel={props.cancel} applyLabel="Apply grouping" disabled={!preview().table} apply={() => {
+      const command = preview().command;
+      if (!command) return;
+      try { props.save(command); setMessage('Grouping saved.'); }
+      catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save grouping.'); }
+    }} />
+    {props.inputPicker}
     <label>Group key name <input value={keyLabel()} onInput={event => setKeyLabel(event.currentTarget.value)} /></label>
     <fieldset><legend>Grouping columns</legend><For each={props.input.columns}>{column =>
       <label><input type="checkbox" checked={keys().includes(column.id)} onChange={event =>
@@ -66,12 +74,5 @@ export default function GroupInspector(props: {
     <button onClick={() => setAggregates(current => [...current, { id: crypto.randomUUID() as ColumnId, label: '', operation: 'count' }])}>Add aggregation</button>
     <p role="status" aria-label="Inspector grouping preview">{previewText()}</p>
     <p aria-live="polite">{message()}</p>
-    <button data-action="apply" disabled={!preview().table} onClick={() => {
-      const command = preview().command;
-      if (!command) return;
-      try { props.save(command); setMessage('Grouping saved.'); }
-      catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Unable to save grouping.'); }
-    }}>Apply grouping</button>
-    <Show when={props.cancel}><button data-action="cancel" onClick={() => props.cancel?.()}>Cancel</button></Show>
   </section>;
 }

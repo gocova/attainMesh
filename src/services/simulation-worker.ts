@@ -1,7 +1,7 @@
 import { executeUnified, type UnifiedValue } from '../core/unified.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import type { NodeId } from '../model/project.ts';
-import { planProjectExecution } from '../model/table-graph.ts';
+import { planProjectExecution, tableExecutionSources } from '../model/table-graph.ts';
 import { executionVersion, simulationLimits, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
 
 function preview(node: NodeId, output: UnifiedValue, worldIndex: number): ReplayValue {
@@ -39,9 +39,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       const compiled = planProjectExecution(manifest.snapshot, {
         seed: manifest.seed, worlds: { id: 'simulation-worlds', keys: worlds },
       }, replay?.target);
-      const sources = new Map<string, UnifiedValue>([[compiled.sourceId, { kind: 'table', table: compiled.sourceTable }]]);
-      for (const related of compiled.related) sources.set(related.sourceId, { kind: 'table', table: related.sourceTable });
-      const result = executeUnified(compiled.plan, sources, simulationLimits, cache);
+      const result = executeUnified(compiled.plan, tableExecutionSources(compiled), simulationLimits, cache);
       const failure = result.diagnostics.find(item => item.severity === 'error');
       if (failure) throw new Error(failure.message);
       if (replay) {

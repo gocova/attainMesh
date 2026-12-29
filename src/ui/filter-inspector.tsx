@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { InputTable } from '../model/project.ts';
 import { applyTableCommand, parseTypedValue, type TableCommand } from '../model/table.ts';
-import { OperatorIcon } from './operator-icons.tsx';
+import type { JSX } from '@solidjs/web';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 type FilterCommand = Extract<TableCommand, { kind: 'filter' }>;
 
@@ -12,6 +13,7 @@ export default function FilterInspector(props: {
   save: (command: FilterCommand) => InputTable | void;
   cancel?: () => void;
   handoff?: (output?: InputTable) => void;
+  inputPicker?: JSX.Element;
 }) {
   const initialValue = () => String(props.command.value ?? '');
   const [columnId, setColumnId] = createSignal(() => props.command.column);
@@ -66,9 +68,11 @@ export default function FilterInspector(props: {
   }
 
   return <section class="group-inspector filter-inspector" aria-labelledby="filter-settings">
-    <h2 id="filter-settings" class="operator-label"><OperatorIcon operation="table.filter" />Filter settings</h2>
-    <dl><dt>Input</dt><dd>{props.inputLabel}</dd></dl>
     <form onSubmit={apply} onInput={() => setError('')} onKeyDown={event => { if (event.key === 'Escape') cancel(); }}>
+      <OperatorInspectorHeader title="Filter settings" titleId="filter-settings" cancel={cancel}
+        submit applyLabel="Apply filter" disabled={!preview().command} />
+      {props.inputPicker}
+      <Show when={!props.inputPicker}><dl><dt>Input</dt><dd>{props.inputLabel}</dd></dl></Show>
       <label>Column <select value={columnId()} onChange={event => {
         setColumnId(event.currentTarget.value);
         setOperator('eq');
@@ -99,10 +103,6 @@ export default function FilterInspector(props: {
         ? `${preview().matches} of ${props.input.rows.length} ${props.cancel ? 'input' : 'original input'} rows match.`
         : preview().error}</p>
       <Show when={error()}><p role="alert">{error()}</p></Show>
-      <div class="filter-inspector-actions">
-        <button data-action="apply" type="submit" disabled={!preview().command}>Apply filter</button>
-        <button data-action="cancel" type="button" onClick={cancel}>Cancel</button>
-      </div>
     </form>
   </section>;
 }

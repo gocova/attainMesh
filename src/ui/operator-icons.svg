@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="table.resize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4H4v16h16V10M4 10h9M10 10v10m4-10 6-6m-5 0h5v5" /></symbol>
+  <symbol id="table.join" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H3v14h7m4-14h7v14h-7M3 10h5m8 0h5M8 14h8m-3-3 3 3-3 3" /></symbol>
   <symbol id="new-table" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20H4V4h16v9M4 9h16M10 9v11M4 14h9m5 0v8m-4-4h8" /></symbol>
   <symbol id="import-csv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m-4-4 4 4 4-4M4 14v6h16v-6" /></symbol>
   <symbol id="export-csv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14V3m-4 4 4-4 4 4M4 14v6h16v-6" /></symbol>

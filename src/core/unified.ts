@@ -1,9 +1,10 @@
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Cell, Column, ColumnId, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
 import { applyTableCommand, describeTableCommand, divisionWarnings, sameColumn, type TableCommand } from '../model/table.ts';
+import { joinColumns, joinTables } from '../model/table-join.ts';
 import { allocateColumnBuffers, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' }
+export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | { readonly kind: 'table'; readonly table: InputTable };
 export interface GeneratorScope { readonly seed: string; readonly worlds: Axis }
@@ -48,7 +49,7 @@ function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain || a.keyColumn !== b.keyColumn ||
       a.columns.length !== b.columns.length || !a.columns.every((column, index) => sameColumn(column, b.columns[index]))) return false;
   if (a.dynamicRows) {
-    if (a.rowSetKind === 'grouped') return new Set(b.rows).size === b.rows.length;
+    if (a.rowSetKind === 'grouped' || a.rowSetKind === 'joined') return new Set(b.rows).size === b.rows.length;
     const indexes = new Map(a.rows.map((row, index) => [row, index]));
     let last = -1;
     for (const row of b.rows) { const next = indexes.get(row); if (next === undefined || next <= last) return false; last = next; }
@@ -86,6 +87,29 @@ const tableCommand: UnifiedOperator = {
   execute(node, inputs) {
     const input = inputs[0]; if (input?.kind !== 'table') throw new Error('Expected a table input.');
     return { kind: 'table', table: applyTableCommand(input.table, node.params!.command!) };
+  },
+};
+const tableJoin: UnifiedOperator = {
+  infer(node, inputs) {
+    const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params?.command;
+    if (!left || !right || command?.kind !== 'join') return;
+    return {
+      ...left, columns: [...left.columns, ...joinColumns(left.columns, right.columns, command).map(item => item.column)],
+      keyColumn: undefined, dynamicRows: true, rowSetKind: 'joined',
+    };
+  },
+  validate(node, inputs) {
+    try {
+      if (node.inputs.length !== 2 || !tableJoin.infer(node, inputs)) throw new Error('Join requires two tables and match rules.');
+      return [];
+    } catch (cause) {
+      return [error(node, 'invalid-table-join', cause instanceof Error ? cause.message : 'Invalid join.')];
+    }
+  },
+  execute(node, inputs) {
+    const [left, right] = inputs, command = node.params?.command;
+    if (left?.kind !== 'table' || right?.kind !== 'table' || command?.kind !== 'join') throw new Error('Expected two tables and match rules.');
+    return { kind: 'table', table: joinTables(left.table, right.table, command).table };
   },
 };
 const projection: UnifiedOperator = {
@@ -425,7 +449,8 @@ function numericAdapter(name: string): UnifiedOperator {
 export const unifiedOperators: ReadonlyMap<string, UnifiedOperator> = new Map([
   ...[...numericOperators.keys()].map(name => [name, numericAdapter(name)] as const),
   ['constant', constant], ['table.source', tableSource], ['table.column', projection], ['generator.draw', generatorDraw], ['allocate', allocation], ['group.sum', allocation], ['allocate.table', tableAllocation], ['group.sum.table', tableAllocation], ['lookup', lookup], ['table.lookup', tableLookup], ['table.view', tableView], ['publish', publication], ['consume', publication],
-  ...(['range', 'edit-cells', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
+  ['table.join', tableJoin],
+  ...(['range', 'resize', 'edit-cells', 'add-row', 'remove-row', 'select', 'filter', 'group-by', 'add-column', 'calculate-column', 'rename-column', 'remove-column', 'change-type'] as const).map(kind => [`table.${kind}`, tableCommand] as const),
 ]);
 export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap<string, UnifiedOperator> = unifiedOperators): UnifiedPlan {
   const diagnostics: CoreDiagnostic[] = [], byId = new Map<NodeId, UnifiedNode>(), ordered: UnifiedNode[] = [];

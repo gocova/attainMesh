@@ -87,7 +87,8 @@ export default function TableWorkspace(props: Props) {
     return ancestry.reverse();
   });
 
-  const label = (operation: string) => operation === 'source' ? 'Source' : operation === 'edit-cells' ? 'Edit cells' : `Edit: ${operation}`;
+  const label = (operation: string) => operation === 'source' ? 'Source' : operation === 'edit-cells' ? 'Edit cells'
+    : operation === 'resize' || operation === 'join' ? operatorDetails(`table.${operation}`)!.label : `Edit: ${operation}`;
   const columnLabel = (revision: string | undefined, column: ColumnId) => graph()?.revisions.find(item => item.id === revision)?.table.columns.find(item => item.id === column)?.label ?? column;
   const select = (revision: string) => {
     if (props.activeTable) props.selectRevision(props.activeTable, revision);
@@ -248,9 +249,14 @@ export default function TableWorkspace(props: Props) {
                         const curve = Math.min(from.y, to.y) - 30;
                         return `M ${from.x + 180} ${from.y + 45} C ${from.x + 190} ${curve}, ${to.x - 10} ${curve}, ${to.x} ${to.y + 45}`;
                       };
-                      return <Show when={node.input}>{input =>
-                        <path d={edge(input())} fill="none" stroke="#126d72" stroke-width="2" />
-                      }</Show>;
+                      return <>
+                        <Show when={node.input}>{input =>
+                          <path d={edge(input())} fill="none" stroke="#126d72" stroke-width="2" />
+                        }</Show>
+                        <Show when={node.inputB && node.inputB !== node.input && lineageLayout().placements.has(node.inputB) && node.inputB}>{input =>
+                          <path d={edge(input())} fill="none" stroke="#126d72" stroke-width="2" stroke-dasharray="4 3" />
+                        }</Show>
+                      </>;
                     }}</For>
                   </svg>
                   <For each={tableNodes()}>{node => {
@@ -262,7 +268,10 @@ export default function TableWorkspace(props: Props) {
                       aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
                       onClick={event => clickNode(event, () => props.selectRevision(node.tableId, node.output))}>
                       <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{label(node.operation)} revision {placement().column + 1}</strong>
-                      <small>{node.input ? `Input: revision ${parent()!.column + 1}` : 'Table source'}</small>
+                      <small>{node.input ? `${node.inputB ? 'Table A' : 'Input'}: revision ${parent()!.column + 1}` : 'Table source'}</small>
+                      <Show when={node.inputB ? lineageLayout().placements.get(node.inputB) : undefined}>{right =>
+                        <small>Table B: {right().label} · Revision {right().column + 1}</small>
+                      }</Show>
                       <small class="lineage-table-name" title={placement().label}>{placement().label}</small>
                       {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
                       {node.command?.kind === 'edit-cells' && <small>{node.command.edits.length} cell {node.command.edits.length === 1 ? 'edit' : 'edits'}</small>}

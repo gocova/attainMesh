@@ -18,6 +18,9 @@ test('group toolbar selects a draft and the inspector commits and revises its no
   await group.getByRole('button', { name: 'Apply grouping' }).click();
   await expect(graph.getByRole('button', { name: /Edit: group-by/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(group.getByLabel('Source ID')).toBeChecked();
+  await group.getByLabel('Aggregation name 1').fill('Discarded');
+  await group.locator('header').getByRole('button', { name: 'Cancel' }).click();
+  await expect(group.getByLabel('Aggregation name 1')).toHaveValue('Count');
   await group.getByLabel('Aggregation name 1').fill('');
   await group.getByLabel('Aggregation name 1').pressSequentially('People');
   await group.getByRole('button', { name: 'Apply grouping' }).click();

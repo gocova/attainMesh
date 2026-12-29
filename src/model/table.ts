@@ -103,7 +103,12 @@ export function exportCsv(table: InputTable): string {
 }
 export type CellEdit = { readonly rowId: RowKey; readonly columnId: ColumnId; readonly value: string | null };
 
+export type ResizeCommand = { kind: 'resize'; rows: number; columns: number; id: string };
+export type JoinRule = { readonly left: ColumnId; readonly right: ColumnId };
+export type JoinCommand = { kind: 'join'; rules: readonly JoinRule[]; columns: readonly ColumnId[] };
+
 export type TableCommand =
+  | ResizeCommand | JoinCommand
   | { kind: 'edit-cells'; edits: readonly CellEdit[] }
   | { kind: 'range'; row: number; column: number; values: readonly (readonly (string | null)[])[] }
   | { kind: 'add-row'; key?: string; rowId: RowKey; values?: Readonly<Partial<Record<ColumnId, string | null>>> }
@@ -122,6 +127,51 @@ interface TableStructure {
   readonly keyColumn?: ColumnId;
   readonly rows: readonly RowKey[];
   readonly grain?: 'group';
+}
+
+export function availableName(used: Set<string>, base: string): string {
+  let name = base;
+  for (let suffix = 2; used.has(name); suffix++) name = `${base} (${suffix})`;
+  used.add(name);
+  return name;
+}
+
+export function checkTableSize(rows: number, columns: number) {
+  if (rows * columns > 1_000_000) throw new Error('The result would exceed 1,000,000 cells.');
+}
+
+export function validateResizeSize(command: ResizeCommand) {
+  if (!Number.isSafeInteger(command.rows) || command.rows < 0 ||
+      !Number.isSafeInteger(command.columns) || command.columns < 1) {
+    throw new Error('Enter zero or more rows and at least one column, using whole numbers.');
+  }
+  if (typeof command.id !== 'string' || !command.id.trim()) throw new Error('Resize requires an identity.');
+  checkTableSize(Math.max(1, command.rows), command.columns);
+}
+
+function describeResize<T extends TableStructure>(input: T, command: ResizeCommand): T {
+  validateResizeSize(command);
+  if (input.rows.length === command.rows && input.columns.length === command.columns) return input;
+  const keptColumns = input.columns.slice(0, command.columns);
+  const columnIds = new Set(keptColumns.map(col => col.id));
+  const columnNames = new Set(keptColumns.map(col => col.label));
+  const columns = keptColumns.map(col => {
+    const { calculation, ...materialized } = col;
+    return calculation && (!columnIds.has(calculation.left) || !columnIds.has(calculation.right)) ? materialized : col;
+  });
+  for (let index = columns.length; index < command.columns; index++) {
+    columns.push({
+      id: availableName(columnIds, `${command.id}:column:${index + 1}`) as ColumnId,
+      label: availableName(columnNames, `Column ${index + 1}`), type: 'text',
+    });
+  }
+  const rows = input.rows.slice(0, command.rows);
+  const rowIds = new Set(rows);
+  for (let index = rows.length; index < command.rows; index++) {
+    rows.push(availableName(rowIds, `${command.id}:row:${index + 1}`) as RowKey);
+  }
+  const keyColumn = keptColumns.some(col => col.id === input.keyColumn) ? input.keyColumn : undefined;
+  return { ...input, columns, rows, keyColumn };
 }
 
 export function sameColumn(a: Column, b: Column): boolean {
@@ -187,6 +237,8 @@ function calculateRows(rows: InputTable['rows'], columns: readonly Column[]): In
 
 /** Validate references and derive row and column metadata without touching values. */
 export function describeTableCommand<T extends TableStructure>(input: T, command: TableCommand): T {
+  if (command.kind === 'resize') return describeResize(input, command);
+  if (command.kind === 'join') throw new Error('Join requires two table inputs.');
   let { columns, rows } = input;
   if (input.grain === 'group' && ['range', 'edit-cells', 'add-row', 'remove-row'].includes(command.kind)) throw new Error('Grouped views are read-only.');
   if (command.kind === 'range') {
@@ -304,7 +356,26 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
 
 export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
   const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn, grain: table.grain };
-  const { columns, rows: rowIds } = describeTableCommand(input, command);
+  const output = describeTableCommand(input, command);
+  const { columns, rows: rowIds, keyColumn } = output;
+  if (command.kind === 'resize') {
+    if (output === input) return table;
+    const retained = table.rows.slice(0, command.rows);
+    const keys = new Set(keyColumn === undefined ? [] : retained.map(row => String(row.cells[keyColumn])));
+    const addedColumns = new Set(columns.slice(table.columns.length).map(col => col.id));
+    const rows = rowIds.map((key, index) => {
+      const row = retained[index];
+      if (row && columns.length === table.columns.length) return row;
+      const cells = Object.fromEntries(columns
+        .filter(col => !row || addedColumns.has(col.id) || Object.hasOwn(row.cells, col.id))
+        .map(col => [col.id, row?.cells[col.id] ?? null]));
+      if (!row && keyColumn !== undefined) cells[keyColumn] = availableName(keys, `Row ${index + 1}`);
+      return { key, cells };
+    });
+    const resized = { ...table, columns, rows, keyColumn };
+    validate(resized);
+    return resized;
+  }
   let rows = table.rows;
   switch (command.kind) {
     case 'range':
