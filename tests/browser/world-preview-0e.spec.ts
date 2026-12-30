@@ -2,16 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
 import type { ReplayValue, TablePreviewPage, TablePreviewPageRequest, WorkerRequest } from '../../src/services/simulation';
 
-type Probe = { pages: TablePreviewPage[]; requests: { worker: number; hasManifest: boolean }[]; held: (() => void)[]; holdPage?: number; aborted: number[]; batch: readonly ReplayValue[] };
+type Probe = { pages: TablePreviewPage[]; requests: { worker: number; hasManifest: boolean }[]; held: (() => void)[]; holdPage?: number; batch: readonly ReplayValue[] };
 async function observeWorker(page: Page) {
   await page.addInitScript(() => {
-    const probe: Probe = { pages: [], requests: [], held: [], aborted: [], batch: [] };
+    const probe: Probe = { pages: [], requests: [], held: [], batch: [] };
     Object.assign(window, { tablePreviewProbe: probe });
     const BrowserWorker = window.Worker;
     let nextWorker = 0;
     window.Worker = class extends BrowserWorker {
       readonly id = ++nextWorker;
-      world?: number;
       postMessage(request: WorkerRequest | TablePreviewPageRequest) {
         if (request.kind === 'run') {
           const receive = this.onmessage;
@@ -22,7 +21,6 @@ async function observeWorker(page: Page) {
         }
         if (request.kind === 'table-preview') {
           probe.requests.push({ worker: this.id, hasManifest: !!request.manifest });
-          this.world = request.context.world;
           const receive = this.onmessage;
           this.onmessage = event => {
             if (event.data.kind === 'table-preview') {
@@ -36,10 +34,6 @@ async function observeWorker(page: Page) {
           };
         }
         super.postMessage(request);
-      }
-      terminate() {
-        if (this.world !== undefined) probe.aborted.push(this.world);
-        super.terminate();
       }
     };
   });
@@ -151,9 +145,10 @@ test('draft and completed pages preserve full-table rows, identity, and validity
   await expect(cell(grid(page), 0, 4)).toHaveText('E204');
   await expect(preview(page).getByRole('button', { name: 'Next page' })).toBeDisabled();
   const requests = await page.evaluate(() =>
-    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.requests.slice(-3));
+    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.requests);
   expect(requests).toEqual([
     { worker: requests[0].worker, hasManifest: true },
+    { worker: requests[0].worker, hasManifest: false },
     { worker: requests[0].worker, hasManifest: false },
     { worker: requests[0].worker, hasManifest: false },
   ]);
@@ -190,6 +185,9 @@ test('draft and completed pages preserve full-table rows, identity, and validity
   await expect(world(page)).toHaveValue('3');
   await graph(page).getByRole('button', { name: /Draw revision/ }).click();
   await expect(grid(page).getByRole('columnheader', { name: 'Draw', exact: true })).toBeVisible();
+  const previousGrid = await grid(page).elementHandle();
+  const beforeSwitch = await page.evaluate(() =>
+    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.requests.at(-1)!);
 
   await world(page).fill('2');
   await expect(preview(page).getByRole('status')).toHaveText('Loading world preview…');
@@ -201,13 +199,15 @@ test('draft and completed pages preserve full-table rows, identity, and validity
   await expect(preview(page).getByRole('status')).toContainText('World 1');
   await preview(page).getByRole('button', { name: 'Next page' }).click();
   await expect(preview(page).getByRole('status')).toContainText('Rows 101–200');
-  await page.evaluate(() => {
+  const navigated = await page.evaluate(() => {
     const probe = (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe;
-    if (!probe.aborted.includes(1)) throw new Error('Obsolete preview worker was not terminated.');
     probe.held.forEach(deliver => deliver());
+    return probe.requests.at(-1)!;
   });
+  expect(navigated).toEqual({ worker: beforeSwitch.worker, hasManifest: false });
   await expect(preview(page).getByRole('status')).toContainText('World 1 of 3 · Rows 101–200');
   await expect(cell(grid(page), 0, 0)).toHaveText('E100');
+  expect(await grid(page).evaluate((element, previous) => element === previous, previousGrid)).toBe(true);
 });
 
 test('a variable edit switches to the draft and the captured table still replays', async ({ page }) => {
@@ -271,6 +271,36 @@ test('sorted generated-table benchmark measures picker to rendered world', async
   await expect(preview(page).getByRole('status')).toHaveText('World 37 of 10000 · Rows 1–40 of 40');
   expect((await latest(page)).table.rows).toEqual(expected);
   console.log(JSON.stringify({ metric, pickerToRenderedMs: Math.round(pickerMs) }));
+});
+
+test('a tiled run preserves sorted summaries and replay across batch sizes', async ({ page }) => {
+  await setup(page, 601);
+  await generate(page);
+  await page.getByRole('button', { name: 'Add sort rows', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Table operator settings' });
+  await inspector.getByLabel('Sort key 1').selectOption({ label: 'Employee' });
+  await inspector.getByLabel('Direction 1').selectOption('descending');
+  await inspector.getByRole('button', { name: 'Apply' }).click();
+  await run(page, 37, 36);
+  const metric = await page.getByText(/^37 worlds ·/).textContent();
+  const peak = Number(/peak column buffers (\d+) bytes/.exec(metric ?? '')?.[1]);
+  expect(peak).toBeGreaterThan(0);
+  expect(peak).toBeLessThan(601 * 36 * 9);
+  const summaries = () => page.evaluate(() =>
+    (window as unknown as { tablePreviewProbe: Probe }).tablePreviewProbe.batch);
+  const tiled = await summaries();
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await open(page);
+  await world(page).fill('37');
+  await expect(preview(page).getByRole('status')).toHaveText('World 37 of 37 · Rows 1–100 of 601');
+  const expected = await latest(page);
+  const draw = expected.table.columns.find(column => column.label === 'Draw')!.id;
+  expect(tiled.find(item => item.node === expected.context.target)?.values).toEqual(expected.table.rows.map(row => row.cells[draw]));
+  await run(page, 37, 32);
+  expect(await summaries()).toEqual(tiled);
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await expect(preview(page).getByRole('status')).toHaveText('World 37 of 37 · Rows 1–100 of 601');
+  expect(await latest(page)).toEqual(expected);
 });
 
 test('an empty draft preview reports no rows and recovers from an invalid world', async ({ page }) => {

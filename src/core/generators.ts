@@ -210,6 +210,25 @@ function normal(next: Next): number {
   return Math.sqrt(-2 * Math.log(next())) * Math.cos(2 * Math.PI * next());
 }
 
+/** For validated distributions, prove a skipped row cannot fail during sampling. */
+export function guaranteesFiniteDraw(distribution: Distribution): boolean {
+  switch (distribution.kind) {
+    case 'fixed': return true;
+    case 'uniform': {
+      const { lower, upper } = distribution.parameters;
+      return Number.isFinite(lower + (upper - lower));
+    }
+    case 'gaussian': {
+      const { center, sd } = distribution.parameters;
+      // The minimum lattice uniform is 2^-53, so the Box–Muller magnitude is below 9.
+      return Number.isFinite(Math.abs(center) + 9 * sd);
+    }
+    case 'lognormal': return distribution.parameters.sd === 0;
+    case 'router': return branches.every(branch => guaranteesFiniteDraw(distribution.branches[branch]));
+    case 'beta': return false; // Rejection can exhaust the sampler's attempt limit.
+  }
+}
+
 // Marsaglia and Tsang's gamma sampler, with the shape<1 transformation.
 // Log samples preserve the ratio even when both gamma variates underflow.
 function logGammaSample(shape: number, next: Next): number {

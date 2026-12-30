@@ -124,7 +124,7 @@ export function workerTask<Request extends WorkerRequest>(request: Request, sign
   });
 }
 
-/** One worker and one evaluated world for the lifetime of a preview selection. */
+/** Keep one worker per captured snapshot and replace obsolete selections by request ID. */
 export function createTablePreviewSession(manifest: SimulationManifest) {
   let worker: Worker | undefined;
   let sentManifest = false;
@@ -168,7 +168,7 @@ export function createTablePreviewSession(manifest: SimulationManifest) {
             reject(new Error(event.data.message));
           }
         };
-        // Worker messages are ordered, so subsequent requests can reference the first world immediately.
+        // Worker messages are ordered, so subsequent requests can reference the snapshot immediately.
         const request: TablePreviewRequest | TablePreviewPageRequest = sentManifest
           ? { kind: 'table-preview', context, requestId }
           : { kind: 'table-preview', manifest, context, requestId };

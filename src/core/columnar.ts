@@ -67,6 +67,7 @@ const error = (node: DagNode, code: string, message: string): CoreDiagnostic => 
 const hasErrors = (diagnostics: readonly CoreDiagnostic[]) => diagnostics.some(entry => entry.severity === 'error');
 
 function sameAxis(a?: Axis, b?: Axis): boolean {
+  if (a === b) return true;
   if (!a || !b) return a === b;
   return a.id === b.id && a.keys.length === b.keys.length && a.keys.every((key, index) => key === b.keys[index]);
 }

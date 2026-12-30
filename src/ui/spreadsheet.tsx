@@ -3,7 +3,7 @@ import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
-import { parseClipboardRange, parseTypedValue, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
+import { parseClipboardRange, parseTypedValue, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
 
@@ -12,6 +12,7 @@ import type { CellBatchControls } from './table.tsx';
 await defineCustomElements();
 
 type Grid = HTMLElementTagNameMap['revo-grid'];
+const previewRowVersion = Symbol('preview row version');
 
 function gridOperatorIcon(h: HyperFunc<VNode>, operation: string) {
   return h('svg', { class: 'operator-icon', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false',
@@ -21,6 +22,7 @@ type Props = {
   table: InputTable; revision: string; rows: readonly RowKey[];
   fixedColumns?: boolean;
   readOnly?: boolean;
+  viewHidden?: boolean;
   rowOffset?: number;
   sort?: { column: ColumnId; direction: 'ascending' | 'descending' };
   sortColumn?: (column: ColumnId) => void;
@@ -82,6 +84,9 @@ function cellEditor(multiline: boolean): EditorCtrCallable {
 
 export default function Spreadsheet(props: Props) {
   const grid: Grid = document.createElement('revo-grid');
+  const preview = () => props.fixedColumns && props.readOnly;
+  const [renderedTable, setRenderedTable] = createSignal<InputTable>();
+  const viewHidden = () => props.viewHidden || (preview() && renderedTable() !== props.table);
   const columns = createMemo(() => visibleColumns(props.table));
   const [selectedRows, setSelectedRows] = createSignal<ReadonlySet<RowKey>>(new Set());
   const [selectMultiple, setSelectMultiple] = createSignal(false);
@@ -342,7 +347,16 @@ export default function Spreadsheet(props: Props) {
   grid.addEventListener('beforekeydown', keyboard as EventListener);
   for (const event of ['beforerangeedit', 'beforecut', 'clearregion', 'beforeautofill']) grid.addEventListener(event, e => e.preventDefault());
   grid.addEventListener('focus', () => { if (!props.rows.length || !columns().length) return; const start = { x: 0, y: 0 }; void grid.setCellsFocus(start, start); void grid.scrollToRow(0); void grid.scrollToColumnIndex(0); });
+  grid.addEventListener('afterrender', () => {
+    if (!preview() || renderedTable() === props.table) return;
+    const cells = grid.querySelectorAll('.rgCol [data-rgcol][data-rgrow]');
+    if ((cells.length || !props.rows.length || !columns().length) &&
+        Array.from(cells).every(cell => cell.getAttribute('data-preview-version') === String(version))) {
+      setRenderedTable(props.table);
+    }
+  });
   let batchActive = false;
+  let fixedHeaders: ReturnType<typeof visibleColumns> | undefined;
   createEffect(() => ({ table: props.table, columns: columns(), revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters,
     active: !!props.batch?.current, staged: staged(), invalid: invalid() }), state => {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows || batchActive !== state.active);
@@ -358,14 +372,17 @@ export default function Spreadsheet(props: Props) {
     }
     previousRevision = state.revision;
     previousRows = state.rows;
-    grid.columns = state.columns.map((column, index) => {
+    const isPreview = preview();
+    if (isPreview && grid.getAttribute('aria-label') !== state.table.label) grid.setAttribute('aria-label', state.table.label);
+    if (!isPreview || !fixedHeaders || fixedHeaders.length !== state.columns.length ||
+        !fixedHeaders.every((column, index) => sameColumn(column, state.columns[index]))) grid.columns = state.columns.map((column, index) => {
       const conditions = state.filters.filter(filter => filter.column === column.id)
         .map(filter => `${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`);
       const description = conditions.length ? conditions.map(condition => `Filter ${condition}`).join('; ') : undefined;
       return {
         prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: props.readOnly || state.table.grain === 'group' || !!column.calculation || !!column.worldVarying, editor: column.type === 'text' ? 'multiline' : 'typed',
         columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
-        cellProperties: ({ rowIndex }) => {
+        cellProperties: isPreview ? ({ model }) => ({ 'data-preview-version': Reflect.get(model, previewRowVersion) }) : ({ rowIndex }) => {
           const row = state.rows[rowIndex];
           const invalid = state.invalid.has(JSON.stringify([row, column.id]));
           return { 'aria-invalid': invalid ? 'true' : undefined, class: {
@@ -391,12 +408,14 @@ export default function Spreadsheet(props: Props) {
         ]),
       };
     });
+    fixedHeaders = isPreview ? state.columns : undefined;
     const byId = new Map(state.table.rows.map(row => [row.key, row]));
     displayedRows = state.rows;
     grid.source = state.rows.map(id => {
       const row = byId.get(id);
       const hidden = row?.generatedCells?.map(column => [column, null]) ?? [];
-      return { ...row?.cells, ...Object.fromEntries(hidden), ...Object.fromEntries(state.staged.get(id) ?? []) };
+      return { ...row?.cells, ...Object.fromEntries(hidden), ...Object.fromEntries(state.staged.get(id) ?? []),
+        ...(isPreview && { [previewRowVersion]: version }) };
     });
     if (target) {
       const y = state.rows.indexOf(target.row), x = state.columns.findIndex(column => column.id === target.column);
@@ -427,6 +446,7 @@ export default function Spreadsheet(props: Props) {
       </Show>
       {props.tableActions}
     </div>
-    <div class="spreadsheet-grid" ref={host => host.append(grid)} />
+    <div class="spreadsheet-grid" aria-hidden={viewHidden() ? 'true' : undefined} inert={viewHidden()}
+      style={{ visibility: viewHidden() ? 'hidden' : undefined }} ref={host => host.append(grid)} />
   </>;
 }

@@ -42,6 +42,7 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
     };
   });
   const [state, setState] = createSignal<{ selection: ReturnType<typeof selection>; value?: TablePreviewPage; error?: string }>();
+  const [lastPage, setLastPage] = createSignal<TablePreviewPage>();
   const active = () => state()?.selection === selection() ? state() : undefined;
   const pageScope = (current: ReturnType<typeof selection>) => JSON.stringify([
     current.draft.project.id, current.manifest?.jobId ?? current.draft.revision, current.count,
@@ -49,7 +50,7 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
   ]);
   const [pageTotal, setPageTotal] = createSignal<{ scope: string; rows: number }>();
   const total = () => pageTotal()?.scope === pageScope(selection()) ? pageTotal()?.rows : undefined;
-  let session: { scope: string; draft?: Draft; worker: ReturnType<typeof createTablePreviewSession> } | undefined;
+  let session: { manifest: SimulationManifest; completed?: SimulationManifest; draft?: Draft; worker: ReturnType<typeof createTablePreviewSession> } | undefined;
   const closeSession = () => {
     session?.worker.close();
     session = undefined;
@@ -58,16 +59,17 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
   createEffect(selection, current => {
     const scope = pageScope(current);
     const draft = current.manifest ? undefined : current.draft;
-    if (session && (session.scope !== scope || session.draft !== draft)) closeSession();
+    const { context } = current;
+    if (session && (session.completed !== current.manifest || session.draft !== draft || session.manifest.count !== current.count ||
+        !session.manifest.snapshot.tableTargets.some(item => item.table === context.table && item.revision === context.revision && item.node === context.target))) closeSession();
     void (async () => {
       try {
-        const { context } = current;
         if (!Number.isInteger(context.world) || context.world < 0 || context.world >= current.count) {
           throw new Error(`Enter a world number from 1 to ${current.count}.`);
         }
         if (!session) {
           const manifest = current.manifest ?? makeTablePreviewManifest(current.draft, context.table, context.revision, current.count);
-          session = { scope, draft, worker: createTablePreviewSession(manifest) };
+          session = { manifest, completed: current.manifest, draft, worker: createTablePreviewSession(manifest) };
         }
         const activeSession = session;
         const value = await activeSession.worker.page(context);
@@ -76,6 +78,7 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
         if (received.table !== context.table || received.revision !== context.revision || received.target !== context.target ||
             received.world !== context.world || received.page !== context.page) throw new Error('The preview reply did not match the selected world.');
         setPageTotal({ scope, rows: value.totalRows });
+        setLastPage(value);
         setState({ selection: current, value });
       } catch (cause) {
         if ((cause as Error).name !== 'AbortError' && current === selection()) setState({ selection: current, error: (cause as Error).message });
@@ -83,7 +86,7 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
     })();
   });
   const offset = () => selection().context.page * tablePreviewLimits.rows;
-  const shownRows = createMemo(() => active()?.value?.table.rows.map(row => row.key) ?? []);
+  const shownRows = createMemo(() => lastPage()?.table.rows.map(row => row.key) ?? []);
   const jump = (index: number) => setPage({ revision: target().revision, index });
   return <section class="table-editor editable-table" aria-label="World table preview">
     <div class="table-actions">
@@ -104,13 +107,16 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
     </Show>
     <Show when={active()?.error}><p role="alert">{active()!.error}</p></Show>
     <Show when={!active()}><p role="status">Loading world preview…</p></Show>
-    <Show when={active()?.value}>{result => <>
+    <Show when={active()?.value}>{result =>
       <p role="status">World {result().context.world + 1} of {count()} · {result().totalRows
         ? `Rows ${offset() + 1}–${offset() + result().table.rows.length} of ${result().totalRows}` : 'No rows'}</p>
-      <Spreadsheet table={result().table} revision={JSON.stringify(result().context)} rows={shownRows()} rowOffset={offset()}
+    }</Show>
+    <Show when={lastPage()}>{result =>
+      <Spreadsheet table={result().table} revision={JSON.stringify(result().context)} rows={shownRows()}
+        rowOffset={result().context.page * tablePreviewLimits.rows} viewHidden={!active()?.value}
         readOnly fixedColumns sourceEditable={false} filters={[]} tableActions={null}
         before={() => picker} after={() => editButton} />
-    </>}</Show>
+    }</Show>
     <Show when={total() !== undefined || selection().context.page > 0}>
       <div class="table-actions">
         <button disabled={!selection().context.page} onClick={() => jump(selection().context.page - 1)}>Previous page</button>

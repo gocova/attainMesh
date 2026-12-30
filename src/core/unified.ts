@@ -6,6 +6,7 @@ import { applyTableCommand, checkTableSize, describeTableCommand, divisionWarnin
 import { joinColumns, joinTables } from '../model/table-join.ts';
 import { appendKeyCandidate, concatColumns, concatTables } from '../model/table-concat.ts';
 import { allocateColumnBuffers, columnOffset, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
+import { BatchBuffers } from './batch-buffers.ts';
 
 export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly optionalKeyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly world?: Axis; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' | 'permutation' }
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
@@ -13,9 +14,9 @@ type TableValue = { readonly kind: 'table'; readonly table: InputTable; readonly
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | TableValue;
 export const outputColumns = (value: UnifiedValue): Iterable<ColumnView> =>
   value.kind === 'column' ? [value.column] : value.worldColumns?.values() ?? [];
-const runtimeSchema = (value: UnifiedValue): UnifiedSchema => value.kind === 'column'
+const runtimeSchema = (value: UnifiedValue, tables?: TableBatchCache): UnifiedSchema => value.kind === 'column'
   ? { kind: 'column', column: value.column.schema }
-  : { ...schemaForTable(value.table), world: value.worldColumns?.values().next().value?.schema.world };
+  : { ...tables?.schema(value.table) ?? schemaForTable(value.table), world: value.worldColumns?.values().next().value?.schema.world };
 export interface GeneratorScope { readonly seed: string; readonly worlds: Axis }
 interface GeneratorInput extends GeneratorScope { readonly resolved: ResolvedGenerator }
 export interface Relationship {
@@ -43,7 +44,41 @@ export interface TableRelationship {
 }
 export interface UnifiedNode { readonly id: NodeId; readonly operator: string; readonly inputs: readonly NodeId[]; readonly params?: { readonly source?: string; readonly schema?: ColumnSchema; readonly tableSchema?: TableSchema; readonly command?: TableCommand; readonly column?: ColumnId; readonly generator?: GeneratorInput; readonly generation?: GeneratorScope & { readonly variables: readonly ProjectVariable[] }; readonly relationship?: Relationship; readonly lookup?: Lookup; readonly tableLookup?: TableLookup; readonly tableRelationship?: TableRelationship; readonly publication?: NodeId; readonly publicationName?: string; readonly publicationScope?: string; readonly constant?: { readonly value: number; readonly unit: string } } }
 type IndexedLink = { readonly source: number; readonly target: number; readonly weight: number };
-export interface ExecutionCache { readonly relationships: Map<string, readonly IndexedLink[]> }
+export interface ExecutionCache { readonly relationships: Map<string, readonly IndexedLink[]>; readonly tables?: TableBatchCache }
+class TableBatchCache {
+  private readonly work = new WeakMap<UnifiedNode, { inputs: readonly InputTable[]; result: unknown }>();
+  private readonly schemas = new WeakMap<InputTable, TableSchema>();
+  private samplerSlots = 4096;
+
+  resolve<T>(node: UnifiedNode, inputs: readonly InputTable[], compute: () => T): T {
+    const previous = this.work.get(node);
+    // Each operator has one prepared table result per node and immutable input tuple.
+    if (previous && previous.inputs.length === inputs.length &&
+        inputs.every((input, index) => input === previous.inputs[index])) return previous.result as T;
+    const result = compute();
+    this.work.set(node, { inputs, result });
+    return result;
+  }
+
+  schema(table: InputTable): TableSchema {
+    let schema = this.schemas.get(table);
+    if (!schema) {
+      schema = schemaForTable(table);
+      this.schemas.set(table, schema);
+    }
+    return schema;
+  }
+
+  reserveSamplers(rows: number): boolean {
+    if (rows > this.samplerSlots) return false;
+    this.samplerSlots -= rows;
+    return true;
+  }
+}
+
+function tableWork<T>(cache: ExecutionCache | undefined, node: UnifiedNode, inputs: readonly InputTable[], compute: () => T): T {
+  return cache?.tables ? cache.tables.resolve(node, inputs, compute) : compute();
+}
 interface UnifiedOperator {
   infer(node: UnifiedNode, inputs: readonly UnifiedSchema[]): UnifiedSchema | undefined;
   validate(node: UnifiedNode, inputs: readonly UnifiedSchema[]): readonly CoreDiagnostic[];
@@ -58,8 +93,9 @@ function sameSchema(a: UnifiedSchema, b: UnifiedSchema): boolean {
   if (a.kind !== 'table' || b.kind !== 'table' || a.tableId !== b.tableId || a.grain !== b.grain ||
       (a.keyColumn !== b.keyColumn && !(a.optionalKeyColumn !== undefined && a.optionalKeyColumn === b.keyColumn)) ||
       a.columns.length !== b.columns.length || !a.columns.every((column, index) => sameColumn(column, b.columns[index]))) return false;
-  if (a.world?.id !== b.world?.id || a.world?.keys.length !== b.world?.keys.length ||
-      a.world?.keys.some((key, index) => key !== b.world?.keys[index])) return false;
+  if (a.world !== b.world && (a.world?.id !== b.world?.id || a.world?.keys.length !== b.world?.keys.length ||
+      a.world?.keys.some((key, index) => key !== b.world?.keys[index]))) return false;
+  if (a.rows === b.rows) return true;
   if (a.dynamicRows) {
     if (a.rowSetKind === 'permutation') { const rows = new Set(a.rows); return a.rows.length === b.rows.length && new Set(b.rows).size === b.rows.length && b.rows.every(row => rows.has(row)); }
     if (a.rowSetKind === 'grouped' || a.rowSetKind === 'joined') return new Set(b.rows).size === b.rows.length;
@@ -102,6 +138,11 @@ function retainWorldColumns(input: TableValue, table: InputTable, allocateRowInd
       worldColumns.set(id, column);
       continue;
     }
+    if (column.schema.world?.keys.length === 0) {
+      entity ??= { id: table.id, keys: table.rows.map(row => row.key) };
+      worldColumns.set(id, { ...column, schema: { ...column.schema, entity }, rows: undefined, ownership: 'inherited' });
+      continue;
+    }
     if (!positions) {
       const keys = table.rows.map(row => row.key);
       entity = { id: table.id, keys };
@@ -139,9 +180,10 @@ const tableCommand: UnifiedOperator = {
       return [error(node, 'invalid-table-command', cause instanceof Error ? cause.message : 'Invalid table command.')];
     }
   },
-  execute(node, inputs, _schema, _prepared, _cache, _allocate, allocateRowIndices = length => new Uint32Array(length)) {
+  execute(node, inputs, _schema, _prepared, cache, _allocate, allocateRowIndices = length => new Uint32Array(length)) {
     const input = inputs[0]; if (input?.kind !== 'table') throw new Error('Expected a table input.');
-    return retainWorldColumns(input, applyTableCommand(input.table, node.params!.command!), allocateRowIndices);
+    const table = tableWork(cache, node, [input.table], () => applyTableCommand(input.table, node.params!.command!));
+    return retainWorldColumns(input, table, allocateRowIndices);
   },
 };
 const generateColumn: UnifiedOperator = {
@@ -166,10 +208,16 @@ const generateColumn: UnifiedOperator = {
       return [error(node, 'invalid-generate-column', (cause as Error).message)];
     }
   },
-  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const input = inputs[0], recipe = node.params?.command, scope = node.params?.generation;
     if (input.kind !== 'table' || schema.kind !== 'table' || recipe?.kind !== 'generate-column' || !scope) throw new Error('Invalid generated column.');
-    const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
+    const { base, bindings, table, samplers } = tableWork(cache, node, [input.table], () => {
+      const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
+      const usesWorldColumn = bindings.some(binding => input.table.columns.some(column => column.id === binding.column && column.worldVarying));
+      const retainSamplers = !usesWorldColumn && cache?.tables?.reserveSamplers(input.table.rows.length);
+      return { base, bindings, table: { ...input.table, columns: schema.columns },
+        samplers: retainSamplers ? new Array<ReturnType<typeof compileDistribution> | undefined>(input.table.rows.length) : undefined };
+    });
     const rowCount = input.table.rows.length;
     const columnSchema: ColumnSchema = {
       type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
@@ -178,12 +226,12 @@ const generateColumn: UnifiedOperator = {
     const { values, validity } = allocate(columnSchema);
     const varies = bindings.some(binding => input.worldColumns?.has(binding.column));
     input.table.rows.forEach((row, index) => {
-      let sampler: ReturnType<typeof compileDistribution> | undefined;
+      let sampler = samplers?.[index];
       for (const [worldIndex, world] of scope.worlds.keys.entries()) {
         const offset = worldIndex * rowCount + index;
         try {
           if (!sampler || varies) {
-            const parameters = new Map<string, Cell>();
+            const parameters = bindings.length ? new Map<string, Cell>() : undefined;
             for (const binding of bindings) {
               const column = input.worldColumns?.get(binding.column);
               const from = column ? columnOffset(column, worldIndex, index) : 0;
@@ -191,10 +239,11 @@ const generateColumn: UnifiedOperator = {
               if (value == null || typeof value !== binding.type || (typeof value === 'number' && !Number.isFinite(value))) {
                 throw new Error(`Parameter ${binding.key} needs a present ${binding.type} value.`);
               }
-              parameters.set(binding.key, value);
+              parameters!.set(binding.key, value);
             }
-            sampler = compileDistribution(bindings.length ? withParameters(base, parameters) : base,
+            sampler = compileDistribution(parameters ? withParameters(base, parameters) : base,
               { seed: scope.seed, binding: node.id, stream: 'generate-column', source: row.key });
+            if (samplers) samplers[index] = sampler;
           }
           values[offset] = sampler(world, 0);
           validity[offset] = 1;
@@ -206,7 +255,7 @@ const generateColumn: UnifiedOperator = {
     });
     const worldColumns = new Map(input.worldColumns);
     worldColumns.set(recipe.id, { schema: columnSchema, values, validity, ownership: 'produced' });
-    return { kind: 'table', table: { ...input.table, columns: schema.columns }, worldColumns };
+    return { kind: 'table', table, worldColumns };
   },
 };
 
@@ -235,18 +284,21 @@ const tableJoin: UnifiedOperator = {
       return [error(node, 'invalid-table-join', cause instanceof Error ? cause.message : 'Invalid join.')];
     }
   },
-  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const [left, right] = inputs, command = node.params?.command;
     if (left?.kind !== 'table' || right?.kind !== 'table' || command?.kind !== 'join') throw new Error('Expected two tables and match rules.');
     if (schema.kind !== 'table') throw new Error('Expected a table schema.');
-    const { table, rowSources } = joinTables(left.table, right.table, command);
-    const { appended } = joinColumns(left.table, right.table, command);
+    const { table, rowSources, appended, entity } = tableWork(cache, node, [left.table, right.table], () => {
+      const joined = joinTables(left.table, right.table, command);
+      return { ...joined, appended: joinColumns(left.table, right.table, command).appended,
+        entity: { id: joined.table.id, keys: joined.table.rows.map(row => row.key) } };
+    });
     const sources = [...left.table.columns.map(column => ({ output: column.id, source: left.worldColumns?.get(column.id), side: 'left' as const })),
       ...appended.map(({ source, column }) => ({ output: column.id, source: right.worldColumns?.get(source), side: 'right' as const }))];
     const worldColumns = new Map<ColumnId, ColumnView>();
     for (const { output, source, side } of sources) {
       if (!source) continue;
-      const columnSchema = { ...source.schema, entity: { id: table.id, keys: table.rows.map(row => row.key) }, world: schema.world, nullable: source.schema.nullable || side === 'right' };
+      const columnSchema = { ...source.schema, entity, world: schema.world, nullable: source.schema.nullable || side === 'right' };
       const { values, validity } = allocate(columnSchema);
       for (let world = 0; world < (schema.world?.keys.length ?? 0); world++) {
         rowSources.forEach((row, index) => {
@@ -282,14 +334,16 @@ const tableConcat: UnifiedOperator = {
       return [];
     } catch (cause) { return [error(node, 'invalid-table-concat', cause instanceof Error ? cause.message : 'Invalid concat.')]; }
   },
-  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const [a, b] = inputs, command = node.params?.command;
     if (a?.kind !== 'table' || b?.kind !== 'table' || command?.kind !== 'concat' || schema.kind !== 'table') throw new Error('Concat requires two table inputs.');
-    const table = concatTables(a.table, b.table, command).table;
+    const { table, entity, mapping, appended } = tableWork(cache, node, [a.table, b.table], () => {
+      const table = concatTables(a.table, b.table, command).table;
+      return { table, entity: { id: table.id, keys: table.rows.map(row => row.key) },
+        mapping: new Map(command.mappings.map(item => [item.left, item.right])),
+        appended: new Map(command.columns.map(item => [item.output, item.source])) };
+    });
     const worldColumns = new Map<ColumnId, ColumnView>();
-    const entity = { id: table.id, keys: table.rows.map(row => row.key) };
-    const mapping = new Map(command.mappings.map(item => [item.left, item.right]));
-    const appended = new Map(command.columns.map(item => [item.output, item.source]));
     for (const column of table.columns) {
       if (!column.worldVarying) continue;
       const left = a.worldColumns?.get(column.id);
@@ -336,14 +390,14 @@ const projection: UnifiedOperator = {
     return { kind: 'column', column: { type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio', nullable: !column.worldVarying || !!column.worldNullable, entity: { id: table.tableId, keys: table.rows }, ...(column.worldVarying && { world: table.world }) } };
   },
   validate(node, inputs) { return node.inputs.length === 1 && projection.infer(node, inputs) ? [] : [error(node, 'invalid-projection', 'Select a numeric column from one table input.')]; },
-  execute(node, inputs, schema) {
+  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
     const input = inputs[0]; if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected a table and numeric output.');
     if (schema.column.world) {
       const generated = input.worldColumns?.get(node.params!.column!);
       if (!generated) throw new Error('Generated column buffer is unavailable.');
       return { kind: 'column', column: generated };
     }
-    const values = new Float64Array(input.table.rows.length), validity = new Uint8Array(values.length);
+    const { values, validity } = allocate(schema.column);
     input.table.rows.forEach((row, i) => { const value = row.cells[node.params!.column!]; if (value == null) return; if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Table contains an invalid numeric value.'); values[i] = value; validity[i] = 1; });
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
   },
@@ -373,12 +427,16 @@ const generatorDraw: UnifiedOperator = {
     }
     return [];
   },
-  execute(node, inputs, schema) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const input = inputs[0];
     if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected generator source table and numeric output.');
     const config = node.params!.generator!;
-    const draws = input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
-    const { values, validity } = allocateColumnBuffers(schema.column);
+    const draws = config.worlds.keys.length === 0 ? [] : tableWork(cache, node, [input.table], () => {
+      if (cache?.tables?.reserveSamplers(input.table.rows.length)) {
+        return input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
+      }
+    }) ?? input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
+    const { values, validity } = allocate(schema.column);
     let offset = 0;
     for (const world of config.worlds.keys) {
       for (const draw of draws) values[offset++] = draw(world, 0);
@@ -398,9 +456,9 @@ const constant: UnifiedOperator = {
     return node.inputs.length === 0 && config && Number.isFinite(config.value) && typeof config.unit === 'string' && config.unit.trim()
       ? [] : [error(node, 'invalid-constant', 'A constant requires a finite value and a unit.')];
   },
-  execute(node, _inputs, schema) {
+  execute(node, _inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
     if (schema.kind !== 'column') throw new Error('Expected a numeric constant schema.');
-    const { values, validity } = allocateColumnBuffers(schema.column);
+    const { values, validity } = allocate(schema.column);
     values[0] = node.params!.constant!.value;
     validity[0] = 1;
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
@@ -516,14 +574,14 @@ const lookup: UnifiedOperator = {
     }
     return [];
   },
-  execute(node, inputs, schema) {
+  execute(node, inputs, schema, _prepared, _cache, allocate = allocateColumnBuffers) {
     const input = inputs[0];
     if (input?.kind !== 'column' || schema.kind !== 'column') throw new Error('Expected a lookup column.');
     const lookup = node.params!.lookup!, source = input.column, sourceAxis = source.schema.entity!;
     const sources = new Map(sourceAxis.keys.map((key, index) => [key, index]));
     const targets = new Map(lookup.target.keys.map((key, index) => [key, index]));
     const indices = lookup.keys.map(pair => ({ source: sources.get(pair.source)!, target: targets.get(pair.target)! }));
-    const { values, validity } = allocateColumnBuffers(schema.column);
+    const { values, validity } = allocate(schema.column);
     const worlds = schema.column.world?.keys.length ?? 1;
     for (let world = 0; world < worlds; world++) {
       for (const pair of indices) {
@@ -575,7 +633,7 @@ const allocation: UnifiedOperator = {
     }
     return [];
   },
-  execute(node, inputs, schema, _prepared, cache) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const input = inputs[0];
     if (input?.kind !== 'column' || schema.kind !== 'column') throw new Error('Expected an allocation column.');
     const relationship = node.params!.relationship!;
@@ -590,21 +648,22 @@ const allocation: UnifiedOperator = {
       }));
       if (cache && cache.relationships.size < 64) cache.relationships.set(cacheKey, links);
     }
-    const { values, validity } = allocateColumnBuffers(schema.column);
-    const invalid = new Uint8Array(values.length);
+    const { values, validity } = allocate(schema.column);
     const targetWidth = relationship.target.keys.length;
     const worlds = schema.column.world?.keys.length ?? 1;
     for (let world = 0; world < worlds; world++) {
       for (const link of links) {
         if (link.weight === 0) continue;
         const source = columnOffset(input.column, world, link.source), target = world * targetWidth + link.target;
-        if (!input.column.validity[source]) { invalid[target] = 1; validity[target] = 0; continue; }
+        if (!input.column.validity[source]) { validity[target] = 2; continue; }
         const value = values[target] + input.column.values[source] * link.weight;
         if (!Number.isFinite(value)) throw new Error('Allocation produced a non-finite value.');
         values[target] = value;
-        if (!invalid[target]) validity[target] = 1;
+        if (validity[target] !== 2) validity[target] = 1;
       }
     }
+    // During reduction 2 means an invalid contribution permanently invalidated this cell.
+    for (let index = 0; index < validity.length; index++) if (validity[index] === 2) validity[index] = 0;
     return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
   },
 };
@@ -625,7 +684,7 @@ const tableAllocation: UnifiedOperator = {
     }
     return [];
   },
-  execute(node, inputs, schema, _prepared, cache) {
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const input = inputs[0], table = inputs[1], config = node.params!.tableRelationship!;
     if (input?.kind !== 'column' || table?.kind !== 'table') throw new Error('Expected a column and relationship table.');
     const links = table.table.rows.map(row => {
@@ -640,7 +699,7 @@ const tableAllocation: UnifiedOperator = {
       inputs: [node.inputs[0]], params: { relationship: { target: config.target, missing: config.missing, links } } };
     const failures = allocation.validate(derived, [{ kind: 'column', column: input.column.schema }]);
     if (failures.length) throw new Error(failures.map(failure => failure.message).join(' '));
-    return allocation.execute(derived, [input], schema, undefined, cache);
+    return allocation.execute(derived, [input], schema, undefined, cache, allocate);
   },
 };
 function numericAdapter(name: string): UnifiedOperator {
@@ -656,7 +715,7 @@ function numericAdapter(name: string): UnifiedOperator {
       for (const [key, value] of sources) if (value.kind === 'column') numericSources.set(key, value.column);
       return { kind: 'column', column: operator.prepare!(numericNode(node), schema.column, numericSources) };
     }),
-    execute(node, inputs, schema, prepared) {
+    execute(node, inputs, schema, prepared, _cache, allocate = allocateColumnBuffers) {
       if (schema.kind !== 'column') throw new Error('Expected a numeric schema.');
       const columns = inputs.map(value => {
         if (value.kind !== 'column') throw new Error('Expected a numeric input.');
@@ -664,7 +723,7 @@ function numericAdapter(name: string): UnifiedOperator {
       });
       const column = operator.execute(numericNode(node), columns, schema.column, {
         prepared: prepared?.kind === 'column' ? prepared.column : undefined,
-        allocate: allocateColumnBuffers,
+        allocate,
       });
       return { kind: 'column', column };
     },
@@ -705,13 +764,64 @@ export function planUnified(nodes: readonly UnifiedNode[], registry: ReadonlyMap
   }
   return { nodes: ordered, schemas, diagnostics, registry: resolved };
 }
-export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: {
-  readonly columnBytes: number; readonly tableRows: number;
-}, cache?: ExecutionCache): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
+type ExecutionLimits = { readonly columnBytes: number; readonly tableRows: number };
+type OutputObserver = (node: NodeId, value: UnifiedValue, invariant: boolean) => void;
+interface BatchState {
+  readonly buffers: BatchBuffers;
+  readonly consumers: ReadonlyMap<NodeId, number>;
+  readonly varying: ReadonlySet<NodeId>;
+  readonly shared: ReadonlySet<NodeId>;
+  readonly invariant: Map<NodeId, UnifiedValue>;
+  readonly dynamic: Set<NodeId>;
+  readonly inferred: Map<NodeId, { inputs: readonly (InputTable | ColumnSchema)[]; schema: UnifiedSchema }>;
+  first: boolean;
+}
+
+export function createUnifiedBatchResources(limits: ExecutionLimits) {
+  const cache: ExecutionCache = { relationships: new Map(), tables: new TableBatchCache() };
+  return { buffers: new BatchBuffers(limits.columnBytes), cache };
+}
+
+/** A plan and its sources belong to one run. Only the shared world axis changes between batches. */
+export function createUnifiedBatchExecutor(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits: ExecutionLimits,
+  resources = createUnifiedBatchResources(limits)) {
+  const varying = new Set<NodeId>();
+  const shared = new Set<NodeId>();
+  const consumers = new Map<NodeId, number>();
+  for (const node of plan.nodes) {
+    const schema = plan.schemas.get(node.id);
+    const world = schema?.kind === 'column' ? schema.column.world : schema?.world;
+    if (world || node.inputs.some(id => varying.has(id))) {
+      varying.add(node.id);
+      for (const id of node.inputs) if (!varying.has(id)) shared.add(id);
+    }
+    for (const id of node.inputs) consumers.set(id, (consumers.get(id) ?? 0) + 1);
+  }
+  const batch: BatchState = {
+    first: true, buffers: resources.buffers, consumers, varying, shared,
+    invariant: new Map(), dynamic: new Set(), inferred: new Map(),
+  };
+  return {
+    clearIdle: () => batch.buffers.clearIdle(),
+    execute(observe?: OutputObserver) {
+      const { diagnostics } = runUnified(plan, sources, limits, resources.cache, batch, observe);
+      batch.first = false;
+      return { diagnostics, peakBytes: batch.buffers.peakBytes };
+    },
+  };
+}
+
+export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: ExecutionLimits, cache?: ExecutionCache) {
+  return runUnified(plan, sources, limits, cache);
+}
+
+function runUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: ExecutionLimits, cache?: ExecutionCache,
+  batch?: BatchState, observe?: OutputObserver): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
   if (plan.diagnostics.some(d => d.severity === 'error')) return { outputs: new Map(), diagnostics: plan.diagnostics };
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
-  const dynamic = new Set<NodeId>();
+  const dynamic = batch?.dynamic ?? new Set<NodeId>();
+  const remaining = batch && new Map(batch.consumers);
   const warnings: CoreDiagnostic[] = [];
   let columnBytes = 0;
   function reserveBytes(bytes: number) {
@@ -731,28 +841,49 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
     reserveBytes(length * Uint32Array.BYTES_PER_ELEMENT);
     return new Uint32Array(length);
   };
+  const allocateBatchColumn: typeof allocateColumnBuffers = schema => batch!.buffers.allocate(schema);
+  const allocateBatchIndices = (length: number) => batch!.buffers.rowIndices(length);
+  const release = (id: NodeId) => {
+    const output = outputs.get(id);
+    if (output && !batch!.invariant.has(id)) batch!.buffers.release(outputColumns(output));
+    outputs.delete(id);
+  };
   let current: UnifiedNode | undefined;
   try {
     for (const node of plan.nodes) {
       current = node;
+      if (batch && !batch.first && !batch.varying.has(node.id)) continue;
       const op = plan.registry.get(node.operator)!;
       if (op.prepare) prepared.set(node.id, op.prepare(node, plan.schemas.get(node.id)!, sources));
     }
     for (const node of plan.nodes) {
       current = node;
+      const invariant = !!batch && !batch.varying.has(node.id);
+      if (invariant && !batch.first) {
+        const output = batch.invariant.get(node.id);
+        if (output) outputs.set(node.id, output);
+        continue;
+      }
       const operator = plan.registry.get(node.operator)!;
       const inputValues = node.inputs.map(id => outputs.get(id)!);
       let expected = plan.schemas.get(node.id);
       if (node.inputs.some(id => dynamic.has(id))) {
-        const inputSchemas = inputValues.map(runtimeSchema);
-        const runtimeErrors = operator.validate(node, inputSchemas).filter(item => item.severity === 'error');
-        if (runtimeErrors.length) throw new Error(runtimeErrors.map(item => item.message).join(' '));
-        expected = operator.infer(node, inputSchemas);
+        const shapeInputs = batch && inputValues.map(input => input.kind === 'table' ? input.table : input.column.schema);
+        const inferred = batch?.inferred.get(node.id);
+        if (inferred && shapeInputs?.every((input, index) => input === inferred.inputs[index])) {
+          expected = inferred.schema;
+        } else {
+          const inputSchemas = inputValues.map(input => runtimeSchema(input, cache?.tables));
+          const runtimeErrors = operator.validate(node, inputSchemas).filter(item => item.severity === 'error');
+          if (runtimeErrors.length) throw new Error(runtimeErrors.map(item => item.message).join(' '));
+          expected = operator.infer(node, inputSchemas);
+          if (expected && shapeInputs) batch?.inferred.set(node.id, { inputs: shapeInputs, schema: expected });
+        }
         dynamic.add(node.id);
       }
       if (!expected) throw new Error('Runtime output schema is unresolved.');
       if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
-      if (expected.kind === 'column' && !(operator === projection && expected.column.world)) reserve(expected.column);
+      if (!batch && expected.kind === 'column' && !(operator === projection && expected.column.world)) reserve(expected.column);
       if (limits && operator === generateColumn && expected.kind === 'table' && expected.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }
@@ -763,7 +894,10 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
           throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
         }
       }
-      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocate, allocateRowIndices);
+      const allocateValues = batch ? allocateBatchColumn : expected.kind === 'column' ? allocateColumnBuffers : allocate;
+      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocateValues,
+        batch ? allocateBatchIndices : allocateRowIndices);
+      prepared.delete(node.id);
       if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }
@@ -772,9 +906,20 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
         const diagnostics = divisionWarnings(result.table, command.kind === 'calculate-column' ? command.id : undefined);
         warnings.push(...diagnostics.map(diagnostic => ({ ...diagnostic, node: node.id })));
       }
-      const actual = runtimeSchema(result);
+      const actual = runtimeSchema(result, cache?.tables);
       if (!sameSchema(expected, actual)) throw new Error('Output schema differs from inference.');
       outputs.set(node.id, result);
+      if (batch && remaining) {
+        batch.buffers.retain(outputColumns(result));
+        if (invariant && batch.shared.has(node.id)) batch.invariant.set(node.id, result);
+        observe?.(node.id, result, invariant);
+        for (const id of node.inputs) {
+          const uses = remaining.get(id)! - 1;
+          if (uses) remaining.set(id, uses);
+          else release(id);
+        }
+        if (!remaining.has(node.id)) release(node.id);
+      }
     }
     return { outputs, diagnostics: [...plan.diagnostics, ...warnings] };
   } catch (cause) { return { outputs: new Map(), diagnostics: [...plan.diagnostics, error(current!, 'execution-failed', cause instanceof Error ? cause.message : 'Execution failed.')] }; }
