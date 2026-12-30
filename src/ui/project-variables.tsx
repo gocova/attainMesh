@@ -1,18 +1,24 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, RowKey, TableId, VariableId } from '../model/project.ts';
-import { parameterAddress, type VariableBinding } from '../model/generator.ts';
-import { editVariables, variableTypes } from '../model/variables.ts';
-import type { TableCommand } from '../model/table.ts';
+import type { VariableChange } from '../application/workspace.ts';
+import type { VariableEdit } from '../model/variables.ts';
+import { variableTypes } from '../model/variables.ts';
 import Spreadsheet from './spreadsheet.tsx';
 
 const columns = ['variable_name', 'variable_type', 'variable_value'].map(label =>
   ({ id: label as ColumnId, label, type: 'text' as const }));
 const typeLabel = (type: string) => type.charAt(0).toUpperCase() + type.slice(1);
 
-export default function ProjectVariables(props: { draft: Draft; commit: (draft: Draft) => void }) {
+export default function ProjectVariables(props: {
+  draft: Draft;
+  /** Prepare an edit through the workspace boundary; validation errors throw for the sheet's error report. */
+  prepare: (edits: readonly VariableEdit[], remove: readonly VariableId[]) => VariableChange | undefined;
+  /** Apply a prepared edit while its observed draft is still current. */
+  commit: (change: VariableChange) => { kind: 'unchanged' | 'committed' } | { kind: 'rejected'; message: string };
+}) {
   const [adding, setAdding] = createSignal(false);
   const [error, setError] = createSignal('');
-  const [pending, setPending] = createSignal<{ before: Draft; after: Draft; impacts: string[] }>();
+  const [pending, setPending] = createSignal<VariableChange>();
   let dialog!: HTMLDialogElement;
   let addButton!: HTMLButtonElement;
   let nameInput!: HTMLInputElement;
@@ -31,57 +37,46 @@ export default function ProjectVariables(props: { draft: Draft; commit: (draft: 
   }));
   const rows = createMemo(() => table().rows.map(row => row.key));
 
-  function apply(before: Draft, after: Draft) {
-    if (before === after) { setError(''); return true; }
-    const previous = new Map(before.project.variables?.map(variable => [variable.id, variable]));
-    const next = new Map(after.project.variables?.map(variable => [variable.id, variable]));
-    const impactsFor = (label: string, bindings: readonly VariableBinding[]) => bindings.flatMap(binding => {
-      const old = previous.get(binding.variable), updated = next.get(binding.variable);
-      if (!old || old.type === updated?.type) return [];
-      const field = parameterAddress(binding.path, binding.field);
-      if (updated?.type === binding.type) return [`${label} · ${field}: ${old.name} returns to the expected type.`];
-      return [`${label} · ${field}: ${old.name} will be ${updated ? 'incompatible' : 'unresolved'}.`];
-    });
-    const impacts = [
-      ...before.project.programs.flatMap(program => program.nodes.flatMap(node => impactsFor(node.label, node.execution?.generator?.variables ?? []))),
-      ...before.project.tableGraph?.nodes.flatMap(node => node.command?.kind === 'generate-column'
-        ? impactsFor(node.label ?? node.command.label, node.command.bindings.filter(binding => binding.kind === 'variable')) : []) ?? [],
-    ];
+  function apply(change: VariableChange | undefined) {
+    if (!change) { setError(''); return true; }
     setError('');
-    if (impacts.length) {
-      setPending({ before, after, impacts });
+    if (change.impacts.length) {
+      setPending(change);
       dialog.showModal();
       return false;
     }
-    props.commit(after);
+    return commit(change);
+  }
+
+  function commit(change: VariableChange) {
+    const outcome = props.commit(change);
+    if (outcome.kind === 'rejected') { setError(outcome.message); return false; }
     return true;
   }
 
-  function edit(command: TableCommand) {
+  function edit(command: import('../model/table.ts').TableCommand) {
     const before = props.draft;
     const variables = before.project.variables ?? [];
-    let after = before;
     if (command.kind === 'remove-row') {
       const ids = 'rowIds' in command ? command.rowIds : [command.rowId];
-      after = editVariables(before, [], ids.map(id => id as string as VariableId));
-    } else if (command.kind === 'range') {
-      const { row, column, values } = command;
-      const width = values[0]?.length;
-      if (!width || values.some(line => line.length !== width) || row + values.length > variables.length || column + width > columns.length) {
-        throw new Error('The range extends beyond the sheet or is not rectangular.');
-      }
-      const edited = values.map((line, offset) => {
-        const variable = variables[row + offset];
-        const cells = [variable.name, variable.type, String(variable.value)];
-        cells.splice(column, line.length, ...line.map(value => value ?? ''));
-        const [name, typeText, value] = cells;
-        return { id: variable.id, name, type: typeText.trim().toLowerCase(), raw: value };
-      });
-      after = editVariables(before, edited);
-    } else {
+      return apply(props.prepare([], ids.map(id => id as string as VariableId))) ? table() : undefined;
+    }
+    if (command.kind !== 'range') {
       throw new Error('This sheet has fixed columns.');
     }
-    return apply(before, after) ? table() : undefined;
+    const { row, column, values } = command;
+    const width = values[0]?.length;
+    if (!width || values.some(line => line.length !== width) || row + values.length > variables.length || column + width > columns.length) {
+      throw new Error('The range extends beyond the sheet or is not rectangular.');
+    }
+    const edited: readonly VariableEdit[] = values.map((line, offset) => {
+      const variable = variables[row + offset];
+      const cells = [variable.name, variable.type, String(variable.value)];
+      cells.splice(column, line.length, ...line.map(value => value ?? ''));
+      const [name, typeText, raw] = cells;
+      return { id: variable.id, name, type: typeText.trim().toLowerCase(), raw };
+    });
+    return apply(props.prepare(edited, [])) ? table() : undefined;
   }
 
   function openAdd() {
@@ -108,8 +103,7 @@ export default function ProjectVariables(props: { draft: Draft; commit: (draft: 
         <button onClick={() => {
           const change = pending();
           dialog.close();
-          if (change?.before === props.draft) props.commit(change.after);
-          else setError('Project settings changed. Try the edit again.');
+          if (change) commit(change);
         }}>Apply settings change</button>
       </div>
     </dialog>
@@ -122,13 +116,12 @@ export default function ProjectVariables(props: { draft: Draft; commit: (draft: 
         event.preventDefault();
         const data = new FormData(event.currentTarget);
         try {
-          const before = props.draft;
-          apply(before, editVariables(before, [{
+          apply(props.prepare([{
             id: crypto.randomUUID() as VariableId,
             name: String(data.get('name')),
             type: String(data.get('type')),
             raw: String(data.get('value')),
-          }]));
+          }], []));
           closeAdd();
         } catch (cause) { setError((cause as Error).message); }
       }}>

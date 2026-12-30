@@ -2,7 +2,8 @@ import type { Draft, ProjectVariable, Revision, VariableId } from './project.ts'
 import { parseTypedValue } from './table.ts';
 
 export const variableTypes = ['number', 'percentage', 'boolean', 'text'] as const satisfies readonly ProjectVariable['type'][];
-type VariableEdit = { id: VariableId; name: string; type: string; raw: string };
+/** A raw sheet edit before validation; the write boundary parses and validates it. */
+export type VariableEdit = { id: VariableId; name: string; type: string; raw: string };
 
 function parseVariable({ id, name, type, raw }: VariableEdit): ProjectVariable {
   const identity = { id, name: name.trim() };

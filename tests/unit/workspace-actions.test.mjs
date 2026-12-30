@@ -7,7 +7,7 @@ import { executeUnified } from '../../src/core/unified.ts';
 import { createSimulationRun } from '../../src/application/simulation-run.ts';
 import { sameCellEdits } from '../../src/model/table.ts';
 import ts from 'typescript';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -188,7 +188,7 @@ test('D1 application dependency closure excludes UI, browser clients and globals
       if (ts.isIdentifier(node) && browserGlobals.has(node.text)) assert.fail(`${file}: browser global ${node.text}`);
       let spec;
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) spec = node.moduleSpecifier.text;
-      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteral(node.arguments[0])) spec = node.arguments[0].text;
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0])) spec = node.arguments[0].text;
       if (spec) {
         assert.ok(!/^(solid-js|@solidjs|@revolist)/.test(spec), `${file}: ${spec}`);
         if (spec.startsWith('.')) { const resolved = ts.resolveModuleName(spec, file, { allowImportingTsExtensions: true, moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys).resolvedModule; assert.ok(resolved, spec); visit(resolved.resolvedFileName); }
@@ -199,4 +199,45 @@ test('D1 application dependency closure excludes UI, browser clients and globals
   }
   visit(resolve(root, 'application/cell-batch.ts')); visit(resolve(root, 'application/simulation-run.ts'));
   visit(resolve(root, 'application/join-preflight.ts')); visit(resolve(root, 'application/join.ts'));
+  visit(resolve(root, 'application/workspace.ts'));
+});
+
+test('every live draft write and head change routes through the application boundary', () => {
+  const root = fileURLToPath(new URL('../../src/ui/', import.meta.url));
+  const compilerOptions = { allowImportingTsExtensions: true, moduleResolution: ts.ModuleResolutionKind.Bundler };
+  // Model entry points that produce a new draft, move a head, or write the graph. The pure
+  // per-table kernels (applyTableCommand on an InputTable, join previews) stay available to views.
+  const writeImports = new Set(['commitTableCommand', 'seedTableGraph', 'renameTable', 'renameGraphNode',
+    'restoreTableRevision', 'updateTableJoin', 'commitGeneratorCommand', 'editVariables', 'replaceTable',
+    'applyIndexedCellEdits', 'saveJoin', 'applyCellBatch']);
+  const writeModules = /[/\\](model[/\\]table-graph|application[/\\]join)\.ts$/;
+  for (const name of readdirSync(root, { recursive: true })) {
+    if (!name.endsWith('.tsx') && !name.endsWith('.ts')) continue;
+    const file = resolve(root, name);
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    function walk(node) {
+      let spec;
+      let imported = [];
+      if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+        spec = node.moduleSpecifier.text;
+        const clause = node.importClause;
+        if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+          imported = clause.namedBindings.elements.map(element => (element.propertyName ?? element.name).text);
+        }
+      }
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0])) spec = node.arguments[0].text;
+      if (spec) {
+        for (const symbol of imported) assert.ok(!writeImports.has(symbol), `${file}: ${symbol} must stay behind a workspace action`);
+        if (spec.startsWith('.')) {
+          const resolved = ts.resolveModuleName(spec, file, compilerOptions, ts.sys).resolvedModule;
+          // Follow only TypeScript modules; style and asset imports are not dependency edges.
+          if (resolved && /\.tsx?$/.test(resolved.resolvedFileName)) {
+            assert.ok(!writeModules.test(resolved.resolvedFileName), `${file}: ${spec}`);
+          }
+        }
+      }
+      ts.forEachChild(node, walk);
+    }
+    walk(source);
+  }
 });

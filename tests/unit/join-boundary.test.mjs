@@ -46,22 +46,30 @@ test('join preflight bounds rows, preserves duplicate and unmatched topology and
   const bad=preview(left,right,{...command,rules:[]}); assert.equal(bad.kind,'rejected'); assert.equal(bad.diagnostics[0].code,'invalid-table-join');
   assert.deepEqual([left,right,command],before);
 });
-test('join save rejects stale drafts, leaves no-ops alone, and commits atomically', () => {
+test('join save keeps no-ops, commits atomically, and checks the observed join basis', () => {
   const {draft,a,b,command}=fixture();
   const joined=commitTableCommand(draft,'a',a.id,command,id,{inputB:b.id,nodeId:'join'});
   const join=getTableRevision(joined,'a');
   const downstream=commitTableCommand(joined,'a',join.id,{kind:'filter',column:'note',operator:'eq',value:'first'},id);
   const child = getTableRevision(downstream, 'a');
   const before = structuredClone(downstream);
-  const unchanged = saveJoin(downstream, downstream, 'join', a.id, b.id, { ...structuredClone(command), kind: 'join' });
+  const basisOf=(current,node,inputA,inputB)=>({
+    node: current.project.tableGraph.nodes.find(item=>item.id===node),
+    left: current.project.tableGraph.revisions.find(item=>item.id===inputA),
+    right: current.project.tableGraph.revisions.find(item=>item.id===inputB),
+  });
+  const unchanged = saveJoin(downstream, basisOf(downstream,'join',a.id,b.id), 'join', a.id, b.id, structuredClone(command));
   assert.equal(unchanged.kind, 'unchanged');
   assert.equal(unchanged.draft, downstream);
-  const stale=saveJoin(downstream,joined,'join',a.id,b.id,{...command,columns:[]}); assert.equal(stale.kind,'rejected'); assert.equal(stale.draft,downstream);
-  const failed=saveJoin(downstream,downstream,'join',a.id,b.id,{...command,columns:[]}); assert.equal(failed.kind,'rejected'); assert.match(failed.message,/refresh filter/); assert.equal(failed.draft,downstream);
-  const cycle=saveJoin(downstream,downstream,'join',a.id,join.id,command); assert.equal(cycle.kind,'rejected'); assert.match(cycle.message,/depends on it/);
+  // The old whole-draft check rejected a save after the unrelated downstream filter; the
+  // refined basis still matches, so the same save is now a no-op rather than a rejection.
+  const unrelated=saveJoin(downstream,basisOf(joined,'join',a.id,b.id),'join',a.id,b.id,structuredClone(command));
+  assert.equal(unrelated.kind,'unchanged'); assert.equal(unrelated.draft,downstream);
+  const failed=saveJoin(downstream,basisOf(downstream,'join',a.id,b.id),'join',a.id,b.id,{...command,columns:[]}); assert.equal(failed.kind,'rejected'); assert.match(failed.message,/refresh filter/); assert.equal(failed.draft,downstream);
+  const cycle=saveJoin(downstream,basisOf(downstream,'join',a.id,join.id),'join',a.id,join.id,command); assert.equal(cycle.kind,'rejected'); assert.match(cycle.message,/depends on it/);
   assert.deepEqual(downstream, before);
   const alternate=commitTableCommand(downstream,'b',b.id,{kind:'range',row:0,column:1,values:[['changed']]},id);
-  const updated=saveJoin(alternate,alternate,'join',a.id,getTableRevision(alternate,'b').id,command);
+  const updated=saveJoin(alternate,basisOf(alternate,'join',a.id,getTableRevision(alternate,'b').id),'join',a.id,getTableRevision(alternate,'b').id,command);
   assert.equal(updated.kind,'committed'); assert.equal(getTableRevision(updated.draft,'a',join.id).nodeId,'join');
   assert.notEqual(getTableRevision(updated.draft,'a',join.id).table,join.table);
   const refreshedChild = getTableRevision(updated.draft, 'a');
@@ -70,6 +78,29 @@ test('join save rejects stale drafts, leaves no-ops alone, and commits atomicall
   assert.deepEqual(refreshedChild.table.rows, []);
   assert.equal(getTableRevision(updated.draft, 'b', b.id), b);
   assert.equal(getTableRevision(downstream,'a',join.id).table.rows[0].cells.note,'first');
+});
+test('a join save rejects a basis the current draft replaced', () => {
+  const {draft,a,b,command}=fixture();
+  const joined=commitTableCommand(draft,'a',a.id,command,id,{inputB:b.id,nodeId:'join'});
+  const join=getTableRevision(joined,'a');
+  const basisOf=(current,node,inputA,inputB)=>({
+    node: current.project.tableGraph.nodes.find(item=>item.id===node),
+    left: current.project.tableGraph.revisions.find(item=>item.id===inputA),
+    right: current.project.tableGraph.revisions.find(item=>item.id===inputB),
+  });
+  // Refresh the join in place; the saved node and output revision objects are replaced.
+  const alternate=commitTableCommand(joined,'b',b.id,{kind:'range',row:0,column:1,values:[['changed']]},id);
+  const updated=saveJoin(alternate,basisOf(alternate,'join',a.id,getTableRevision(alternate,'b').id),'join',a.id,getTableRevision(alternate,'b').id,command);
+  assert.equal(updated.kind,'committed');
+  const staleNode=saveJoin(updated.draft,basisOf(joined,'join',a.id,b.id),'join',a.id,b.id,{...command,columns:[]});
+  assert.equal(staleNode.kind,'rejected'); assert.match(staleNode.message,/join changed/); assert.equal(staleNode.draft,updated.draft);
+  // A stale input materialization under the same revision ID is rejected as well: a second join
+  // downstream of the refreshed output observed the pre-refresh object.
+  const downstream=commitTableCommand(updated.draft,'a',getTableRevision(updated.draft,'a',join.id).id,{...command,columns:['note']},id,{inputB:join.id,nodeId:'join2'});
+  const downstreamJoin=getTableRevision(downstream,'a');
+  const observedLeft=getTableRevision(joined,'a',join.id);
+  const staleLeft=saveJoin(downstream,{node:downstream.project.tableGraph.nodes.find(item=>item.id==='join2'),left:observedLeft,right:observedLeft},'join2',join.id,join.id,command);
+  assert.equal(staleLeft.kind,'rejected'); assert.match(staleLeft.message,/join inputs changed/);
 });
 
 test('a saved join lowers pinned revisions to its typed runtime command', () => {
@@ -93,7 +124,12 @@ test('a valid save can replace incomplete join settings stored under the same in
   const stored = structuredClone(joined);
   delete stored.project.tableGraph.nodes.find(node => node.id === 'join').command.rules;
 
-  const repaired = saveJoin(stored, stored, 'join', a.id, b.id, command);
+  const basis = (current, inputA, inputB) => ({
+    node: current.project.tableGraph.nodes.find(node => node.id === 'join'),
+    left: current.project.tableGraph.revisions.find(item => item.id === inputA),
+    right: current.project.tableGraph.revisions.find(item => item.id === inputB),
+  });
+  const repaired = saveJoin(stored, basis(stored, a.id, b.id), 'join', a.id, b.id, command);
   assert.equal(repaired.kind, 'committed');
   assert.equal(getTableRevision(repaired.draft, 'a').id, getTableRevision(joined, 'a').id);
   assert.deepEqual(repaired.draft.project.tableGraph.nodes.find(node => node.id === 'join').command, command);

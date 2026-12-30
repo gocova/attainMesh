@@ -2,6 +2,31 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_0E · Prompt 02b
+
+**Status** — Implemented and independently verified. The changes are uncommitted.
+
+**Source** — [Extend workspace actions beyond cell batches](impl/261230_0e/02b-workspace-actions.md).
+
+- The workspace application boundary owns draft publication, graph heads, and logical selection. It coordinates table creation and CSV attachment, table and revision actions, renames, project replacement, variables, generators, program saves, and sparse cell batches. Commits invalidate active work once. Variable edits retain completed captures for replay.
+- Review fixes preserve new sibling transforms with identical settings, keep edit setup from moving history heads, and reject stale grid replacements and program saves. Empty-table creation uses the workspace action from the live UI. Join saves use the observed node and input revisions, allowing unrelated draft changes while rejecting replaced inputs.
+- TypeScript, the production build, 125 Node tests, and 58 distinct targeted Chromium checks passed across the review runs. Coverage includes stale saves, rendered sibling transforms, captured replay, late run replies, and the D1 dependency checks. The production review found no test-only code.
+- On 100,000 rows, the 1,000-edit workspace commit was 0.477 ms median versus 0.480 ms for stage-start apply plus less than 0.001 ms of graph seeding. Median process peak RSS was 169.5 MiB versus 171.2 MiB. These differences fall within trial variation. The 100× speed and whole-path peak-memory targets remain open.
+
+**Evidence** — [Prompt 02b stage ledger and independent review](impl/261230_0e/02b-progress.md#independent-review).
+
+## v0.5 · Set 261230_0E · Prompt 02
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Separate revision history, authoring transactions, and compilation](impl/261230_0e/02-revision-history-and-compilation.md).
+
+- Revision storage and queries split from compilation into `model/table-history.ts` and `compiler/table-compiler.ts`. Joins gained a typed runtime command validated before dispatch, and new commands and in-place updates share one authoring execution so dependent revisions refresh atomically.
+- Join Inspector previews and saves route through application actions: a bounded structural preflight reuses match topology for payload toggles, unchanged and stale saves skip publication, and dependent refresh failures leave heads and diagnostics untouched.
+- Typecheck, the production build, 107 Node tests, and targeted Chromium checks passed. At 5,000 rows the warm payload-only preflight is ~437× faster than the stage start (0.0042 vs 1.84 ms) and standalone preflight ~4.4×; compile times overlap and dependent refresh remains the largest operation. Sampled browser process memory was unchanged. The 100× speed and whole-path peak-memory targets remain open.
+
+**Evidence** — [Prompt 02 stage ledger](impl/261230_0e/02-progress.md).
+
 ## v0.5 · Set 261230_0E · Prompt 01
 
 **Status** — Implemented and independently verified.
@@ -11,7 +36,6 @@ This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-26122
 - The grid and Inspector share a Node-callable cell-batch action with explicit commit, no-op, and rejection outcomes. The action preserves historical branches, rejects same-ID input refreshes, and invalidates live work once after a successful commit.
 - The review preserved invalid addressed edits for correction and fixed a calculation error that could mask cell diagnostics. Planning, staging, and execution now index only addressed rows. Both new regression checks reproduced their failures on the incoming implementation.
 - TypeScript, the production build, 54 affected Node tests, and nine targeted Chromium tests passed. On the 100,000-row fixture, committing 1,000 ordinary edits fell from 32.2 to 16.5 ms and from 178.7 to 163.6 MiB peak RSS relative to the pre-Prompt code. Preview retained its 100× reduction in generated-column buffers, and simulation retained its 106× reduction in tracked backing buffers against the legacy baseline. Replay and preview values matched.
-- [Prompt 02](impl/261230_0e/02-revision-history-and-compilation.md) remains pending.
 
 **Evidence** — [Prompt 01 verification and benchmarks](impl/261230_0e/01-progress.md).
 

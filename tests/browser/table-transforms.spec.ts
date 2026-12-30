@@ -39,6 +39,23 @@ test('resize warns before removing data and Cancel discards the staged size', as
   await expect(cell(grid, 0, 1)).toHaveText('');
 });
 
+test('a new sort with the same input and settings creates a sibling', async ({ page }) => {
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const add = page.getByRole('button', { name: 'Add sort rows' });
+  const sorts = page.getByRole('region', { name: 'Node editor' })
+    .getByRole('button', { name: /Edit: sort-rows revision/ });
+  for (let count = 1; count <= 2; count++) {
+    await add.click();
+    await inspector.getByRole('combobox', { name: 'Input A', exact: true })
+      .selectOption({ label: 'Sample sources · Revision 1' });
+    await inspector.getByLabel('Sort key 1').selectOption({ label: 'Quota' });
+    await inspector.getByRole('combobox', { name: 'Direction 1' }).selectOption('descending');
+    await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(sorts).toHaveCount(count);
+    await expect(cell(page.locator('revo-grid'), 1, 0)).toHaveText('750');
+  }
+});
+
 test('join requires two inputs and previews composite matches, blank values and duplicate rows', async ({ page }) => {
   await page.getByRole('region', { name: 'Table editor' }).getByRole('button', { name: 'Import CSV' }).click();
   await page.getByLabel('Choose CSV').setInputFiles({
@@ -84,7 +101,7 @@ test('join requires two inputs and previews composite matches, blank values and 
   await rename.getByRole('textbox', { name: 'Table name' }).fill('Renamed sources');
   await rename.getByRole('button', { name: 'Save name' }).click();
   await apply.click();
-  await expect(inspector.getByRole('alert').filter({ hasText: 'The project changed; reopen the join editor.' })).toBeVisible();
+  await expect(inspector.getByRole('alert').filter({ hasText: 'The join inputs changed; reopen the join editor.' })).toBeVisible();
   await expect(cell(grid, 2, 1)).toHaveText('beta');
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   await inspector.getByRole('button', { name: 'Edit settings' }).click();

@@ -69,10 +69,15 @@ export function cellBatchBranches(draft: Draft | undefined, batch: CellBatch | u
 export type CellBatchOutcome =
   | { readonly kind: 'unchanged'; readonly draft: Draft }
   | { readonly kind: 'committed'; readonly draft: Draft; readonly output: TableRevision }
-  | { readonly kind: 'rejected'; readonly draft: Draft; readonly message: string; readonly diagnostics: readonly CellEditDiagnostic[] };
+  | { readonly kind: 'rejected'; readonly draft: Draft | undefined; readonly message: string; readonly diagnostics: readonly CellEditDiagnostic[] };
 
-export function applyCellBatch(draft: Draft, batch: CellBatch, intent: { readonly makeId: () => string; readonly nodeId?: NodeId; readonly runs: { invalidate(): void } }): CellBatchOutcome {
+/**
+ * Apply a staged batch. The optional runs port keeps Prompt 01's direct entry point; the workspace
+ * publication policy omits it and invalidates live work exactly once per committed publication.
+ */
+export function applyCellBatch(draft: Draft | undefined, batch: CellBatch, intent: { readonly makeId: () => string; readonly nodeId?: NodeId; readonly runs?: { invalidate(): void } }): CellBatchOutcome {
   const reject = (message: string, diagnostics: readonly CellEditDiagnostic[] = []): CellBatchOutcome => ({ kind: 'rejected', draft, message, diagnostics });
+  if (!draft) return reject('Load a project before applying edits.');
   const table = batch.input.tableId;
   const selected = getTableRevision(draft, table, batch.selected.id);
   if (draft.project.id !== batch.projectId || selected?.table !== batch.selected.table || selected.nodeId !== batch.selected.nodeId ||
@@ -89,6 +94,6 @@ export function applyCellBatch(draft: Draft, batch: CellBatch, intent: { readonl
   }
   if (next === draft) return { kind: 'unchanged', draft };
   const output = getTableRevision(next, table)!;
-  intent.runs.invalidate();
+  intent.runs?.invalidate();
   return { kind: 'committed', draft: next, output };
 }

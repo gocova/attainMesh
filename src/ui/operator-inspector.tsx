@@ -22,7 +22,7 @@ for (const operation of ['allocate', 'group.sum']) {
     ...(operation === 'allocate' ? { weight: '' } : {}), missing: 'error' } };
 }
 type Connection = { table: TableId; revision?: string } | { node: NodeId; port: PortId };
-type Save = (node: Node, program: Program, edges: readonly Edge[]) => void;
+type Save = (node: Node, program: Program, edges: readonly Edge[]) => Program;
 
 function compatibleOutput(input: Port, output: Port) {
   return output.direction === 'output' && (input.type === 'table'
@@ -104,10 +104,12 @@ export default function OperatorInspector(props: {
     return graph && revisionLabels(graph);
   });
   const currentProgram = () => props.project.programs.find(program => program.id === programId());
+  let observedProgram = currentProgram();
   const newProgramId = crypto.randomUUID() as ProgramId;
   function changeProgram(id: string) {
     setProgramId(id);
     const program = currentProgram();
+    observedProgram = program;
     setBindings(current => current.map(value => {
       if (!value) return value;
       const binding: Connection = JSON.parse(value);
@@ -121,7 +123,7 @@ export default function OperatorInspector(props: {
       const params = JSON.parse(parameters()) as NonNullable<Node['execution']>['params'];
       if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('Parameters must be a JSON object.');
       if (!name().trim()) throw new Error('Enter a node name.');
-      const program = currentProgram() ?? { id: newProgramId, kind: kind(), nodes: [], edges: [] };
+      const program = observedProgram ?? { id: newProgramId, kind: kind(), nodes: [], edges: [] };
       const edges: Edge[] = [];
       let tableInput: NonNullable<Node['execution']>['tableInput'];
       const ports = inputPorts().map((port, index): Port => {
@@ -140,7 +142,7 @@ export default function OperatorInspector(props: {
         return { ...port, type: from.type };
       });
       if (operation === 'generator.draw' && (!generator() || !stream().trim())) throw new Error('Choose a generator and stream.');
-      props.save({
+      observedProgram = props.save({
         id: props.id, label: name().trim(), operation,
         ports: [...ports, { ...outputPort(), type: output() }],
         references: operation === 'generator.draw'
