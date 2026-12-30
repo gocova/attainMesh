@@ -48,6 +48,8 @@ Address draws by master seed, world ID, stable source/binding and stream IDs, dr
 
 Workers evaluate bounded world batches with progress and cancellation. Incomplete or stale jobs cannot publish current results. A node preview evaluates only necessary dependencies for the selected world, keeps that world selected during navigation, and may use a bounded revision-aware cache. Retain required published outputs and replay metadata rather than retaining every intermediate table for every world.
 
+A completed simulation evaluates the full required graph for every requested world. Given the same captured snapshot, seed, world identity, and execution and stream versions, replay of the same node must exactly match the corresponding simulation output. Preserve values, null validity, row identities, and row order. This guarantee holds across batch sizes, row partitions, cached execution, and optimized or full-table paths. A paged preview must equal the corresponding slice of that world and report the full output row count.
+
 ## 5. Counterfactual policies and results
 
 Policy DAGs read the same immutable published commercial worlds. Support configurable piecewise payout curves, independently editable policies, and paired differences computed by matching world identity. Evaluate policies without rerunning the commercial simulation when the required compatible published results are available. Validate alignment before pairing.

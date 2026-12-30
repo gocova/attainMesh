@@ -294,3 +294,12 @@ git diff --check
 Typecheck, the production build, 54 affected unit tests, and all 30 affected Chrome tests passed. The final Chrome run completed in 36.9 seconds. Prompt 04 remains pending. Dedicated bundle sizing was outside this review.
 
 The 40-row, 10,000-world benchmark at batch size 256 took 75.3 ms in the worker and used 92,160 bytes of peak column buffers. Picker input to verified grid rendering for world 37 took 116 ms, including Playwright overhead. All 40 rows of that world matched at batch sizes 256 and 97.
+
+## Full-run execution optimizations
+
+- Compile the captured graph once per run. Reuse world-invariant outputs needed by later batches, prepared table transforms, and a bounded cache of eligible row samplers. Sorts and filters share generated-column backing arrays through row-index maps.
+- Release each intermediate after its last consumer, including consumers that share a view of its buffers. Reuse a bounded pool of scratch buffers across nodes and batches. Keep the captured inputs and bounded final-world summaries for replay.
+- For eligible graphs, resolve full-table row geometry first and run row-local operators on tiles of up to 128 row identities per table. Shared identities stay in the same tile across branches. Assemble final-world summaries in each node’s full output order.
+- The current tiling path requires an initial world batch above 32 and a source table and tileable row domain above 512 rows. World-invariant table operations can run on the full table before tiling. Unsupported world-dependent operators, including cross-row lookups, allocations, and generated joins or concats, keep the untiled path. Ineligible or unresolved tile plans also use untiled execution.
+
+The [exact replay contract](../../initial_specs/attainmesh-spec-v0.5.md#4-simulation-and-replay) applies to both paths. See [preview execution and fallbacks](03-world-preview.md#implementation-handoff) and the [full-run row-tiling benchmark](06-row-tiling-benchmark.md) for timings, memory, and reproduction steps.
