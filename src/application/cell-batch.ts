@@ -1,4 +1,5 @@
-import type { Draft, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
+import type { Draft, NodeId, TableId } from '../model/project.ts';
+import { findRowPositions, tableRowAt } from '../model/sparse-rows.ts';
 import { getTableRevision, commitTableCommand, type TableRevision } from '../model/table-graph.ts';
 import { parseTypedValue, visibleCell, sameCellEdits, cellEditAddress, CellEditError, type CellEdit, type CellEditDiagnostic } from '../model/table.ts';
 
@@ -28,16 +29,12 @@ export function stageCellEdits(batch: CellBatch, updates: readonly CellEdit[]): 
   if (!updates.length) return batch;
   const edits = new Map(batch.edits.map(edit => [cellEditAddress(edit), edit]));
   const columns = new Map(batch.input.table.columns.map(column => [column.id, column]));
-  const pendingRows = new Set(updates.map(edit => edit.rowId));
-  const rows = new Map<RowKey, InputTable['rows'][number]>();
-  for (const row of batch.input.table.rows) {
-    if (!pendingRows.delete(row.key)) continue;
-    rows.set(row.key, row);
-    if (!pendingRows.size) break;
-  }
+  const table = batch.input.table;
+  const positions = findRowPositions(table, new Set(updates.map(edit => edit.rowId)));
   for (const edit of updates) {
     const column = columns.get(edit.columnId);
-    const row = rows.get(edit.rowId);
+    const position = positions.get(edit.rowId);
+    const row = position === undefined ? undefined : tableRowAt(table, position);
     const address = cellEditAddress(edit);
     let matchesInput = false;
     if (row && column && !column.worldVarying && !column.calculation) {

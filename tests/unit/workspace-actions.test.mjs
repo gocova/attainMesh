@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSampleDraft } from '../../src/services/fixture.ts';
-import { seedTableGraph, getTableRevision, commitTableCommand, updateTableJoin } from '../../src/model/table-graph.ts';
+import { seedTableGraph, getTableRevision, commitTableCommand, updateTableJoin, captureProjectExecution, planProjectExecution, tableExecutionSources } from '../../src/model/table-graph.ts';
 import { openCellBatch, stageCellEdits, cellBatchChanged, cellBatchBranches, applyCellBatch } from '../../src/application/cell-batch.ts';
+import { executeUnified } from '../../src/core/unified.ts';
 import { createSimulationRun } from '../../src/application/simulation-run.ts';
 import { sameCellEdits } from '../../src/model/table.ts';
 import ts from 'typescript';
@@ -84,6 +85,53 @@ test('blank edits at unavailable addresses stay staged and are reported with con
   assert.match(outcome.diagnostics[0].message, /row is unavailable/);
   assert.match(outcome.diagnostics[1].message, /column is unavailable/);
   assert.match(outcome.diagnostics[2].message, /finite money/);
+});
+
+test('sparse revisions share unchanged rows and columns and replay through ordinary arrays', () => {
+  const sample = createSampleDraft();
+  const table = {
+    id: 'sparse', label: 'Sparse', keyColumn: 'key',
+    columns: [{ id: 'key', label: 'Key', type: 'text' }, { id: 'value', label: 'Value', type: 'ratio' }],
+    rows: Array.from({ length: 1100 }, (_, i) => ({ key: `row-${i}`, cells: { key: `key-${i}`, value: i } })),
+  };
+  const draft = seedTableGraph({ ...sample, project: { ...sample.project, tables: [table], programs: [] } }, id);
+  const root = getTableRevision(draft, table.id);
+  const runs = { invalidate() {} };
+  function apply(current, base, edits) {
+    const batch = stageCellEdits(openCellBatch(current, table.id, base.id), edits);
+    return applyCellBatch(current, batch, intent(runs));
+  }
+  const swap = apply(draft, root, [edit('row-0', 'key', 'key-1099'), edit('row-1099', 'key', 'key-0')]);
+  assert.equal(swap.kind, 'committed');
+  assert.equal(swap.output.rowSet, root.rowSet);
+  assert.equal(swap.output.columns[1], root.columns[1]);
+  assert.equal(swap.output.columns[0].values[1099], 'key-0');
+  assert.equal(swap.output.table.rows[500], root.table.rows[500]);
+  assert.ok(Object.getOwnPropertyDescriptor(swap.output.table, 'rows').get);
+
+  const move = apply(swap.draft, swap.output, [edit('row-1099', 'key', 'replacement')]);
+  assert.equal(move.kind, 'committed');
+  const reuse = apply(move.draft, move.output, [edit('row-1', 'key', 'key-0')]);
+  assert.equal(reuse.kind, 'committed');
+  const conflict = apply(reuse.draft, swap.output, [edit('row-1', 'key', 'key-0')]);
+  assert.equal(conflict.kind, 'rejected');
+  assert.match(conflict.message, /Duplicate keys/);
+  assert.equal(root.table.rows[0].cells.key, 'key-0');
+
+  const captured = structuredClone(captureProjectExecution(reuse.draft.project, table.id, reuse.output.id));
+  const compiled = planProjectExecution(captured);
+  const replay = executeUnified(compiled.plan, tableExecutionSources(compiled));
+  assert.deepEqual(replay.diagnostics, []);
+  assert.deepEqual(replay.outputs.get(reuse.output.nodeId).table, structuredClone(reuse.output.table));
+
+  let head = reuse;
+  for (let i = 0; i < 35; i++) {
+    head = apply(head.draft, head.output, [edit('row-500', 'value', String(i))]);
+    assert.equal(head.kind, 'committed');
+  }
+  assert.equal(head.output.table.rows[500].cells.value, 34);
+  assert.equal(head.output.table.rows[1099].cells.key, 'replacement');
+  assert.equal(apply(head.draft, head.output, [edit('row-2', 'key', 'replacement')]).kind, 'rejected');
 });
 
 test('a join refresh rejects an edit opened against the same revision ID before the refresh', () => {

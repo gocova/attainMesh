@@ -144,3 +144,37 @@ test('Edit cells stages changes, validates them together, and reopens as a branc
   await expect(batchNodes).toHaveCount(2);
   await expect(cell(grid, 1, 0)).toHaveText('750');
 });
+
+test('staging and applying a sparse edit preserve the grid source', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Import CSV', exact: true }).click();
+  const csv = ['Employee,Amount', ...Array.from({ length: 1100 }, (_, index) => `ID${index},${index}`)].join('\n');
+  await page.getByLabel('Choose CSV').setInputFiles({ name: 'roster.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.getByLabel('Type for Amount').selectOption('ratio');
+  await page.getByRole('button', { name: 'Import table', exact: true }).click();
+
+  const grid = page.locator('revo-grid');
+  const batch = page.getByRole('group', { name: 'Edit cells batch' });
+  const start = page.getByRole('group', { name: 'Table actions' }).getByRole('button', { name: 'Edit cells', exact: true });
+  await expect(cell(grid, 1, 0)).toHaveText('0');
+  const source = await grid.evaluateHandle(node => (node as HTMLElementTagNameMap['revo-grid']).source);
+  const sameSource = () => grid.evaluate((node, initial) => (node as HTMLElementTagNameMap['revo-grid']).source === initial, source);
+
+  await start.click();
+  await editCell(grid, 1, 0, '125');
+  await expect(cell(grid, 1, 0)).toHaveText('125');
+  await expect(cell(grid, 1, 0)).toHaveClass(/grid-cell-staged/);
+  expect(await sameSource()).toBe(true);
+  await batch.getByRole('button', { name: 'Cancel' }).click();
+  await expect(cell(grid, 1, 0)).toHaveText('0');
+
+  await start.click();
+  await editCell(grid, 1, 0, '125');
+  await batch.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(batch).toHaveCount(0);
+  await expect(cell(grid, 1, 0)).toHaveText('125');
+  await expect(cell(grid, 1, 0)).not.toHaveClass(/grid-cell-staged/);
+  await expect(cell(grid, 1, 1)).toHaveText('1');
+  expect(await sameSource()).toBe(true);
+  await source.dispose();
+});

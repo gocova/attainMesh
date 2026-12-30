@@ -1,3 +1,4 @@
+import { findRowPositions, indexRows, markRowsValidated, storeSparseRows, type IndexedRows } from './sparse-rows.ts';
 import type { GenerateColumn } from './generated-column.ts';
 import type { Calculation, Cell, Column, ColumnId, Diagnostic, Draft, InputTable, Revision, RowKey, TableId, ValueType } from './project.ts';
 import { arithmeticUnit } from '../core/units.ts';
@@ -71,7 +72,7 @@ function validate(table: InputTable, keyEdits?: ReadonlyMap<RowKey, Cell>, diagn
     rowIds.add(key);
   }
   const keyId = table.keyColumn;
-  if (keyId === undefined) return;
+  if (keyId === undefined) { markRowsValidated(table); return; }
   const keyColumn = table.columns.find(c => c.id === keyId);
   if (!keyColumn) throw new Error('A key column is required.');
   if (keyColumn.type !== 'text') throw new Error('The key column must be text.');
@@ -95,6 +96,7 @@ function validate(table: InputTable, keyEdits?: ReadonlyMap<RowKey, Cell>, diagn
   if (diagnostics.length) return;
   if (invalidKey) throw new Error('Every row requires a nonempty text key.');
   if (duplicates.size) throw new Error('Duplicate keys are not allowed.');
+  markRowsValidated(table);
 }
 export function importCsv(preview: CsvPreview, mappings: readonly Mapping[], identity: number | (() => RowKey), id: TableId, columnIds: readonly ColumnId[]): InputTable {
   const keyIndex = typeof identity === 'number' ? identity : undefined;
@@ -498,64 +500,129 @@ function cellEditProblem(edit: CellEdit, hasRow: boolean, column: Column | undef
   else seen.set(edit.rowId, new Set([edit.columnId]));
 }
 
-function applyCellEdits(table: InputTable, edits: readonly CellEdit[]): InputTable {
+export function applyIndexedCellEdits(table: InputTable, edits: readonly CellEdit[]) {
+  return applyCellEdits(table, edits, indexRows(table, validate));
+}
+
+function applyCellEdits(table: InputTable, edits: readonly CellEdit[], index?: IndexedRows): {
+  table: InputTable;
+  changedColumns?: ReadonlySet<ColumnId>;
+} {
   if (table.grain === 'group') throw new Error('Grouped views are read-only.');
   if (!Array.isArray(edits)) throw new Error('Provide a list of cell edits.');
-  if (!edits.length) return table;
+  if (!edits.length) return { table, changedColumns: new Set() };
+  if (index?.validationError) index = undefined;
   const byRow = new Map<RowKey, Map<ColumnId, Cell>>();
   const columns = new Map(table.columns.map(column => [column.id, column]));
-  const positions = new Map<RowKey, number>();
+  const positions = index ? findRowPositions(table, new Set(edits.map(edit => edit?.rowId))) : findEditedRows(table, edits);
   const diagnostics: CellEditDiagnostic[] = [];
-  for (const edit of edits) {
-    if (!edit) throw new Error('An edited row is unavailable.');
-    positions.set(edit.rowId, -1);
-  }
-  let remaining = positions.size;
-  for (let index = 0; index < table.rows.length; index++) {
-    const { key } = table.rows[index];
-    if (positions.get(key) !== -1) continue;
-    positions.set(key, index);
-    if (--remaining === 0) break;
-  }
   const seen = new Map<RowKey, Set<ColumnId>>();
   const keyEdits = new Map<RowKey, Cell>();
   for (const edit of edits) {
+    if (!edit) throw new Error('An edited row is unavailable.');
     const { rowId, columnId } = edit;
-    const index = positions.get(rowId)!;
+    const position = positions.get(rowId);
     const column = columns.get(columnId);
-    let message = cellEditProblem(edit, index !== -1, column, seen);
-    if (!message && column) {
+    let message = cellEditProblem(edit, position !== undefined, column, seen);
+    if (!message && column && position !== undefined) {
       try {
         const value = convert(edit.value, column.type);
         const cells = byRow.get(rowId) ?? new Map<ColumnId, Cell>();
         cells.set(columnId, value);
         byRow.set(rowId, cells);
-        if (columnId === table.keyColumn && !(value === null && table.rows[index].awaitingKey)) keyEdits.set(rowId, value);
+        if (columnId === table.keyColumn && !(value === null && (index ? index.rowAt(position) : table.rows[position]).awaitingKey)) keyEdits.set(rowId, value);
         continue;
       } catch (error) {
-        message = `Row ${index + 1}, ${column.label}: ${error instanceof Error ? error.message : 'invalid value'}`;
+        message = `Row ${position + 1}, ${column.label}: ${error instanceof Error ? error.message : 'invalid value'}`;
       }
     }
     if (message) diagnostics.push({ rowId, columnId, message });
   }
   if (diagnostics.length && !keyEdits.size) throw new CellEditError(diagnostics);
-  const rows = table.rows.slice();
+  const rows = index ? undefined : table.rows.slice();
+  const changes = index ? new Map<number, InputTable['rows'][number]>() : undefined;
   for (const [rowId, cells] of byRow) {
-    const index = positions.get(rowId)!;
-    const row = table.rows[index];
+    const position = positions.get(rowId)!;
+    const row = index ? index.rowAt(position) : rows![position];
     const updated = { ...row.cells };
     for (const [id, value] of cells) updated[id] = value;
-    rows[index] = updateTableRow(table, row, updated, id => cells.has(id));
+    const next = updateTableRow(table, row, updated, id => cells.has(id));
+    if (changes) changes.set(position, next);
+    else rows![position] = next;
   }
-  const output = { ...table, rows };
+  if (index && changes) {
+    const keyChanges = validateIndexedKeys(table, index, positions, keyEdits, diagnostics);
+    if (diagnostics.length) throw new CellEditError(diagnostics);
+    updateCalculatedEdits(table, changes);
+    const changedColumns = new Set<ColumnId>();
+    for (const [position, row] of changes) {
+      const original = index.rowAt(position);
+      let changed = row.awaitingKey !== original.awaitingKey ||
+        row.generatedCells?.length !== original.generatedCells?.length;
+      for (const { id } of table.columns) {
+        if (Object.is(row.cells[id], original.cells[id])) continue;
+        changedColumns.add(id);
+        changed = true;
+      }
+      if (!changed) changes.delete(position);
+    }
+    return { table: storeSparseRows(table, index, changes, keyChanges), changedColumns };
+  }
+  const output = { ...table, rows: rows! };
   validate(output, keyEdits, diagnostics);
   if (diagnostics.length) throw new CellEditError(diagnostics);
   if (table.columns.some(column => column.calculation)) {
     const editedPositions = [...byRow.keys()].map(rowId => positions.get(rowId)!);
-    const calculated = calculateRows(editedPositions.map(index => rows[index]), table.columns);
-    editedPositions.forEach((index, offset) => { rows[index] = calculated[offset]; });
+    const calculated = calculateRows(editedPositions.map(position => rows![position]), table.columns);
+    editedPositions.forEach((position, offset) => { rows![position] = calculated[offset]; });
   }
-  return output;
+  return { table: output };
+}
+
+function findEditedRows(table: InputTable, edits: readonly CellEdit[]): ReadonlyMap<RowKey, number> {
+  const pending = new Set(edits.map(edit => edit?.rowId));
+  const positions = new Map<RowKey, number>();
+  const rows = table.rows;
+  for (let index = 0; index < rows.length && pending.size; index++) {
+    if (pending.delete(rows[index].key)) positions.set(rows[index].key, index);
+  }
+  return positions;
+}
+
+function updateCalculatedEdits(table: InputTable, changes: Map<number, InputTable['rows'][number]>): void {
+  if (!table.columns.some(column => column.calculation)) return;
+  const calculated = calculateRows([...changes.values()], table.columns);
+  let offset = 0;
+  for (const position of changes.keys()) changes.set(position, calculated[offset++]);
+}
+
+function validateIndexedKeys(table: InputTable, index: IndexedRows, positions: ReadonlyMap<RowKey, number>, edits: ReadonlyMap<RowKey, Cell>,
+  diagnostics: CellEditDiagnostic[]): ReadonlyMap<string, RowKey | null> {
+  const replacements = new Map<string, RowKey | null>();
+  if (!edits.size) return replacements;
+  const key = table.keyColumn!;
+  const counts = new Map<string, number>();
+  const candidates = new Set<string>();
+  for (const [rowId, value] of edits) {
+    const old = index.rowAt(positions.get(rowId)!).cells[key];
+    if (typeof old === 'string') replacements.set(old, null);
+    if (typeof value === 'string' && value.trim()) {
+      counts.set(value, (counts.get(value) ?? 0) + 1);
+      candidates.add(value);
+    }
+  }
+  const owners = index.findKeyOwners(candidates);
+  for (const [rowId, value] of edits) {
+    let message: string | undefined;
+    if (typeof value !== 'string' || !value.trim()) message = 'Every row requires a nonempty text key.';
+    else {
+      const owner = owners.get(value);
+      if ((owner !== undefined && !edits.has(owner)) || counts.get(value)! > 1) message = 'Duplicate keys are not allowed.';
+      else replacements.set(value, rowId);
+    }
+    if (message) diagnostics.push({ rowId, columnId: key, message });
+  }
+  return replacements;
 }
 
 function updateTableRow(table: InputTable, row: InputTable['rows'][number], cells: InputTable['rows'][number]['cells'], edited: (id: ColumnId) => boolean): InputTable['rows'][number] {
@@ -565,7 +632,7 @@ function updateTableRow(table: InputTable, row: InputTable['rows'][number], cell
 }
 
 export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
-  if (command.kind === 'edit-cells') return applyCellEdits(table, command.edits);
+  if (command.kind === 'edit-cells') return applyCellEdits(table, command.edits).table;
   const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn, grain: table.grain };
   const output = describeTableCommand(input, command);
   const { columns, rows: rowIds, keyColumn } = output;

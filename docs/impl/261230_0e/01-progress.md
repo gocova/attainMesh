@@ -48,3 +48,62 @@ The review reran the supplied local fixture and verified that the pre-Prompt sna
 - The checked-in benchmark also passed all 28 explicit replays and matched 2,500 paged rows. At batch size 128 it measured 6,938,009 tracked bytes with tiling disabled and 433,769 with tiling enabled.
 
 The 100× preview and 106× simulation ratios apply to their respective buffer counts. At batch size 128 the reviewed fresh-process simulation medians were 339.3 MiB legacy, 157.9 MiB before Prompt 01, and 157.5 MiB after review, with three processes per version. RSS includes the runtime and workers, source data, and caches. The checked-in [row-tiling benchmark](../261227_0E-draw_node_improvement/06-row-tiling-benchmark.md) reproduces the tiling comparison and provides replay and page parity checks. Its untiled control retains the newer buffer pool and uses a different baseline from the legacy revision.
+
+## Sparse revision follow-up
+
+Large, world-independent tables use an indexed commit when a batch addresses at most one eighth of the table. Row positions are shared across descendants. Key changes store ownership deltas, which support atomic swaps and remain independent across branches. Each revision stores changed rows and shares its row set and untouched column versions. Array reads and serialization materialize ordinary arrays on demand. After 32 patch layers, the next edit creates a checkpoint to bound lookup costs. Simulation replay uses the dense executor. Division warnings can still require scanning the materialized table.
+
+The same 100,000-row benchmark on Node v26.7.0 compares the sparse implementation with `9c24823`. Each Apply measurement starts with a staged batch and excludes grid rendering.
+
+| Batch | Prior Apply | Sparse Apply | Prior peak RSS | Sparse peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 ordinary edits | 16.15 ms | 0.46 ms | 158.8 MiB | 160.5 MiB |
+| 1,000 key edits | 16.54 ms | 0.72 ms | 162.1 MiB | 160.5 MiB |
+
+The first staging call took about 30–32 ms with index construction, compared with about 0.8–1.0 ms previously. That cost is shared across later edits and branches over the same indexed rows. A supplemental paired run measured retained heap after garbage collection with the new revision held and before requesting its row array. For 1,000 edits, retained heap dropped from about 1.70 MB to 119 KB for ordinary cells and 183 KB for key cells. For one edit, warm Apply dropped from about 16–17 ms to 0.055–0.058 ms, and measured retained heap dropped from about 1.60 MB to 1.4 KB.
+
+All 29 simulation summaries with an upstream edit matched. At batch size 256 the median worker time was 828.1 ms before and 835.4 ms after, with the same 865,769-byte tracked peak. The batch-size-128 unedited fixture retained its 433,769-byte tracked peak, compared with 46,106,009 bytes before the earlier optimization. All 26 preview pages matched in each case. Warm worker round trips were 0.46 ms with the fix and 75.59 ms with the legacy worker lifecycle. Generated-column buffers remained at 900 bytes per page, compared with 90,000 bytes per world before paging.
+
+TypeScript checking, the production build, and all 103 Node tests passed. The sparse revision test covers sharing, key swaps and reuse, conflicts on historical branches, structured cloning, exact replay, and checkpointing. Four focused Chromium tests passed for cell batches, preview pages, picker rendering, and tiled replay.
+
+## Cold staging and browser edit path
+
+Staging now looks up only the requested addresses in the existing revision row keys and remembers a bounded set of recent positions. Apply reuses validation already performed on the immutable input. Key edits look up only their candidate values against the existing key column and sparse key changes. The first edit builds no full-table row or key maps on an imported table. An input without prior model validation still gets its normal validation before indexed Apply. The editable spreadsheet patches affected source rows and refreshes the viewport when row order is stable. Changing row order or opening an unrelated revision still builds a new grid source.
+
+### Chromium end to end
+
+Three fresh pages per variant imported the same 100,000-row, two-column CSV into the production application, pasted a cold batch and applied it, then pasted and applied a warm batch on the same visible rows. The timed edit starts at the paste event and stops after the committed cell renders. The total chain adds CSV upload, mapping, import, initial grid render, batch open and focus, and both edits. It excludes manual think time. The benchmark checked the first rendered cell and the last pasted value. Heap values are renderer JS heap, with frame samples during the two edits and a retained-heap reading after GC.
+
+| Edits per batch | Measure | Prior sparse implementation | Selective lookups and grid patches |
+| --- | --- | ---: | ---: |
+| 1 | Cold stage / Apply through render | 44.7 / 27.5 ms | 6.1 / 16.9 ms |
+| 1 | Warm edit through render | 47.7 ms | 33.3 ms |
+| 1 | Import and both edits | 620.3 ms | 516.6 ms |
+| 1 | Sampled edit peak / retained heap | 100.1 / 31.7 MiB | 26.3 / 19.7 MiB |
+| 1,000 | Cold stage / Apply through render | 44.3 / 27.3 ms | 8.6 / 16.9 ms |
+| 1,000 | Warm edit through render | 49.0 ms | 33.2 ms |
+| 1,000 | Import and both edits | 623.6 ms | 516.6 ms |
+| 1,000 | Sampled edit peak / retained heap | 104.0 / 32.0 MiB | 27.1 / 20.1 MiB |
+
+Median import-to-grid latency was 455–456 ms before and 438–440 ms after across the two browser fixtures. Retained heap after import and before editing was 22.6 MiB before and 18.8 MiB after. Browser-imported rows use automatic stable identities. The Node comparison below exercises editable business keys separately.
+
+### Node model chain
+
+Each process parsed and imported the same 100,000-row keyed table and initialized its graph. The cold batch edits the first rows. The warm batch edits previously unseen rows at the end. Each batch includes staging, Apply, and the first full row and changed-column view read. Each figure is the median across three fresh processes, each with seven timed trials after warm-up. Heap samples include import and both edits. Process RSS includes the runtime. These figures compare complete chains, so the cost of validating and storing source data is included.
+
+| Batch | Cold stage | Cold edit and reads | Warm edit and reads | Import and both edits | Sampled heap / retained heap / peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 ordinary cell | 15.68 → 0.020 ms | 16.73 → 0.99 ms | 0.78 → 1.09 ms | 73.43 → 56.72 ms | 79.6 → 56.6 / 25.2 → 18.3 / 245.3 → 228.6 MiB |
+| 1 key cell | 15.17 → 0.019 ms | 16.80 → 1.42 ms | 1.26 → 1.23 ms | 75.39 → 55.37 ms | 79.6 → 56.6 / 25.2 → 18.3 / 247.1 → 225.9 MiB |
+| 1,000 ordinary cells | 11.21 → 0.63 ms | 13.50 → 2.53 ms | 2.21 → 4.21 ms | 67.64 → 60.16 ms | 75.4 → 61.6 / 24.3 → 17.3 / 262.1 → 240.9 MiB |
+| 1,000 key cells | 10.80 → 0.63 ms | 14.24 → 5.51 ms | 3.53 → 6.66 ms | 70.90 → 67.13 ms | 80.4 → 64.1 / 24.2 → 17.3 / 265.5 → 241.7 MiB |
+
+A cold single-cell staging operation was about 780× faster in Node. The Chromium edit and the combined chain improve by smaller factors. Warm model batches addressing previously unseen rows or unfamiliar keys can pay for a targeted scan that the former full-table maps avoided.
+
+### Simulation and preview checks
+
+The edited 2,000-row, 1,537-world fixture at batch size 256 matched all 29 summaries. Median worker time was 840.0 → 842.7 ms with the same 865,769-byte tracked peak. On the unedited fixture at batch size 128, the worker took 851.8 → 851.3 ms and used 433,769 tracked bytes, compared with 46,106,009 before the earlier simulation optimization. Three fresh processes measured a median 151.1 → 152.5 MiB peak RSS for that unedited fixture.
+
+The 10,000-row preview matched all 26 pages both with and without the upstream edit. The warm unedited worker round trip was 0.523 → 0.485 ms, with 900 bytes of generated-column buffers in both cases. The legacy worker lifecycle took 78.49 ms and allocated 90,000 generated-column bytes. The edited preview was 0.471 → 0.462 ms.
+
+TypeScript checking, production builds, and all 103 Node tests passed. Six targeted Chromium tests passed, including a large-table regression test that checks the grid source survives staged edits, cancellation, and Apply. The other cases cover historical branching, page parity, picker rendering, and tiled replay.

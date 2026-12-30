@@ -1,6 +1,7 @@
 import { resolveGenerator } from './generator.ts';
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, ProjectVariable, Revision, RowKey, TableId } from './project.ts';
-import { applyTableCommand, CellEditError, sameCellEdits, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
+import { applyIndexedCellEdits, applyTableCommand, CellEditError, sameCellEdits, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
+import { canStoreSparseRows, registerRowLayout } from './sparse-rows.ts';
 import { joinTables } from './table-join.ts';
 import { concatTables } from './table-concat.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
@@ -57,7 +58,29 @@ function snapshot(table: InputTable, id: string, nodeId: NodeId, parent?: TableR
     return previous && rowSet === parent?.rowSet && sameColumn(previous.column, column) && equalArray(previous.values, values)
       ? previous : { id: `${id}:${column.id}`, column, values };
   });
+  registerRowLayout(table, rowSet.keys, columns.find(entry => entry.column.id === table.keyColumn)?.values);
   return { id, tableId: table.id, nodeId, parent: parent?.id, rowSet, columns, table };
+}
+
+function snapshotCellEdits(table: InputTable, id: string, nodeId: NodeId, parent: TableRevision,
+  changedColumns: ReadonlySet<ColumnId>): TableRevision {
+  const columns = parent.columns.map(previous => {
+    const column = previous.column;
+    if (!changedColumns.has(column.id)) return previous;
+    let view: WeakRef<readonly (Cell | undefined)[]> | undefined;
+    return {
+      id: `${id}:${column.id}`, column,
+      get values() {
+        let values = view?.deref();
+        if (!values) {
+          values = table.rows.map(row => row.cells[column.id]);
+          view = new WeakRef(values);
+        }
+        return values;
+      },
+    };
+  });
+  return { id, tableId: table.id, nodeId, parent: parent.id, rowSet: parent.rowSet, columns, table };
 }
 
 function restoreKeyVisibility(graph: TableGraph): TableGraph {
@@ -476,30 +499,40 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     id: nodeId, operator: `table.${stored.kind}`,
     inputs: right ? [input.nodeId, right.nodeId] : [input.nodeId], params: { command: stored },
   };
-  const needsGeneration = stored.kind === 'generate-column' || inputs.some(revision => revision.table.columns.some(column => column.worldVarying));
-  const sourceTables = new Map<string, InputTable>();
-  const definitions = new Map<NodeId, UnifiedNode>();
-  for (const revision of inputs) {
-    addRevisionInput(graph, revision, sourceTables, definitions, needsGeneration);
-  }
-  definitions.set(nodeId, definition);
-  const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
-  const result = executeUnified(plan, tableExecutionSources({ sources: [...sourceTables] }),
-    needsGeneration ? authoringLimits : undefined);
-  const failure = result.diagnostics.find(entry => entry.severity === 'error');
-  if (failure) {
-    if (failure.node === nodeId && stored.kind === 'edit-cells') {
-      if (result.cause instanceof CellEditError) throw result.cause;
-      // If planning rejected the addresses, collect all cell errors on the observed input.
-      if (failure.code === 'invalid-table-command') applyTableCommand(input.table, stored);
+  let table: InputTable;
+  let changedColumns: ReadonlySet<ColumnId> | undefined;
+  if (stored.kind === 'edit-cells' && canStoreSparseRows(input.table, stored.edits.length)) {
+    ({ table, changedColumns } = applyIndexedCellEdits(input.table, stored.edits));
+  } else {
+    const needsGeneration = stored.kind === 'generate-column' || inputs.some(revision => revision.table.columns.some(column => column.worldVarying));
+    const sourceTables = new Map<string, InputTable>();
+    const definitions = new Map<NodeId, UnifiedNode>();
+    for (const revision of inputs) {
+      addRevisionInput(graph, revision, sourceTables, definitions, needsGeneration);
     }
-    throw new Error(failure.message);
+    definitions.set(nodeId, definition);
+    const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, draft.project.variables ?? [])));
+    const result = executeUnified(plan, tableExecutionSources({ sources: [...sourceTables] }),
+      needsGeneration ? authoringLimits : undefined);
+    const failure = result.diagnostics.find(entry => entry.severity === 'error');
+    if (failure) {
+      if (failure.node === nodeId && stored.kind === 'edit-cells') {
+        if (result.cause instanceof CellEditError) throw result.cause;
+        // If planning rejected the addresses, collect all cell errors on the observed input.
+        if (failure.code === 'invalid-table-command') applyTableCommand(input.table, stored);
+      }
+      throw new Error(failure.message);
+    }
+    const output = result.outputs.get(nodeId);
+    if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
+    table = output.table;
   }
-  const output = result.outputs.get(nodeId);
-  if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
-  const table = output.table;
-  const revision = snapshot(table, revisionId, nodeId, input);
-  if (!(options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length) && stored.kind !== 'filter' && stored.kind !== 'sort-rows' && stored.kind !== 'group-by' && stored.kind !== 'join' && stored.kind !== 'concat'
+  const clearsReopenedBatch = options?.replaceCells && stored.kind === 'edit-cells' && !stored.edits.length;
+  if (changedColumns && table === input.table && !clearsReopenedBatch) return draft;
+  const revision = changedColumns
+    ? snapshotCellEdits(table, revisionId, nodeId, input, changedColumns)
+    : snapshot(table, revisionId, nodeId, input);
+  if (!changedColumns && !clearsReopenedBatch && stored.kind !== 'filter' && stored.kind !== 'sort-rows' && stored.kind !== 'group-by' && stored.kind !== 'join' && stored.kind !== 'concat'
       && revision.rowSet === input.rowSet && equalArray(revision.columns, input.columns)
       && table.rows.every((row, index) => equalArray(row.generatedCells ?? [], input.table.rows[index].generatedCells ?? []))) return draft;
   const label = options?.label ?? (input !== selected ? previousNode?.label : undefined);

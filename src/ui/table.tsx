@@ -45,6 +45,7 @@ function EditableTable(props: {
   table: InputTable;
   batch: CellBatchControls;
   revision: string;
+  rowKeys?: readonly RowKey[];
   edit: (action: TableCommand, revisedOutput?: string) => InputTable | undefined;
   report: (message: string) => void;
   message: string;
@@ -77,16 +78,14 @@ function EditableTable(props: {
   let previousRevision: string | undefined;
   let lastEdit: InputTable | undefined;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
-  const rows = createMemo(() => new Map(props.table.rows.map(row => [row.key, row])));
   const rowColumns = () => visibleColumns(props.table).filter(col => !col.calculation && !col.worldVarying);
   const columnIds = () => visibleColumns(props.table).map(column => column.id);
   createEffect(() => ({ current: sort(), columns: columns() }), state => { if (state.current && !state.columns.has(state.current.column)) setSort(undefined); });
   const rowIds = createMemo(() => {
-    const ids = props.table.rows.map(row => row.key);
     const selected = sort();
-    if (!selected) return ids;
-    return ids.sort((a, b) => compareCells(visibleCell(rows().get(a)!, selected.column),
-      visibleCell(rows().get(b)!, selected.column), selected.direction));
+    if (!selected) return props.rowKeys ?? props.table.rows.map(row => row.key);
+    return props.table.rows.slice().sort((a, b) => compareCells(visibleCell(a, selected.column),
+      visibleCell(b, selected.column), selected.direction)).map(row => row.key);
   });
   createEffect(() => ({ revision: props.revision, table: props.table }), current => {
     if (previousRevision !== undefined && previousRevision !== current.revision) {
@@ -231,10 +230,10 @@ function EditableTable(props: {
       </div>
     }</Show>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
+      <Spreadsheet table={props.table} revision={props.revision} rows={rowIds()} inTableOrder={!sort()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
         tableActions={<Show when={!props.batch.current}>
           <Show when={props.table.grain !== 'group'}>
-            <button type="button" disabled={!props.table.rows.length || !rowColumns().length} onClick={() => { props.report(''); props.batch.start(props.table.id, props.revision); }}><OperatorIcon operation="table.edit-cells" />Edit cells</button>
+            <button type="button" disabled={!rowIds().length || !rowColumns().length} onClick={() => { props.report(''); props.batch.start(props.table.id, props.revision); }}><OperatorIcon operation="table.edit-cells" />Edit cells</button>
           </Show>
           <Show when={props.sourceEditable}>
             <button type="button" ref={newRowButton} onClick={openNewRow}><OperatorIcon operation="table.add-row" />Add row</button>
@@ -361,7 +360,7 @@ export default function TableEditor(props: Props) {
           <Show when={selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId]}>
             <div class="table-toolbar">Historical preview. Current results use the latest committed revision.</div>
           </Show>
-          <EditableTable openGenerateColumn={props.openGenerateColumn} batch={props.batch} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} revision={batchInput()?.id ?? selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
+          <EditableTable openGenerateColumn={props.openGenerateColumn} batch={props.batch} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} registerEditCalculation={props.registerEditCalculation} table={selectedTable()} rowKeys={(batchInput() ?? selectedRevision())?.rowSet.keys} revision={batchInput()?.id ?? selectedRevision()?.id ?? ''} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} calculation={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'calculate-column' ? command : undefined; })()} calculationInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
         </>;
       }}
     </For>

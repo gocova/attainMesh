@@ -3,6 +3,7 @@ import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
+import { changedTableRows, findRowPositions, tableRowAt } from '../model/sparse-rows.ts';
 import { parseClipboardRange, cellEditAddress, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
@@ -20,6 +21,7 @@ function gridOperatorIcon(h: HyperFunc<VNode>, operation: string) {
 }
 type Props = {
   table: InputTable; revision: string; rows: readonly RowKey[];
+  inTableOrder?: boolean;
   fixedColumns?: boolean;
   readOnly?: boolean;
   viewHidden?: boolean;
@@ -84,7 +86,7 @@ function cellEditor(multiline: boolean): EditorCtrCallable {
 
 export default function Spreadsheet(props: Props) {
   const grid: Grid = document.createElement('revo-grid');
-  const preview = () => props.fixedColumns && props.readOnly;
+  const preview = () => !!(props.fixedColumns && props.readOnly);
   const [renderedTable, setRenderedTable] = createSignal<InputTable>();
   const viewHidden = () => props.viewHidden || (preview() && renderedTable() !== props.table);
   const columns = createMemo(() => visibleColumns(props.table));
@@ -192,10 +194,9 @@ export default function Spreadsheet(props: Props) {
   function fail(error: unknown) { props.report?.(error instanceof Error ? error.message : 'Edit failed.'); }
   function commit(rowId: RowKey, columnId: ColumnId, values: (string | null)[][], initialVersion: number) {
     if (disposed || initialVersion !== version) throw new Error('The selected revision changed; try again.');
-    const row = props.table.rows.findIndex(item => item.key === rowId);
     const displayedColumns = columns();
     const column = displayedColumns.findIndex(item => item.id === columnId);
-    if (row < 0 || column < 0) throw new Error('The selected cell is no longer available.');
+    if (column < 0) throw new Error('The selected cell is no longer available.');
     if (props.batch?.current) {
       const start = props.rows.indexOf(rowId), width = values[0]?.length;
       if (!width || values.some(line => line.length !== width)) throw new Error('Enter a rectangular range.');
@@ -210,6 +211,8 @@ export default function Spreadsheet(props: Props) {
       props.batch.stage(edits);
       return props.table;
     }
+    const row = findRowPositions(props.table, new Set([rowId])).get(rowId);
+    if (row === undefined) throw new Error('The selected cell is no longer available.');
     if (props.sort && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
     const old = props.table;
     restoreCell = { row: rowId, column: columnId, x: column, y: props.rows.indexOf(rowId) };
@@ -274,7 +277,8 @@ export default function Spreadsheet(props: Props) {
     editing = undefined;
     try {
       const pending = staged().get(context.row);
-      const row = context.table.rows.find(row => row.key === context.row);
+      const position = props.inTableOrder ? context.index : findRowPositions(context.table, new Set([context.row])).get(context.row);
+      const row = position === undefined ? undefined : tableRowAt(context.table, position);
       const current = pending?.has(context.column)
         ? pending.get(context.column) : row && visibleCell(row, context.column);
       const value = event.detail.val === '' && current !== '' ? null : event.detail.val;
@@ -337,6 +341,22 @@ export default function Spreadsheet(props: Props) {
   });
   let batchActive = false;
   let fixedHeaders: ReturnType<typeof visibleColumns> | undefined;
+  let previousTable: InputTable | undefined;
+  let previousStaged: ReturnType<typeof staged> | undefined;
+  let models: Record<string | symbol, Cell | undefined>[];
+  function gridRow(row: InputTable['rows'][number] | undefined, draft: ReadonlyMap<ColumnId, string | null> | undefined, isPreview: boolean) {
+    const cells: Record<string | symbol, Cell | undefined> = { ...row?.cells };
+    for (const column of row?.generatedCells ?? []) cells[column] = null;
+    for (const [column, value] of draft ?? []) cells[column] = value;
+    if (isPreview) cells[previewRowVersion] = version;
+    return cells;
+  }
+  function refreshSource(model: Record<string | symbol, Cell | undefined>, row: InputTable['rows'][number] | undefined,
+    draft: ReadonlyMap<ColumnId, string | null> | undefined) {
+    const cells = gridRow(row, draft, false);
+    for (const key of Object.keys(model)) if (!Object.hasOwn(cells, key)) delete model[key];
+    Object.assign(model, cells);
+  }
   createEffect(() => ({ table: props.table, columns: columns(), revision: props.revision, rows: props.rows, sort: props.sort, filters: props.filters,
     active: !!props.batch?.current, staged: staged(), invalid: invalid() }), state => {
     const changed = previousRevision !== undefined && (state.revision !== previousRevision || state.rows !== previousRows || batchActive !== state.active);
@@ -350,6 +370,7 @@ export default function Spreadsheet(props: Props) {
       restoreCell = undefined;
       if (!target) void grid.clearFocus();
     }
+    const sameOrder = state.rows === previousRows;
     previousRevision = state.revision;
     previousRows = state.rows;
     const isPreview = preview();
@@ -389,14 +410,34 @@ export default function Spreadsheet(props: Props) {
       };
     });
     fixedHeaders = isPreview ? state.columns : undefined;
-    const byId = new Map(state.table.rows.map(row => [row.key, row]));
+    const patch = previousTable && changedTableRows(previousTable, state.table);
     displayedRows = state.rows;
-    grid.source = state.rows.map(id => {
-      const row = byId.get(id);
-      const hidden = row?.generatedCells?.map(column => [column, null]) ?? [];
-      return { ...row?.cells, ...Object.fromEntries(hidden), ...Object.fromEntries(state.staged.get(id) ?? []),
-        ...(isPreview && { [previewRowVersion]: version }) };
-    });
+    if (!isPreview && models && sameOrder && (previousTable === state.table || (patch && props.inTableOrder))) {
+      const affected = new Set([...previousStaged?.keys() ?? [], ...state.staged.keys()]);
+      if (patch) for (const row of patch.values()) affected.add(row.key);
+      const positions = findRowPositions(state.table, affected);
+      if (props.inTableOrder) {
+        for (const [id, position] of positions) refreshSource(models[position], tableRowAt(state.table, position), state.staged.get(id));
+      } else {
+        // The order may be sorted locally. Resolve only the edited rows in that order.
+        for (let i = 0; i < state.rows.length && affected.size; i++) {
+          const id = state.rows[i];
+          if (!affected.delete(id)) continue;
+          const position = positions.get(id);
+          if (position !== undefined) refreshSource(models[i], tableRowAt(state.table, position), state.staged.get(id));
+        }
+      }
+      // RevoGrid keeps the source objects when it copies the source array.
+      // Refresh the viewport so content and staged/invalid cell properties are read together.
+      void grid.refresh('rgRow');
+    } else {
+      const byId = props.inTableOrder ? undefined : new Map(state.table.rows.map(row => [row.key, row]));
+      const rows = props.inTableOrder ? state.table.rows : undefined;
+      models = state.rows.map((id, index) => gridRow(rows ? rows[index] : byId?.get(id), state.staged.get(id), isPreview));
+      grid.source = models;
+    }
+    previousTable = state.table;
+    previousStaged = state.staged;
     if (target) {
       const y = state.rows.indexOf(target.row), x = state.columns.findIndex(column => column.id === target.column);
       if (x < 0 || y < 0) void grid.clearFocus();
