@@ -1,0 +1,10 @@
+# Prompt 3. Extract the preview session and worker boundary
+
+Implement the transport boundary for **Preview world on a generated-column table**. Read G1–G3 and D3 in [the audit](audit.md) and O3 in [operator conformance](operator-conformance.md). Build on existing pure page-local preparation, tiled simulation, and unified execution.
+
+1. Separate protocol types, manifest construction, worker execution, and browser transport. Provide a transport-neutral handler with per-session state and explicit request/reply APIs. Make the worker entry bind the handler to `self`. Inject worker creation into the browser client and inject time or IDs where tests need deterministic metadata.
+2. Move selection of draft, completed, and explicitly captured preview and the latest-reply policy into a Node-testable application service. Keep picker, page controls, rendering, and focus in Solid. Keep request correlation in transport and snapshot/target validation in the handler. Represent the table/revision/target/world/page tuple explicitly.
+3. Preserve page-local eligibility, the full replay fallback, bounds, payload checks, stable world and row addressing, buffer reuse, and tiled execution. Share generated-value binding validation where page-local proof and normal execution perform the same checks. Treat the finite-draw guarantee and conservative fallback as explicit obligations.
+4. Enforce D3. Test the handler directly and transport with an injected fake worker. Avoid monkey-patching global `Worker` or `self` in the new tests.
+
+Acceptance covers stale or mismatched replies, supersession and cancellation, manifest changes, invalid target/world/page, empty pages, oversized-page recovery, and captured replay after a draft edit. Compare page-local and full output by row ID, values and validity across sort/filter and several fixed worlds. Include an invalid off-page binding, an ineligible route, and a short final batch. Verify both row-tiled and normal execution where applicable. Run TypeScript checking and the Node suite. Verify browser worker wiring and the preview flows when available.

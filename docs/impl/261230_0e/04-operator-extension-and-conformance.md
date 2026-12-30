@@ -1,0 +1,10 @@
+# Prompt 4. Make the operator registry a conformance gate
+
+Make operator authoring a focused change. Read D4 and the four-priority mapping in [the audit](audit.md), and implement [the operator conformance design](operator-conformance.md). Start with the three audited operators and extend the gate to every registered ID.
+
+1. Organize operator definitions by their actual responsibilities around the existing unified registry. Co-locate parameter, schema, validation, and execution rules for each migrated operator. Keep command names, parameter formats, diagnostics relied on by existing callers, and engine behavior compatible.
+2. Replace generic planner checks that compare operator objects with explicit semantic capabilities where applicable. Keep exact-preview and row-tiling eligibility conservative and separately tested. Keep form labels and presentation metadata at the UI boundary. Document whether a new user-facing operator needs an editor, compiler mapping, or optimization support.
+3. Make the existing Node test command run the conformance suite by registry ID, including aliases. Every ID needs a positive and negative case and applicable capability checks. Reuse existing fixtures, use independent goldens, and fail for missing or orphaned entries. Add D4 dependency coverage for operators and registry composition.
+4. Prove the extension path using a migrated operator. Report which locations define its behavior, register it, test it, and expose it to users. A routine operator must not require a generic planner or worker change unless it adds a new engine capability. Keep feature work in scope for the selected migrations.
+
+Acceptance requires deterministic schema, diagnostics, values, validity, ordering, immutability, and world-partition tests as applicable. Run by the normal planner/executor paths. Preserve existing exact replay and the distinction between borrowed and produced buffers. Run TypeScript checking and the complete Node suite. Report registry coverage by ID and browser verification separately.
