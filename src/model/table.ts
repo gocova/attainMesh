@@ -64,17 +64,37 @@ function column(id: ColumnId, mapping: Mapping): Column {
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Enter a three-letter currency code.');
   return { id, label: mapping.label, type: 'money', currency };
 }
-function validate(table: InputTable): void {
-  if (new Set(table.rows.map(row => row.key)).size !== table.rows.length ||
-      table.rows.some(row => typeof row.key !== 'string' || !row.key.trim())) throw new Error('Row identities must be nonempty and unique.');
+function validate(table: InputTable, keyEdits?: ReadonlyMap<RowKey, Cell>, diagnostics: CellEditDiagnostic[] = []): void {
+  const rowIds = new Set<RowKey>();
+  for (const { key } of table.rows) {
+    if (typeof key !== 'string' || !key.trim() || rowIds.has(key)) throw new Error('Row identities must be nonempty and unique.');
+    rowIds.add(key);
+  }
   const keyId = table.keyColumn;
   if (keyId === undefined) return;
   const keyColumn = table.columns.find(c => c.id === keyId);
   if (!keyColumn) throw new Error('A key column is required.');
   if (keyColumn.type !== 'text') throw new Error('The key column must be text.');
-  const keys = table.rows.filter(row => !(row.awaitingKey && row.cells[keyId] == null)).map(row => row.cells[keyId]);
-  if (keys.some(key => typeof key !== 'string' || !key.trim())) throw new Error('Every row requires a nonempty text key.');
-  if (new Set(keys).size !== keys.length) throw new Error('Duplicate keys are not allowed.');
+  const keys = new Set<Cell | undefined>();
+  const duplicates = new Set<Cell | undefined>();
+  let invalidKey = false;
+  for (const row of table.rows) {
+    const value = row.cells[keyId];
+    if (row.awaitingKey && value == null) continue;
+    if (typeof value !== 'string' || !value.trim()) invalidKey = true;
+    if (keys.has(value)) duplicates.add(value);
+    else keys.add(value);
+  }
+  if (keyEdits?.size) {
+    for (const [rowId, value] of keyEdits) {
+      const message = typeof value !== 'string' || !value.trim() ? 'Every row requires a nonempty text key.'
+        : duplicates.has(value) ? 'Duplicate keys are not allowed.' : '';
+      if (message) diagnostics.push({ rowId, columnId: keyId, message });
+    }
+  }
+  if (diagnostics.length) return;
+  if (invalidKey) throw new Error('Every row requires a nonempty text key.');
+  if (duplicates.size) throw new Error('Duplicate keys are not allowed.');
 }
 export function importCsv(preview: CsvPreview, mappings: readonly Mapping[], identity: number | (() => RowKey), id: TableId, columnIds: readonly ColumnId[]): InputTable {
   const keyIndex = typeof identity === 'number' ? identity : undefined;
@@ -330,19 +350,19 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     if (editedColumns.some(col => col.calculation)) throw new Error('Calculated columns are read-only.');
   } else if (command.kind === 'edit-cells') {
     if (!Array.isArray(command.edits)) throw new Error('Provide a list of cell edits.');
-    const rowIds = new Set(rows);
-    const byColumn = new Map(columns.map(column => [column.id, column]));
-    const seen = new Map<RowKey, Set<ColumnId>>();
-    for (const edit of command.edits) {
-      if (!edit || !rowIds.has(edit.rowId)) throw new Error('An edited row is unavailable.');
-      const column = byColumn.get(edit.columnId);
-      if (!column) throw new Error('An edited column is unavailable.');
-      if (column.worldVarying) throw new Error('Generated columns are read-only.');
-      if (column.calculation) throw new Error('Calculated columns are read-only.');
-      const edited = seen.get(edit.rowId) ?? new Set<ColumnId>();
-      if (edited.has(edit.columnId)) throw new Error('A cell can only be edited once in a batch.');
-      edited.add(edit.columnId);
-      seen.set(edit.rowId, edited);
+    if (command.edits.length) {
+      const missingRows = new Set(command.edits.map(edit => edit?.rowId));
+      for (const row of rows) {
+        missingRows.delete(row);
+        if (!missingRows.size) break;
+      }
+      const byColumn = new Map(columns.map(column => [column.id, column]));
+      const seen = new Map<RowKey, Set<ColumnId>>();
+      for (const edit of command.edits) {
+        if (!edit) throw new Error('An edited row is unavailable.');
+        const message = cellEditProblem(edit, !missingRows.has(edit.rowId), byColumn.get(edit.columnId), seen);
+        if (message) throw new Error(message);
+      }
     }
   } else if (command.kind === 'add-row') {
     if (typeof command.rowId !== 'string' || !command.rowId.trim()) throw new Error('A row requires a nonempty identity.');
@@ -446,7 +466,106 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
   return columns === input.columns && rows === input.rows ? input : { ...input, columns, rows };
 }
 
+export const cellEditAddress = (edit: Pick<CellEdit, 'rowId' | 'columnId'>) => JSON.stringify([edit.rowId, edit.columnId]);
+
+export function sameCellEdits(a: readonly CellEdit[], b: readonly CellEdit[]): boolean {
+  if (a.length !== b.length) return false;
+  const values = new Map(a.map(edit => [cellEditAddress(edit), edit.value]));
+  return values.size === a.length && b.every(edit => {
+    const address = cellEditAddress(edit);
+    return values.get(address) === edit.value && values.delete(address);
+  });
+}
+
+export type CellEditDiagnostic = { readonly rowId: RowKey; readonly columnId: ColumnId; readonly message: string };
+export class CellEditError extends Error {
+  readonly diagnostics: readonly CellEditDiagnostic[];
+
+  constructor(diagnostics: readonly CellEditDiagnostic[]) {
+    super(diagnostics[0].message);
+    this.diagnostics = diagnostics;
+  }
+}
+
+function cellEditProblem(edit: CellEdit, hasRow: boolean, column: Column | undefined, seen: Map<RowKey, Set<ColumnId>>): string | undefined {
+  if (!hasRow) return 'An edited row is unavailable.';
+  if (!column) return 'An edited column is unavailable.';
+  if (column.worldVarying) return 'Generated columns are read-only.';
+  if (column.calculation) return 'Calculated columns are read-only.';
+  const edited = seen.get(edit.rowId);
+  if (edited?.has(edit.columnId)) return 'A cell can only be edited once in a batch.';
+  if (edited) edited.add(edit.columnId);
+  else seen.set(edit.rowId, new Set([edit.columnId]));
+}
+
+function applyCellEdits(table: InputTable, edits: readonly CellEdit[]): InputTable {
+  if (table.grain === 'group') throw new Error('Grouped views are read-only.');
+  if (!Array.isArray(edits)) throw new Error('Provide a list of cell edits.');
+  if (!edits.length) return table;
+  const byRow = new Map<RowKey, Map<ColumnId, Cell>>();
+  const columns = new Map(table.columns.map(column => [column.id, column]));
+  const positions = new Map<RowKey, number>();
+  const diagnostics: CellEditDiagnostic[] = [];
+  for (const edit of edits) {
+    if (!edit) throw new Error('An edited row is unavailable.');
+    positions.set(edit.rowId, -1);
+  }
+  let remaining = positions.size;
+  for (let index = 0; index < table.rows.length; index++) {
+    const { key } = table.rows[index];
+    if (positions.get(key) !== -1) continue;
+    positions.set(key, index);
+    if (--remaining === 0) break;
+  }
+  const seen = new Map<RowKey, Set<ColumnId>>();
+  const keyEdits = new Map<RowKey, Cell>();
+  for (const edit of edits) {
+    const { rowId, columnId } = edit;
+    const index = positions.get(rowId)!;
+    const column = columns.get(columnId);
+    let message = cellEditProblem(edit, index !== -1, column, seen);
+    if (!message && column) {
+      try {
+        const value = convert(edit.value, column.type);
+        const cells = byRow.get(rowId) ?? new Map<ColumnId, Cell>();
+        cells.set(columnId, value);
+        byRow.set(rowId, cells);
+        if (columnId === table.keyColumn && !(value === null && table.rows[index].awaitingKey)) keyEdits.set(rowId, value);
+        continue;
+      } catch (error) {
+        message = `Row ${index + 1}, ${column.label}: ${error instanceof Error ? error.message : 'invalid value'}`;
+      }
+    }
+    if (message) diagnostics.push({ rowId, columnId, message });
+  }
+  if (diagnostics.length && !keyEdits.size) throw new CellEditError(diagnostics);
+  const rows = table.rows.slice();
+  for (const [rowId, cells] of byRow) {
+    const index = positions.get(rowId)!;
+    const row = table.rows[index];
+    const updated = { ...row.cells };
+    for (const [id, value] of cells) updated[id] = value;
+    rows[index] = updateTableRow(table, row, updated, id => cells.has(id));
+  }
+  const output = { ...table, rows };
+  validate(output, keyEdits, diagnostics);
+  if (diagnostics.length) throw new CellEditError(diagnostics);
+  if (table.columns.some(column => column.calculation)) {
+    const editedPositions = [...byRow.keys()].map(rowId => positions.get(rowId)!);
+    const calculated = calculateRows(editedPositions.map(index => rows[index]), table.columns);
+    editedPositions.forEach((index, offset) => { rows[index] = calculated[offset]; });
+  }
+  return output;
+}
+
+function updateTableRow(table: InputTable, row: InputTable['rows'][number], cells: InputTable['rows'][number]['cells'], edited: (id: ColumnId) => boolean): InputTable['rows'][number] {
+  const generatedCells = row.generatedCells?.filter(id => !edited(id));
+  const awaitingKey = row.awaitingKey && (table.keyColumn === undefined || cells[table.keyColumn] == null);
+  return { key: row.key, cells, ...(generatedCells?.length && { generatedCells }), ...(awaitingKey && { awaitingKey }) };
+}
+
 export function applyTableCommand(table: InputTable, command: TableCommand): InputTable {
+  if (command.kind === 'edit-cells') return applyCellEdits(table, command.edits);
   const input = { columns: table.columns, rows: table.rows.map(row => row.key), keyColumn: table.keyColumn, grain: table.grain };
   const output = describeTableCommand(input, command);
   const { columns, rows: rowIds, keyColumn } = output;
@@ -473,11 +592,6 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
     return resized;
   }
   let rows = table.rows;
-  function updateCells(row: InputTable['rows'][number], cells: InputTable['rows'][number]['cells'], edited: (id: ColumnId) => boolean): InputTable['rows'][number] {
-    const generatedCells = row.generatedCells?.filter(id => !edited(id));
-    const awaitingKey = row.awaitingKey && (table.keyColumn === undefined || cells[table.keyColumn] == null);
-    return { key: row.key, cells, ...(generatedCells?.length && { generatedCells }), ...(awaitingKey && { awaitingKey }) };
-  }
   switch (command.kind) {
     case 'range': {
       const targets = command.visibleOnly ? visibleColumns(table) : columns;
@@ -494,33 +608,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
             throw new Error(`Row ${ri + 1}, ${col.label}: ${message}`);
           }
         });
-        return updateCells(row, cells, id => targets.slice(command.column, command.column + values.length).some(col => col.id === id));
-      });
-      break;
-    }
-    case 'edit-cells': {
-      const byRow = new Map<RowKey, CellEdit[]>();
-      const byColumn = new Map(columns.map(column => [column.id, column]));
-      for (const edit of command.edits) {
-        const edits = byRow.get(edit.rowId) ?? [];
-        edits.push(edit);
-        byRow.set(edit.rowId, edits);
-      }
-      if (!byRow.size) return table;
-      rows = rows.map((row, index) => {
-        const edits = byRow.get(row.key);
-        if (!edits) return row;
-        const cells = { ...row.cells };
-        for (const edit of edits) {
-          const column = byColumn.get(edit.columnId)!;
-          try {
-            cells[column.id] = convert(edit.value, column.type);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'invalid value';
-            throw new Error(`Row ${index + 1}, ${column.label}: ${message}`);
-          }
-        }
-        return calculateRows([updateCells(row, cells, id => edits.some(edit => edit.columnId === id))], columns)[0];
+        return updateTableRow(table, row, cells, id => targets.slice(command.column, command.column + values.length).some(col => col.id === id));
       });
       break;
     }
@@ -632,7 +720,7 @@ export function applyTableCommand(table: InputTable, command: TableCommand): Inp
       rows = rows.map(row => {
         const cells = { ...row.cells };
         delete cells[command.id];
-        return updateCells(row, cells, id => id === command.id);
+        return updateTableRow(table, row, cells, id => id === command.id);
       });
       break;
     case 'change-type':

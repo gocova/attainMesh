@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { cell, editCell } from './grid-helpers.ts';
 
 test('worker completes, replays a world, cancels and invalidates on edit', async ({ page }) => {
   await page.goto('/');
@@ -36,11 +37,15 @@ test('worker completes, replays a world, cancels and invalidates on edit', async
   await expect(inspector.getByRole('region', { name: 'World replay' })).toHaveCount(0);
 });
 
-test('an obsolete worker completion cannot restore a run after a committed edit', async ({ page }) => {
+test('a rejected cell batch keeps the run active and a committed batch discards its late completion', async ({ page }) => {
   await page.addInitScript(() => {
     const BrowserWorker = window.Worker;
     window.Worker = class extends BrowserWorker {
+      isRun = false;
+
       postMessage(message: unknown) {
+        if ((message as { kind?: string })?.kind !== 'run') { super.postMessage(message); return; }
+        this.isRun = true;
         const receive = this.onmessage;
         this.onmessage = event => {
           if (event.data.kind !== 'complete') { receive?.call(this, event); return; }
@@ -48,19 +53,33 @@ test('an obsolete worker completion cannot restore a run after a committed edit'
         };
         super.postMessage(message);
       }
+
+      terminate() {
+        if (this.isRun) Object.assign(window, { runTerminated: true });
+        super.terminate();
+      }
     };
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Load synthetic sample' }).click();
   await page.getByRole('button', { name: 'Run simulation' }).click();
   await page.waitForFunction(() => 'releaseStaleCompletion' in window);
-  await page.getByRole('button', { name: 'Edit starter generator' }).click();
-  const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await inspector.getByLabel('Center', { exact: true }).fill('1.1');
-  await inspector.getByRole('button', { name: 'Save generator', exact: true }).click();
+  await page.getByRole('button', { name: 'View table' }).click();
+  const grid = page.locator('revo-grid');
+  const batch = page.getByRole('group', { name: 'Edit cells batch' });
+  await page.getByRole('group', { name: 'Table actions' }).getByRole('button', { name: 'Edit cells', exact: true }).click();
+  await editCell(grid, 1, 0, 'bad');
+  await batch.getByRole('button', { name: 'Apply' }).click();
+  await expect(cell(grid, 1, 0)).toHaveAttribute('aria-invalid', 'true');
+  expect(await page.evaluate(() => 'runTerminated' in window)).toBe(false);
+  await editCell(grid, 1, 0, '125');
+  await batch.getByRole('button', { name: 'Apply' }).click();
+  await expect(cell(grid, 1, 0)).toHaveText('125');
+  expect(await page.evaluate(() => 'runTerminated' in window)).toBe(true);
   await page.evaluate(() => (window as unknown as { releaseStaleCompletion: () => void }).releaseStaleCompletion());
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await expect(page.getByRole('button', { name: 'Run simulation' })).toBeEnabled();
   await expect(page.getByText('Simulation complete.')).toHaveCount(0);
-  await expect(inspector.getByRole('region', { name: 'World replay' })).toHaveCount(0);
 });
 
 test('40 sources over 10000 worlds and replay across batch sizes', async ({ page }) => {

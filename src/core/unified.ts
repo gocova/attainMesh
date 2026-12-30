@@ -166,7 +166,8 @@ const tableCommand: UnifiedOperator = {
   infer(node, inputs) {
     const input = getTable(inputs[0]), command = node.params?.command;
     if (!input || !command) return;
-    const schema = describeTableCommand(input, command);
+    // Validation already checked addresses. A cell edit leaves the table shape intact.
+    const schema = command.kind === 'edit-cells' ? input : describeTableCommand(input, command);
     return schema.columns.some(column => column.worldVarying) ? schema : { ...schema, world: undefined };
   },
   validate(node, inputs) {
@@ -816,7 +817,7 @@ export function executeUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, U
 }
 
 function runUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, limits?: ExecutionLimits, cache?: ExecutionCache,
-  batch?: BatchState, observe?: OutputObserver): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[] } {
+  batch?: BatchState, observe?: OutputObserver): { outputs: ReadonlyMap<NodeId, UnifiedValue>; diagnostics: readonly CoreDiagnostic[]; cause?: unknown } {
   if (plan.diagnostics.some(d => d.severity === 'error')) return { outputs: new Map(), diagnostics: plan.diagnostics };
   const outputs = new Map<NodeId, UnifiedValue>();
   const prepared = new Map<NodeId, UnifiedValue>();
@@ -922,5 +923,5 @@ function runUnified(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue
       }
     }
     return { outputs, diagnostics: [...plan.diagnostics, ...warnings] };
-  } catch (cause) { return { outputs: new Map(), diagnostics: [...plan.diagnostics, error(current!, 'execution-failed', cause instanceof Error ? cause.message : 'Execution failed.')] }; }
+  } catch (cause) { return { outputs: new Map(), diagnostics: [...plan.diagnostics, error(current!, 'execution-failed', cause instanceof Error ? cause.message : 'Execution failed.')], cause }; }
 }

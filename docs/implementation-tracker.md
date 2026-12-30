@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_0E · Prompt 01
+
+**Status** — Implemented and independently verified.
+
+**Source** — [Extract and verify workspace actions](impl/261230_0e/01-workspace-actions.md).
+
+- The grid and Inspector share a Node-callable cell-batch action with explicit commit, no-op, and rejection outcomes. The action preserves historical branches, rejects same-ID input refreshes, and invalidates live work once after a successful commit.
+- The review preserved invalid addressed edits for correction and fixed a calculation error that could mask cell diagnostics. Planning, staging, and execution now index only addressed rows. Both new regression checks reproduced their failures on the incoming implementation.
+- TypeScript, the production build, 54 affected Node tests, and nine targeted Chromium tests passed. On the 100,000-row fixture, committing 1,000 ordinary edits fell from 32.2 to 16.5 ms and from 178.7 to 163.6 MiB peak RSS relative to the pre-Prompt code. Preview retained its 100× reduction in generated-column buffers, and simulation retained its 106× reduction in tracked backing buffers against the legacy baseline. Replay and preview values matched.
+- [Prompt 02](impl/261230_0e/02-revision-history-and-compilation.md) remains pending.
+
+**Evidence** — [Prompt 01 verification and benchmarks](impl/261230_0e/01-progress.md).
+
 ## v0.5 · Set 261227_0E · Prompt 05
 
 **Status** — Implemented and independently verified. This completes the five prompts in Set 0E.

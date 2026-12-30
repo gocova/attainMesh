@@ -141,6 +141,7 @@ test('invalid recipes fail atomically and filter forwards only matching world co
   const original = current();
   assert.throws(() => apply({ kind: 'filter', column: 'draw', operator: 'lt', value: 1 }), /cannot consume/);
   assert.throws(() => apply({ kind: 'range', row: 0, column: 2, values: [['2']] }), /Generated columns are read-only/);
+  assert.throws(() => apply({ kind: 'edit-cells', edits: [{ rowId: 'A', columnId: 'draw', value: '2' }] }), /Generated columns are read-only/);
   assert.equal(current(), original);
   apply({ kind: 'filter', column: 'expectation', operator: 'lt', value: 1 }, 'filter');
   const worlds = ['world:0', 'world:1'];

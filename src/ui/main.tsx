@@ -8,10 +8,11 @@ import { commitGeneratorCommand, generatorVariableErrors, type GeneratorCommand 
 import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, renameGraphNode, renameTable, restoreTableRevision, revisionLabels, seedTableGraph, tableExecutionSources, updateTableJoin, validateTableName } from '../model/table-graph.ts';
 import { executeUnified } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
-import { parseTypedValue, replaceTable, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
+import { replaceTable, visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
-import type { CellBatch } from './table.tsx';
+import { openCellBatch, stageCellEdits, cellBatchChanged, cellBatchBranches, applyCellBatch, type CellBatch } from '../application/cell-batch.ts';
+import { createSimulationRun } from '../application/simulation-run.ts';
 import type { WorkspaceLayout } from './table-workspace.tsx';
 import type { TableTransformSettings } from './table-transform-inspector.tsx';
 import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
@@ -27,7 +28,6 @@ type GeneratorInspection = { kind: 'asset'; id: GeneratorId } | { kind: 'binding
 type SimulationResult = { manifest: SimulationManifest; elapsed: number; peakBytes: number; lastWorld: readonly ReplayValue[] };
 type WorldPreview = { value: ReplayValue; origin: 'batch' | 'replay' };
 const authoringScope = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
-const cellAddress = (edit: CellEdit) => JSON.stringify([edit.rowId, edit.columnId]);
 
 function App() {
   const [draft, setDraft] = createSignal<Draft>();
@@ -64,54 +64,34 @@ function App() {
   const [simulationMessage, setSimulationMessage] = createSignal('');
   const [cellBatch, setCellBatch] = createSignal<CellBatch>();
   const [batchError, setBatchError] = createSignal('');
+  const [batchDiagnostics, setBatchDiagnostics] = createSignal<readonly CellEditDiagnostic[]>([]);
   let batchPrompt: HTMLDialogElement | undefined;
   let samplePrompt: HTMLDialogElement | undefined;
   let leaveBatch: (() => void) | undefined;
 
   function cancelBatch() {
     setCellBatch(undefined);
-    setBatchError('');
+    setBatchError(''); setBatchDiagnostics([]);
     if (pendingOperator()?.operation === 'table.edit-cells') cancelOperator();
   }
 
   function startBatch(table: TableId, revisionId: string, reopen = false) {
     const current = draft();
     if (!current) return false;
-    const revision = getTableRevision(current, table, revisionId);
-    const command = current.project.tableGraph?.nodes.find(node => node.output === revisionId)?.command;
-    const input = reopen && revision?.parent ? getTableRevision(current, table, revision.parent) : revision;
-    if (!input || input.table.grain === 'group' || (reopen && command?.kind !== 'edit-cells')) return false;
+    const batch = openCellBatch(current, table, revisionId, reopen);
+    if (!batch) return false;
     if (pendingOperator()) cancelOperator();
     setLayout(layout => layout === 'node' ? 'both' : layout);
-    setBatchError('');
-    setCellBatch({
-      input, replacing: reopen ? revisionId : undefined,
-      edits: reopen && command?.kind === 'edit-cells' ? command.edits : [],
-    });
+    setBatchError(''); setBatchDiagnostics([]);
+    setCellBatch(batch);
     return true;
   }
 
   function stageCells(updates: readonly CellEdit[]) {
     const batch = cellBatch();
     if (!batch) return;
-    const edits = new Map(batch.edits.map(edit => [cellAddress(edit), edit]));
-    const columns = new Map(batch.input.table.columns.map(column => [column.id, column]));
-    const rows = new Map(batch.input.table.rows.map(row => [row.key, row]));
-    for (const edit of updates) {
-      const column = columns.get(edit.columnId)!;
-      const row = rows.get(edit.rowId);
-      const original = row && visibleCell(row, edit.columnId);
-      const address = cellAddress(edit);
-      let matchesInput = edit.value === null && original == null;
-      if (edit.value !== null) {
-        try { matchesInput = parseTypedValue(edit.value, column.type) === original; }
-        catch { /* Retain invalid input so the user can correct it. */ }
-      }
-      if (matchesInput) edits.delete(address);
-      else edits.set(address, edit);
-    }
-    setCellBatch({ ...batch, edits: [...edits.values()] });
-    setBatchError('');
+    setCellBatch(stageCellEdits(batch, updates));
+    setBatchError(''); setBatchDiagnostics([]);
   }
 
   const selectedBatch = () => {
@@ -124,40 +104,27 @@ function App() {
     };
   };
 
-  const batchChanged = () => {
-    const batch = cellBatch();
-    if (!batch) return false;
-    if (!batch.replacing) return batch.edits.length > 0;
-    const previous = draft()?.project.tableGraph?.nodes.find(node => node.output === batch.replacing)?.command;
-    if (previous?.kind !== 'edit-cells' || previous.edits.length !== batch.edits.length) return true;
-    const values = new Map(previous.edits.map(edit => [cellAddress(edit), edit.value]));
-    return batch.edits.some(edit => values.get(cellAddress(edit)) !== edit.value);
-  };
-
-  const batchBranches = () => {
-    const replacing = cellBatch()?.replacing;
-    const project = draft()?.project;
-    if (!replacing || !project) return false;
-    const original = project.tableGraph?.nodes.find(node => node.output === replacing);
-    return !!project.tableGraph?.nodes.some(node => node.input === replacing || node.inputB === replacing) ||
-      project.programs.some(program =>
-        program.nodes.some(node => node.execution?.tableInput?.revision === replacing) ||
-        program.edges.some(edge => edge.from.node === original?.id));
-  };
-
+  const batchChanged = () => cellBatchChanged(draft(), cellBatch());
+  const batchBranches = () => cellBatchBranches(draft(), cellBatch());
   const batchApplyLabel = () => batchBranches() ? 'Apply as new branch' : 'Apply';
 
   function applyBatch() {
-    const batch = cellBatch();
-    if (!batch || !batchChanged()) return false;
-    try {
-      editTable(batch.input.tableId, { kind: 'edit-cells', edits: batch.edits }, batch.replacing, pendingOperator()?.operation === 'table.edit-cells' ? pendingOperator()?.id : undefined, batch.replacing ?? batch.input.id);
-      cancelBatch();
-      return true;
-    } catch (error) {
-      setBatchError(error instanceof Error ? error.message : 'Cell edits could not be applied.');
-      return false;
+    const batch = cellBatch(), current = draft();
+    if (!batch || !current) return false;
+    const pending = pendingOperator();
+    const outcome = applyCellBatch(current, batch, {
+      makeId: () => crypto.randomUUID(),
+      nodeId: pending?.operation === 'table.edit-cells' ? pending.id : undefined,
+      runs: { invalidate: invalidateDraftRuns },
+    });
+    if (outcome.kind === 'rejected') { setBatchError(outcome.message); setBatchDiagnostics(outcome.diagnostics); return false; }
+    if (outcome.kind === 'committed') {
+      publishDraft(outcome.draft);
+      setPathTips(current => ({ ...current, [batch.input.tableId]: outcome.output.id }));
+      showRevision(batch.input.tableId, outcome.output.id);
     }
+    cancelBatch();
+    return true;
   }
 
   function afterBatch(next: () => void) {
@@ -179,7 +146,7 @@ function App() {
     if (next) queueMicrotask(next);
   }
 
-  let simulationController: AbortController | undefined;
+  const simulationRun = createSimulationRun((request: { kind: 'run'; manifest: SimulationManifest }, signal, progress) => workerTask(request, signal, progress), draft);
   let replayController: AbortController | undefined;
   let active: ReturnType<typeof sampleRequest> | undefined;
   let controller: AbortController | undefined;
@@ -285,12 +252,10 @@ function App() {
     setTablePreviewOpen(false);
   }
 
-  function commitDraft(next: Draft, keepCompletedRun = false) {
-    if (draft()?.project.id !== next.project.id) resetTablePreview();
+  function invalidateDraftRuns(keepCompletedRun = false) {
     controller?.abort();
-    simulationController?.abort();
+    simulationRun.invalidate();
     replayController?.abort();
-    simulationController = undefined;
     replayController = undefined;
     setSimulationRunning(false);
     if (!keepCompletedRun) setSimulation(undefined);
@@ -300,6 +265,15 @@ function App() {
     active = undefined;
     setRunning(false);
     setResponse(undefined);
+  }
+
+  function commitDraft(next: Draft, keepCompletedRun = false) {
+    if (draft()?.project.id !== next.project.id) resetTablePreview();
+    invalidateDraftRuns(keepCompletedRun);
+    publishDraft(next);
+  }
+
+  function publishDraft(next: Draft) {
     const seeded = seedTableGraph(next, () => crypto.randomUUID());
     const previous = draft()?.project.tables ?? [];
     const added = seeded.project.tables.find(table => !previous.some(old => old.id === table.id));
@@ -405,7 +379,7 @@ function App() {
     const input = getTableRevision(current, table, inputRevision ?? tableSelection()[table]);
     if (!input) throw new Error('Table revision not found.');
     if (revisedOutput !== undefined && revisedOutput !== input.id) throw new Error('The selected revision changed; reopen the editor.');
-    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, inputB, label, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by', replaceCells: revisedOutput !== undefined && action.kind === 'edit-cells' });
+    const next = commitTableCommand(current, table, input.id, action, () => crypto.randomUUID(), { nodeId, inputB, label, replaceFilter: revisedOutput !== undefined && action.kind === 'filter', replaceCalculation: revisedOutput !== undefined && action.kind === 'calculate-column', replaceGroup: revisedOutput !== undefined && action.kind === 'group-by' });
     if (next === current) return input.table;
     const output = getTableRevision(next, table)!;
     commitDraft(next);
@@ -695,30 +669,20 @@ function App() {
     let manifest: SimulationManifest;
     try { manifest = makeManifest(current, table, revision.id, worldCount(), batchSize()); }
     catch (cause) { setSimulationMessage(cause instanceof Error ? cause.message : 'Invalid run.'); return; }
-    simulationController?.abort();
     replayController?.abort();
-    const task = new AbortController();
-    simulationController = task;
     setSimulation(undefined); setReplay(undefined); setProgress(0);
     setSimulationRunning(true); setSimulationMessage('');
-    try {
-      const result = await workerTask({ kind: 'run', manifest }, task.signal, value => {
-        if (simulationController === task) setProgress(value);
-      });
-      const latest = draft();
-      if (simulationController !== task || task.signal.aborted || !latest || !matchesDraft(manifest, latest)) return;
-      setWorld(manifest.count - 1);
-      setSimulation({ manifest, elapsed: result.elapsed, peakBytes: result.peakBytes, lastWorld: result.lastWorld });
-      setCompletedTableRun(manifest);
-      setSimulationMessage('Simulation complete.');
-    } catch (cause) {
-      if (simulationController === task) setSimulationMessage(task.signal.aborted ? 'Simulation cancelled.' : cause instanceof Error ? cause.message : 'Simulation failed.');
-    } finally {
-      if (simulationController === task) {
-        simulationController = undefined;
-        setSimulationRunning(false);
-      }
-    }
+    await simulationRun.start(manifest, {
+      progress: setProgress,
+      complete(result) {
+        setWorld(manifest.count - 1);
+        setSimulation({ manifest, elapsed: result.elapsed, peakBytes: result.peakBytes, lastWorld: result.lastWorld });
+        setCompletedTableRun(manifest);
+        setSimulationMessage('Simulation complete.');
+      },
+      failed(cause, cancelled) { setSimulationMessage(cancelled ? 'Simulation cancelled.' : cause instanceof Error ? cause.message : 'Simulation failed.'); },
+      settled() { setSimulationRunning(false); },
+    });
   }
 
   function showWorld(result: SimulationResult | undefined, target: NodeId | undefined, selectedWorld: number, useCache = true) {
@@ -908,7 +872,7 @@ function App() {
             <label>World count <input type="number" min="1" max="100000" value={worldCount()} disabled={simulationRunning()} onInput={event => setWorldCount(event.currentTarget.valueAsNumber)} /></label>
             <label>Batch size <input type="number" min="1" max="1024" value={batchSize()} disabled={simulationRunning()} onInput={event => setBatchSize(event.currentTarget.valueAsNumber)} /></label>
             <button onClick={() => void runSimulation()} disabled={simulationRunning() || !simulationInput()}>Run simulation</button>
-            <Show when={simulationRunning()}><button data-action="cancel" onClick={() => simulationController?.abort()}>Cancel simulation</button>
+            <Show when={simulationRunning()}><button data-action="cancel" onClick={() => simulationRun.cancel()}>Cancel simulation</button>
               <p role="status">Processed {progress()} of {worldCount()} worlds</p></Show>
             <p aria-live="polite">{simulationMessage()}</p>
             <Show when={simulation()}>{result => <>
@@ -931,7 +895,7 @@ function App() {
             layout={layout()} setLayout={setLayout}
             selectRevision={(table, revision) => afterBatch(() => selectRevision(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter} openGenerateColumn={() => afterBatch(() => createOperator('table.generate-column'))}
             batch={{ current: cellBatch(), start: startBatch, stage: stageCells, apply: applyBatch, cancel: cancelBatch,
-              changed: batchChanged(), branches: batchBranches(), applyLabel: batchApplyLabel(), error: batchError() }} />
+              changed: batchChanged(), branches: batchBranches(), applyLabel: batchApplyLabel(), error: batchError(), diagnostics: batchDiagnostics() }} />
         </Show>
         <section class="results card" aria-label="Results and diagnostics">
           <div class="panel-title"><div><p class="eyebrow">OUTPUT</p><h2>Results &amp; diagnostics</h2></div>

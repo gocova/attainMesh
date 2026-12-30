@@ -1,6 +1,6 @@
 import { resolveGenerator } from './generator.ts';
 import type { Cell, Column, ColumnId, Draft, InputTable, NodeId, Port, Project, ProjectVariable, Revision, RowKey, TableId } from './project.ts';
-import { applyTableCommand, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
+import { applyTableCommand, CellEditError, sameCellEdits, divisionWarnings, isInternalColumn, sameColumn, type JoinCommand, type TableCommand } from './table.ts';
 import { joinTables } from './table-join.ts';
 import { concatTables } from './table-concat.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
@@ -453,8 +453,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
     const parent = graph.revisions.find(revision => revision.id === selected.parent && revision.tableId === tableId);
     if (previous?.kind !== 'edit-cells' || command.kind !== 'edit-cells' || !parent) throw new Error('The selected batch input is unavailable.');
     input = parent;
-    const values = new Map(previous.edits.map(edit => [JSON.stringify([edit.rowId, edit.columnId]), edit.value]));
-    if (values.size === command.edits.length && command.edits.every(edit => values.get(JSON.stringify([edit.rowId, edit.columnId])) === edit.value)) return draft;
+    if (sameCellEdits(previous.edits, command.edits)) return draft;
   }
   const inputId = input.id;
   const right = command.kind === 'join' || command.kind === 'concat' ? graph.revisions.find(revision => revision.id === options?.inputB) : undefined;
@@ -488,7 +487,14 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   const result = executeUnified(plan, tableExecutionSources({ sources: [...sourceTables] }),
     needsGeneration ? authoringLimits : undefined);
   const failure = result.diagnostics.find(entry => entry.severity === 'error');
-  if (failure) throw new Error(failure.message);
+  if (failure) {
+    if (failure.node === nodeId && stored.kind === 'edit-cells') {
+      if (result.cause instanceof CellEditError) throw result.cause;
+      // If planning rejected the addresses, collect all cell errors on the observed input.
+      if (failure.code === 'invalid-table-command') applyTableCommand(input.table, stored);
+    }
+    throw new Error(failure.message);
+  }
   const output = result.outputs.get(nodeId);
   if (!output || output.kind !== 'table') throw new Error('Table output is unavailable.');
   const table = output.table;

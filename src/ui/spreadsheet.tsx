@@ -3,7 +3,7 @@ import type { EditorBase, EditorCtrCallable, HyperFunc, VNode } from '@revolist/
 import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
-import { parseClipboardRange, parseTypedValue, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
+import { parseClipboardRange, cellEditAddress, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
 
@@ -31,7 +31,7 @@ type Props = {
   moveColumn?: (column: ColumnId, target: number) => void;
   filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
   sourceEditable: boolean;
-  batch?: Pick<CellBatchControls, 'current' | 'error' | 'stage'>;
+  batch?: Pick<CellBatchControls, 'current' | 'stage' | 'diagnostics'>;
   tableActions: JSX.Element;
   edit?: (command: TableCommand) => InputTable | undefined; report?: (message: string) => void;
   before: () => HTMLElement | undefined; after: () => HTMLElement | undefined;
@@ -99,27 +99,7 @@ export default function Spreadsheet(props: Props) {
     }
     return rows;
   });
-  const invalid = createMemo(() => {
-    const cells = new Set<string>();
-    if (!props.batch?.error) return cells;
-    const columns = new Map(props.table.columns.map(column => [column.id, column]));
-    const key = props.table.keyColumn;
-    const keys = new Map<Cell | undefined, number>();
-    if (key) for (const row of props.table.rows) {
-      const edits = staged().get(row.key);
-      const value = edits?.has(key) ? edits.get(key) : row.cells[key];
-      keys.set(value, (keys.get(value) ?? 0) + 1);
-    }
-    for (const edit of props.batch.current?.edits ?? []) {
-      const address = JSON.stringify([edit.rowId, edit.columnId]);
-      if (edit.columnId === key && (!edit.value?.trim() || (keys.get(edit.value) ?? 0) > 1)) cells.add(address);
-      else if (edit.value !== null) {
-        try { parseTypedValue(edit.value, columns.get(edit.columnId)!.type); }
-        catch { cells.add(address); }
-      }
-    }
-    return cells;
-  });
+  const invalid = createMemo(() => new Set((props.batch?.diagnostics ?? []).map(cellEditAddress)));
   let displayedRows: readonly RowKey[] = [];
   let anchor: RowKey | undefined;
   function clearRowSelection() {

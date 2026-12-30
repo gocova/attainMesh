@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSampleDraft } from '../../src/services/fixture.ts';
+import { seedTableGraph, getTableRevision, commitTableCommand, updateTableJoin } from '../../src/model/table-graph.ts';
+import { openCellBatch, stageCellEdits, cellBatchChanged, cellBatchBranches, applyCellBatch } from '../../src/application/cell-batch.ts';
+import { createSimulationRun } from '../../src/application/simulation-run.ts';
+import { sameCellEdits } from '../../src/model/table.ts';
+import ts from 'typescript';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+let sequence = 0; const id = () => `workspace-${++sequence}`;
+function fixture() {
+  const draft = seedTableGraph(createSampleDraft(), id), table = draft.project.tables[0], root = getTableRevision(draft, table.id);
+  return { draft, table, root, row: table.rows[0].key, row2: table.rows[1].key };
+}
+const edit = (rowId, columnId, value) => ({ rowId, columnId, value });
+const intent = runs => ({ makeId: id, runs });
+
+test('edit equality rejects duplicate addresses', () => {
+  const a = edit('r', 'a', '1'), b = edit('r', 'b', '2');
+  assert.equal(sameCellEdits([a, b], [a, a]), false);
+  assert.equal(sameCellEdits([a, b], [b, a]), true);
+});
+
+test('staging, validation, swaps, reopening and historical branches', () => {
+  let { draft, table, root, row, row2 } = fixture();
+  let invalidations = 0; const runs = { invalidate: () => invalidations++ };
+  let batch = openCellBatch(draft, table.id, root.id);
+  batch = stageCellEdits(batch, [edit(row, 'quota', '500.0')]);
+  assert.equal(cellBatchChanged(draft, batch), false);
+  assert.deepEqual(applyCellBatch(draft, batch, intent(runs)), { kind: 'unchanged', draft });
+  batch = stageCellEdits(batch, [edit(row, 'quota', 'bad'), edit(row2, 'source-id', '003')]);
+  let result = applyCellBatch(draft, batch, intent(runs));
+  assert.equal(result.kind, 'rejected'); assert.equal(result.draft, draft);
+  assert.deepEqual(result.diagnostics.map(d => [d.rowId, d.columnId]), [[row, 'quota']]);
+  batch = stageCellEdits(batch, [edit(row, 'quota', '125'), edit(row, 'source-id', '002'), edit(row2, 'source-id', '001')]);
+  result = applyCellBatch(draft, batch, intent(runs));
+  assert.equal(result.kind, 'committed'); assert.equal(result.output.table.rows[0].cells['source-id'], '002');
+  draft = result.draft; const saved = result.output;
+  batch = openCellBatch(draft, table.id, saved.id, true);
+  assert.equal(applyCellBatch(draft, batch, intent(runs)).kind, 'unchanged');
+  batch = stageCellEdits(batch, [edit(row, 'quota', '500'), edit(row, 'source-id', '001'), edit(row2, 'source-id', '002')]);
+  assert.equal(batch.edits.length, 0);
+  result = applyCellBatch(draft, batch, intent(runs)); assert.equal(result.kind, 'committed');
+  assert.deepEqual(result.output.table, root.table);
+  const descendant = commitTableCommand(draft, table.id, saved.id, { kind: 'add-column', id: 'notes', label: 'Notes', type: 'text' }, id);
+  batch = openCellBatch(descendant, table.id, saved.id, true);
+  assert.equal(cellBatchBranches(descendant, batch), true);
+  batch = stageCellEdits(batch, [edit(row, 'quota', '200')]);
+  result = applyCellBatch(descendant, batch, intent(runs));
+  assert.equal(result.kind, 'committed'); assert.ok(getTableRevision(result.draft, table.id, saved.id));
+  assert.equal(result.output.parent, root.id);
+  batch = stageCellEdits(openCellBatch(descendant, table.id, root.id), [edit(row, 'quota', '42')]);
+  result = applyCellBatch(descendant, batch, intent(runs));
+  assert.equal(result.kind, 'committed');
+  assert.equal(result.output.parent, root.id);
+  assert.equal(invalidations, 4);
+});
+
+test('an invalid batch reports both conversion errors and conflicting final keys', () => {
+  const { draft, table, root, row, row2 } = fixture();
+  const batch = stageCellEdits(openCellBatch(draft, table.id, root.id), [
+    edit(row, 'quota', 'bad'),
+    edit(row2, 'source-id', '001'),
+  ]);
+  const outcome = applyCellBatch(draft, batch, intent({ invalidate() { assert.fail('Rejected batch invalidated the run'); } }));
+  assert.equal(outcome.kind, 'rejected');
+  assert.equal(outcome.draft, draft);
+  assert.deepEqual(outcome.diagnostics.map(({ rowId, columnId }) => [rowId, columnId]), [[row, 'quota'], [row2, 'source-id']]);
+  assert.match(outcome.diagnostics[1].message, /Duplicate keys/);
+});
+
+test('blank edits at unavailable addresses stay staged and are reported with conversion errors', () => {
+  const { draft, table, root, row } = fixture();
+  const updates = [edit('missing-row', 'quota', null), edit(row, 'missing-column', null), edit(row, 'quota', 'bad')];
+  const batch = stageCellEdits(openCellBatch(draft, table.id, root.id), updates);
+  assert.deepEqual(batch.edits, updates);
+  const outcome = applyCellBatch(draft, batch, intent({ invalidate() { assert.fail('Rejected batch invalidated the run'); } }));
+  assert.equal(outcome.kind, 'rejected');
+  assert.equal(outcome.draft, draft);
+  assert.deepEqual(outcome.diagnostics.map(({ rowId, columnId }) => [rowId, columnId]), updates.map(({ rowId, columnId }) => [rowId, columnId]));
+  assert.match(outcome.diagnostics[0].message, /row is unavailable/);
+  assert.match(outcome.diagnostics[1].message, /column is unavailable/);
+  assert.match(outcome.diagnostics[2].message, /finite money/);
+});
+
+test('a join refresh rejects an edit opened against the same revision ID before the refresh', () => {
+  const sample = createSampleDraft();
+  const [table] = sample.project.tables;
+  const right = {
+    id: 'notes', label: 'Notes',
+    columns: [{ id: 'match', label: 'Match', type: 'text' }, { id: 'note', label: 'Note', type: 'text' }],
+    rows: [{ key: 'note-1', cells: { match: '001', note: 'original' } }],
+  };
+  const draft = seedTableGraph({ ...sample, project: { ...sample.project, tables: [table, right] } }, id);
+  const leftInput = getTableRevision(draft, table.id);
+  const rightInput = getTableRevision(draft, right.id);
+  const command = { kind: 'join', rules: [{ left: 'source-id', right: 'match' }], columns: ['note'] };
+  const joined = commitTableCommand(draft, table.id, leftInput.id, command, id, { inputB: rightInput.id });
+  const join = getTableRevision(joined, table.id);
+  const row = join.table.rows[0].key;
+  const batch = stageCellEdits(openCellBatch(joined, table.id, join.id), [edit(row, 'note', 'staged')]);
+  const updatedRight = commitTableCommand(joined, right.id, rightInput.id, { kind: 'range', row: 0, column: 1, values: [['refreshed']] }, id);
+  const refreshed = updateTableJoin(updatedRight, join.nodeId, leftInput.id, getTableRevision(updatedRight, right.id).id, command);
+  assert.equal(getTableRevision(refreshed, table.id, join.id).table.rows[0].cells.note, 'refreshed');
+
+  const result = applyCellBatch(refreshed, batch, intent({ invalidate() { assert.fail('Rejected batch invalidated the run'); } }));
+  assert.equal(result.kind, 'rejected');
+  assert.equal(result.draft, refreshed);
+  assert.match(result.message, /changed/);
+});
+
+test('committed edit invalidates a deferred completion, unchanged and rejected edits do not', async () => {
+  let { draft, table, root, row } = fixture(); let release, complete = 0, signal;
+  const run = createSimulationRun((_request, currentSignal) => { signal = currentSignal; return new Promise(resolve => { release = resolve; }); }, () => draft);
+  const manifest = { jobId: 'job', projectId: draft.project.id, projectRevision: draft.revision };
+  const pending = run.start(manifest, { progress() {}, complete() { complete++; }, failed() {}, settled() {} });
+  let batch = openCellBatch(draft, table.id, root.id);
+  assert.equal(applyCellBatch(draft, batch, intent(run)).kind, 'unchanged'); assert.equal(signal.aborted, false);
+  batch = stageCellEdits(batch, [edit(row, 'quota', 'bad')]);
+  assert.equal(applyCellBatch(draft, batch, intent(run)).kind, 'rejected'); assert.equal(signal.aborted, false);
+  batch = stageCellEdits(batch, [edit(row, 'quota', '12')]);
+  const result = applyCellBatch(draft, batch, intent(run)); assert.equal(result.kind, 'committed'); draft = result.draft;
+  assert.equal(signal.aborted, true); release({}); await pending; assert.equal(complete, 0);
+});
+
+test('D1 application dependency closure excludes UI, browser clients and globals', () => {
+  const root = fileURLToPath(new URL('../../src/', import.meta.url));
+  const seen = new Set();
+  const browserGlobals = new Set(['window', 'document', 'self', 'navigator', 'localStorage', 'sessionStorage', 'Worker', 'SharedWorker']);
+  const browserClient = /[/\\]src[/\\]services[/\\]simulation(?:-worker)?\.ts$/;
+  function visit(file) {
+    if (seen.has(file)) return;
+    seen.add(file);
+    assert.ok(!/[/\\]src[/\\]ui[/\\]/.test(file) && !browserClient.test(file), file);
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    function walk(node) {
+      if (ts.isIdentifier(node) && browserGlobals.has(node.text)) assert.fail(`${file}: browser global ${node.text}`);
+      let spec;
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) spec = node.moduleSpecifier.text;
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteral(node.arguments[0])) spec = node.arguments[0].text;
+      if (spec) {
+        assert.ok(!/^(solid-js|@solidjs|@revolist)/.test(spec), `${file}: ${spec}`);
+        if (spec.startsWith('.')) { const resolved = ts.resolveModuleName(spec, file, { allowImportingTsExtensions: true, moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys).resolvedModule; assert.ok(resolved, spec); visit(resolved.resolvedFileName); }
+      }
+      ts.forEachChild(node, walk);
+    }
+    walk(source);
+  }
+  visit(resolve(root, 'application/cell-batch.ts')); visit(resolve(root, 'application/simulation-run.ts'));
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, parseClipboardRange, importCsv, exportCsv, applyTableCommand, replaceTable } from '../../src/model/table.ts';
+import { parseCsv, parseClipboardRange, importCsv, exportCsv, applyTableCommand, replaceTable, CellEditError } from '../../src/model/table.ts';
 const map = [{ label: 'ID', type: 'text' }, { label: 'Quota', type: 'money' }, { label: 'Note', type: 'text' }];
 const parse = text => importCsv(parseCsv(text), map, 0, 'table', ['id', 'quota', 'note']);
 
@@ -10,6 +10,33 @@ test('CSV round trip retains text keys, zero, null, empty text and quoted fields
   assert.deepEqual(parse(exportCsv(input)), input);
   assert.throws(() => parseCsv('ID,Quota\na,"oops'), /Unclosed/);
   assert.throws(() => parseCsv('ID,Quota\na,1,2'), /same number/);
+});
+
+test('sparse edits validate final keys and recalculate only edited rows', () => {
+  const source = parse('ID,Quota,Note\n001,5,a\n002,6,b\n003,7,c');
+  const input = applyTableCommand(source, { kind: 'calculate-column', id: 'total', label: 'Total', left: 'quota', right: 'quota', operation: 'add' });
+  const [first, second, untouched] = input.rows;
+  const edit = (row, columnId, value) => ({ rowId: row.key, columnId, value });
+  const command = { kind: 'edit-cells', edits: [
+    edit(first, 'id', '002'), edit(second, 'id', '001'), edit(first, 'quota', '0'),
+    edit(first, 'note', ''), edit(second, 'note', null),
+  ] };
+  const output = applyTableCommand(input, command);
+  assert.deepEqual(output.rows.map(row => row.key), input.rows.map(row => row.key));
+  assert.deepEqual(output.rows.map(row => row.cells), [
+    { id: '002', quota: 0, note: '', total: 0 }, { id: '001', quota: 6, note: null, total: 12 }, untouched.cells,
+  ]);
+  assert.equal(output.rows[2], untouched);
+  assert.deepEqual(first.cells, { id: '001', quota: 5, note: 'a', total: 10 });
+  assert.throws(() => applyTableCommand(input, { kind: 'edit-cells', edits: [edit(first, 'total', '12')] }), /Calculated columns are read-only/);
+  assert.throws(() => applyTableCommand(input, { kind: 'edit-cells', edits: [edit(first, 'quota', '1'), edit(first, 'quota', '2')] }), /only be edited once/);
+  assert.throws(() => applyTableCommand(input, { kind: 'edit-cells', edits: [
+    edit(first, 'quota', '1e308'), edit(second, 'quota', 'bad'), edit(first, 'id', '002'),
+  ] }), error => {
+    assert.ok(error instanceof CellEditError, `Expected cell diagnostics, received ${error.message}`);
+    assert.deepEqual(error.diagnostics.map(({ rowId, columnId }) => [rowId, columnId]), [[second.key, 'quota'], [first.key, 'id']]);
+    return true;
+  });
 });
 
 test('transactions reject invalid ranges, duplicates and conversions without mutating input', () => {

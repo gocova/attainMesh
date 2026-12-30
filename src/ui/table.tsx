@@ -7,7 +7,8 @@ import {
 import { OperatorIcon } from './operator-icons.tsx';
 import { isSourceEditLineage, type TableRevision } from '../model/table-graph.ts';
 
-export type CellBatch = { input: TableRevision; replacing?: string; edits: readonly CellEdit[] };
+import type { CellBatch } from '../application/cell-batch.ts';
+import type { CellEditDiagnostic } from '../model/table.ts';
 export type CellBatchControls = {
   current?: CellBatch;
   start: (table: TableId, revision: string) => void;
@@ -18,6 +19,7 @@ export type CellBatchControls = {
   branches: boolean;
   applyLabel: string;
   error: string;
+  diagnostics: readonly CellEditDiagnostic[];
 };
 
 type Props = { openGenerateColumn: () => void; batch: CellBatchControls; activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; revision?: TableRevision; editTable: (table: TableId, action: TableCommand, revisedOutput?: string) => InputTable; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditCalculation: (open: () => void) => void; registerEditGroup: (open: () => void) => void; };

@@ -6,7 +6,7 @@ The goal is to shorten the path from a new operator idea to a working feature, w
 
 - [Audit and dependency rules](audit.md) traces the three flows, identifies duplicated work and implicit contracts, and maps findings to the four architecture priorities.
 - [Operator conformance](operator-conformance.md) defines the proposed registry-driven Node suite and fixtures.
-- [Prompt 1. Workspace actions](01-workspace-actions.md) extracts and tests the cell-batch flow and run invalidation.
+- [Prompt 1. Workspace actions](01-workspace-actions.md) extracts and tests the cell-batch flow and run invalidation. See its [progress and completion ledger](01-progress.md).
 - [Prompt 2. Revision history and compilation](02-revision-history-and-compilation.md) gives joins and other edits a shared authoring execution step and separates authored data from the runtime plan.
 - [Prompt 3. Worker boundary](03-worker-boundary.md) moves generated-table preview policy and worker request handling behind injectable interfaces.
 - [Prompt 4. Operator extension and conformance](04-operator-extension-and-conformance.md) makes the registry suite mandatory and reduces the number of places an operator author must touch.
