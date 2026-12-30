@@ -4,16 +4,17 @@ This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-26122
 
 ## v0.5 · Set 261230_0E · Prompt 03
 
-**Status** — Implemented and independently verified. The changes are uncommitted.
+**Status** — Implemented in `1a28be2` and independently verified. The whole-path measurements were completed before Prompt 04.
 
 **Source** — [Extract the preview session and worker boundary](impl/261230_0e/03-worker-boundary.md).
 
 - Split the simulation protocol, manifest construction, transport-neutral handler, and browser client. The application preview service owns draft, completed, and captured selection and accepts only matching current replies. Solid owns the picker, page controls, rendering, and focus.
 - Review removed duplicate preview selection and the test-only manifest override. The fallback tests independently exercise an unsupported route, an invalid off-page binding, and a distribution without a finite-draw proof. Page-local and full replay match across worlds, sort and filter, and tiled and normal simulation preserve replay parity.
 - Typecheck, build, 99 affected Node checks, and 24 affected Chromium checks passed. The browser benchmark passed 15 checks on each build. The production review found no test-only code remaining.
-- Compared with stage-start `371d55c`, browser timing ranges overlap and the large tiled run retains its 433,769-byte tracked buffer peak. The untiled control used 6,938,009 bytes on that fixture, a 16.0× difference. The 100× whole-path speed and peak-memory targets remain open.
+- Compared with stage-start `371d55c`, sampled whole-Chromium peak physical footprint including the worker was within 0.6% across all tested paths. The 2,000-row, 1,537-world tiled browser run measured 160.20 → 160.31 MiB. The separate Node fixture retained its 433,769-byte tracked peak with tiling, compared with 6,938,009 bytes in its untiled control. The 100× whole-path speed and memory targets remain open.
+- Event-to-DOM timing ranges overlapped across builds. Candidate cold preview spent 49–60 ms between worker reply and grid readiness. Large simulation took 495–532 ms inside the worker, with column arithmetic and generated draws dominating the Node CPU profile. The follow-up passed 20 footprint and 20 speed checks per build.
 
-**Evidence** — [Prompt 03 ledger and independent review](impl/261230_0e/03-progress.md#independent-review).
+**Evidence** — [Prompt 03 independent review](impl/261230_0e/03-progress.md#independent-review) and [whole-path footprint and speed follow-up](impl/261230_0e/03-progress.md#whole-path-footprint-and-speed-follow-up).
 
 ## v0.5 · Set 261230_0E · Prompt 02b
 

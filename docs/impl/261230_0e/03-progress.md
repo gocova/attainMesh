@@ -126,7 +126,7 @@ Median elapsed milliseconds with the range in parentheses across five fresh page
 | Normal simulation, run | 58 (57–60) | 59 (57–60) | 0.98× |
 | Normal simulation, replay | 31 (29–32) | 31 (30–33) | 1.00× |
 
-All elapsed ranges overlap. The measured first rendered draw matched across builds for both cold and warm previews. The simulation replay matched across builds and batch modes. Tracked peak column buffers were identical across builds, at 78,564 bytes for batch 36 and 175,492 bytes for batch 32. Renderer heap growth after supersession and close was 122 KiB (108–259) versus 244 KiB (80–252) for page-local preview, and 96 KiB (86–257) versus 237 KiB (101–335) for fallback. Retained-heap ranges overlap. Whole-path peak memory including the worker remains unmeasured.
+All elapsed ranges overlap. The measured first rendered draw matched across builds for both cold and warm previews. The simulation replay matched across builds and batch modes. Tracked peak column buffers were identical across builds, at 78,564 bytes for batch 36 and 175,492 bytes for batch 32. Renderer heap growth after supersession and close was 122 KiB (108–259) versus 244 KiB (80–252) for page-local preview, and 96 KiB (86–257) versus 237 KiB (101–335) for fallback. Retained-heap ranges overlap. The [follow-up](#whole-path-footprint-and-speed-follow-up) measures the whole Chromium tree.
 
 ### Node comparison against stage start
 
@@ -163,3 +163,84 @@ node --experimental-strip-types scripts/benchmark-row-tiling.mjs quick
 ```
 
 Set `CHROME_BIN` to the same headless Chromium executable for both builds. For the baseline, archive `371d55c` into a temporary directory and use the same locked dependencies. Copy `tests/browser/worker-stage3-benchmark.spec.ts` into that archive and build it before running the browser benchmark there. Run the stage-start and candidate browser tests sequentially because the Vite preview shares a loopback port. For the Node comparison, run the candidate benchmark above with `WORKER_BENCH_CASE` set to `manifest`, `worker-preview`, or `handler-run`. Set `WORKER_BENCH_BASELINE_DIR` to the archive to select the old manifest factory and worker entry. The `handler-run` case uses the candidate direct handler as its output oracle in both comparisons.
+
+## Whole-path footprint and speed follow-up
+
+Stage start is `371d55c`. The candidate production sources are `1a28be2`. Both ran as production Vite builds on the same Apple silicon Mac with macOS 15.8 and Chromium headless shell 151.0.7922.34. The comparison reused the same deterministic benchmark fixtures. Footprint and speed ran separately to keep polling overhead out of the speed profile.
+
+### Sampled Chromium physical footprint
+
+The sampler reads macOS `proc_pid_rusage` physical footprint and sums the Chromium browser and all live descendants at each sample. The renderer and the worker's host process are in scope, along with browser overhead, compositor and utility processes in the tree. Node, Playwright, the Vite server and the sampler are outside that tree. Each window starts immediately before the Playwright action and ends after verifying rendered output. Polls target 2 ms. Each case has five repetitions per build. Preview windows include cold open, warm world change, rapid supersession, and return to the editor. The footprint run leaves browser garbage collection on its normal schedule between windows.
+
+Values are median sampled peak MiB with the minimum and maximum in parentheses. Delta is the median increase from the beginning of that window. The ratio divides the stage-start median peak by the candidate median peak.
+
+| Workflow | Stage-start peak | Candidate peak | Stage-start → candidate delta | Peak ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Page-local preview, cold | 166.48 (166.35–167.31) | 166.38 (166.02–167.53) | 14.64 → 14.77 | 1.001× |
+| Page-local preview, warm | 168.59 (167.98–168.92) | 167.99 (167.53–169.90) | 1.66 → 1.47 | 1.004× |
+| Page-local preview, supersede | 175.06 (174.52–175.98) | 175.24 (174.18–177.84) | 6.52 → 6.84 | 0.999× |
+| Page-local preview, close | 175.31 (175.06–176.40) | 175.35 (174.38–177.98) | 0.41 → 0.11 | 1.000× |
+| Fallback preview, cold | 172.68 (172.48–173.74) | 171.67 (171.38–171.84) | 19.41 → 18.88 | 1.006× |
+| Fallback preview, warm | 176.74 (175.78–177.32) | 176.03 (175.79–176.63) | 3.94 → 4.34 | 1.004× |
+| Fallback preview, supersede | 182.01 (181.31–184.24) | 181.38 (181.18–181.68) | 6.70 → 7.27 | 1.003× |
+| Fallback preview, close | 182.04 (181.46–184.32) | 181.54 (181.29–181.79) | 0.08 → 0.11 | 1.003× |
+| Tiled simulation, run | 154.07 (153.93–155.57) | 154.17 (153.59–154.24) | 8.08 → 8.23 | 0.999× |
+| Tiled simulation, replay | 154.85 (154.51–156.76) | 154.93 (154.65–155.46) | 1.69 → 1.78 | 0.999× |
+| Normal simulation, run | 156.84 (156.40–159.37) | 156.79 (156.68–157.45) | 1.97 → 2.02 | 1.000× |
+| Normal simulation, replay | 158.63 (157.46–161.90) | 158.81 (158.57–160.06) | 1.98 → 2.03 | 0.999× |
+| Large tiled simulation, run | 160.20 (159.84–160.31) | 160.31 (159.62–160.57) | 13.41 → 13.58 | 0.999× |
+| Large tiled simulation, replay | 161.03 (160.37–161.13) | 161.24 (160.73–161.43) | 2.45 → 2.64 | 0.999× |
+| Large normal simulation, run | 163.46 (162.84–163.51) | 163.51 (161.31–163.93) | 3.08 → 3.91 | 1.000× |
+| Large normal simulation, replay | 163.07 (162.77–163.51) | 163.65 (161.15–163.88) | 1.81 → 1.91 | 0.996× |
+
+Preview used 10,000 rows. The standard simulation used 601 rows and 37 worlds, with batches of 36 (tiled) and 32 (normal). Every preview started one real worker, reused it for warm and superseding selections, and closed it on return to the editor. From the start of close to restored editor, the median physical footprint fell 5.22 → 6.17 MiB across builds for page-local preview and 6.08 → 6.02 MiB for fallback. These are process-tree decreases during the close window. OS footprint can retain committed pages after the app releases objects.
+
+The large browser simulation used 2,000 rows and 1,537 worlds, with batches of 128 and 32 and a final batch of one world in both modes. The normal run followed the tiled run on the same page, so their starting footprints include different amounts of previously used browser memory. Compare each mode to the same mode at stage start. The large browser fixture uses one generated column and a sort. The previous 433,769-byte result is for the deeper Node fixture. In the browser fixture, both builds reported 144,500 tiled and 584,000 normal tracked column-buffer bytes.
+
+Across the footprint runs, input-to-output windows collected 6–321 samples, reaching four Chromium processes each time with zero failed PID reads. The largest observed sampling gap was 13.35 ms, so shorter transient peaks can escape detection. The rendered sample values and replay summaries matched across builds. All median total peaks were within 0.6% of stage start. Fallback cold preview's median was 1.01 MiB lower, while its operation deltas overlapped. These measurements establish the observed whole-path footprint at the tested workloads and do not support a 100× reduction.
+
+### Speed profile
+
+The speed probe marks the initiating browser event, the return from the native worker post, the matching worker reply, and the DOM update. The preview marker requires a visible grid for the current draw. Simulation uses the completion and replay output. Playwright separately verifies the rendered values. The event-to-DOM samples exclude Playwright's action dispatch and verification polling. They measure DOM readiness without a paint timestamp. The post-to-reply interval includes worker startup when applicable, transfer, handler execution and scheduling.
+
+Values are milliseconds across five repetitions per build. Event-to-DOM columns show medians and ranges. Candidate phase columns show medians independently, so their sum may differ from the median of the total samples.
+
+| Workflow | Stage start event → DOM | Candidate event → DOM | Speed ratio | Candidate event → post return | Candidate post return → reply | Candidate reply → DOM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Page-local preview, cold | 83.2 (82.3–84.3) | 82.9 (81.7–84.1) | 1.00× | 4.0 | 19.5 | 59.7 |
+| Page-local preview, warm | 12.4 (10.2–12.7) | 10.5 (9.5–13.5) | 1.18× | 0.3 | 1.1 | 9.1 |
+| Fallback preview, cold | 82.9 (82.5–99.2) | 82.9 (82.5–83.5) | 1.00× | 3.6 | 30.2 | 49.1 |
+| Fallback preview, warm | 28.4 (17.6–32.1) | 22.6 (12.8–29.8) | 1.26× | 0.3 | 10.9 | 6.5 |
+| Tiled simulation, run | 26.5 (25.6–27.9) | 27.0 (26.7–29.5) | 0.98× | 1.4 | 24.6 | 0.9 |
+| Tiled simulation, replay | 16.1 (15.4–16.3) | 16.1 (15.7–16.3) | 1.00× | 0.4 | 15.4 | 0.3 |
+| Normal simulation, run | 26.6 (26.2–27.3) | 26.1 (25.4–27.0) | 1.02× | 0.9 | 24.8 | 0.4 |
+| Normal simulation, replay | 16.5 (15.0–17.3) | 16.5 (15.0–17.4) | 1.00× | 0.3 | 15.9 | 0.3 |
+| Large tiled simulation, run | 507.3 (506.3–547.3) | 512.7 (507.7–518.8) | 0.99× | 2.6 | 509.3 | 0.8 |
+| Large tiled simulation, replay | 16.8 (16.4–18.5) | 18.7 (17.9–18.9) | 0.90× | 1.2 | 17.2 | 0.3 |
+| Large normal simulation, run | 552.9 (536.6–797.2) | 549.1 (545.5–551.3) | 1.01× | 2.2 | 546.6 | 0.4 |
+| Large normal simulation, replay | 17.8 (16.7–18.9) | 18.8 (17.9–19.4) | 0.95× | 1.1 | 17.3 | 0.3 |
+
+- Cold preview spent the largest measured interval applying the reply and rendering the grid at 49.1–59.7 ms. Warm page-local spent 9.1 ms there and 1.1 ms waiting on the worker. Warm fallback's reused worker took 10.9 ms to reply. The earlier direct Node fallback took 11.48 ms in full target execution. On that separate Node fixture, CPU samples also identify table validation, schema comparison and generated draws as work within the preview pipeline.
+- Large simulation spent 494.9 ms tiled and 532.1 ms normal inside the worker's reported run interval, versus approximately 14 ms outside that interval between posting and reply. The deeper Node simulation's three worker-run CPU profiles put about 38–39% of active leaf samples in the binary column kernel and 34–36% in Gaussian sampling, stream hash, and the draw wrapper combined. Short replays spent most of their time in the worker round trip, which starts a fresh worker.
+- Large-run Playwright verification trailed DOM readiness by 252–293 ms median on the candidate. This polling delay is separate from the app's worker and rendering phases. Event-to-DOM ranges overlap between builds throughout. Large tiled replay took 1.9 ms longer at the median, with overlapping ranges.
+
+### Follow-up reproduction
+
+Copy `tests/browser/worker-stage3-benchmark.spec.ts`, `tests/browser/worker-benchmark-probe.ts`, and `scripts/sample-chromium-footprint.py` into the stage-start archive. Build both revisions with the same dependencies and use the same `CHROME_BIN`. Run the following separately in each build, with one Vite preview at a time. The Node CPU profiles are separate from the timed Chromium comparisons.
+
+```sh
+WORKER_BENCH_PROBE=footprint yarn test:browser tests/browser/worker-stage3-benchmark.spec.ts --workers=1 --repeat-each=5
+WORKER_BENCH_PROBE=speed yarn test:browser tests/browser/worker-stage3-benchmark.spec.ts --workers=1 --repeat-each=5
+
+export WORKER_BENCH_BROWSER_RUN_ROWS=2000
+export WORKER_BENCH_BROWSER_WORLDS=1537
+export WORKER_BENCH_BROWSER_TILED_BATCH=128
+WORKER_BENCH_PROBE=footprint yarn test:browser tests/browser/worker-stage3-benchmark.spec.ts --grep 'browser simulation' --workers=1 --repeat-each=5
+WORKER_BENCH_PROBE=speed yarn test:browser tests/browser/worker-stage3-benchmark.spec.ts --grep 'browser simulation' --workers=1 --repeat-each=5
+
+mkdir -p /tmp/attainmesh-preview-cpu /tmp/attainmesh-run-cpu
+WORKER_BENCH_CASE=handler-preview-phases WORKER_BENCH_TRIALS=35 node --cpu-prof --cpu-prof-dir=/tmp/attainmesh-preview-cpu --experimental-strip-types scripts/benchmark-worker-stage3.mjs
+WORKER_BENCH_CASE=handler-run node --cpu-prof --cpu-prof-dir=/tmp/attainmesh-run-cpu --experimental-strip-types scripts/benchmark-worker-stage3.mjs
+```
+
+The Chromium runs passed 20 footprint checks and 20 speed checks on each build, including the standard and large cases. Footprint lines report the sampled window peak, entry and exit footprint, sample count, maximum gap, and worker lifecycle. For the speed total, sum event-to-post, native post call, post-return-to-reply and reply-to-DOM within each trial, then take the median.
