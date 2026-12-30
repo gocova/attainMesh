@@ -1,5 +1,5 @@
 import { compileDistribution } from './generators.ts';
-import { prepareGeneratedColumn, withParameters } from '../model/generated-column.ts';
+import { prepareGeneratedColumn, requireBindingValue, withParameters } from '../model/generated-column.ts';
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Cell, Column, ColumnId, InputTable, NodeId, ProjectVariable, RowKey, TableId } from '../model/project.ts';
 import { applyTableCommand, checkTableSize, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, visibleCell, type JoinCommand, type TableCommand } from '../model/table.ts';
@@ -238,10 +238,7 @@ const generateColumn: UnifiedOperator = {
               const column = input.worldColumns?.get(binding.column);
               const from = column ? columnOffset(column, worldIndex, index) : 0;
               const value = column ? (column.validity[from] ? column.values[from] : null) : row.cells[binding.column];
-              if (value == null || typeof value !== binding.type || (typeof value === 'number' && !Number.isFinite(value))) {
-                throw new Error(`Parameter ${binding.key} needs a present ${binding.type} value.`);
-              }
-              parameters!.set(binding.key, value);
+              parameters!.set(binding.key, requireBindingValue(value, binding.type, binding.key));
             }
             sampler = compileDistribution(parameters ? withParameters(base, parameters) : base,
               { seed: scope.seed, binding: node.id, stream: 'generate-column', source: row.key });

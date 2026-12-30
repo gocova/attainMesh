@@ -4,7 +4,10 @@ import { columnOffset } from '../../src/core/columnar.ts';
 import { createUnifiedBatchExecutor, executeUnified, planUnified, schemaForTable, unifiedOperators } from '../../src/core/unified.ts';
 import { commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph, tableExecutionSources } from '../../src/model/table-graph.ts';
 import { createSampleDraft, quickGeneratorNode } from '../../src/services/fixture.ts';
-import { makeManifest, makeTablePreviewManifest, simulationLimits, tablePreviewLimits, workerTask } from '../../src/services/simulation.ts';
+import { makeManifest, makeTablePreviewManifest } from '../../src/services/simulation-manifest.ts';
+import { simulationLimits, tablePreviewLimits } from '../../src/services/simulation-protocol.ts';
+import { workerTask } from '../../src/services/simulation-client.ts';
+import { createSimulationHandler } from '../../src/services/simulation-handler.ts';
 import { executePreviewTarget, prepareTablePreview } from '../../src/services/table-preview-execution.ts';
 import { prepareTiledSimulation, summarizeOutput } from '../../src/services/tiled-simulation.ts';
 
@@ -75,45 +78,55 @@ test('the buffer budget uses realized grouped axes before executing their column
   assert.equal(output.values.byteLength + output.validity.byteLength, 36);
 });
 
-test('worker transport settles and terminates on cancellation and message failures', async t => {
+test('worker transport settles and terminates on cancellation and message failures', async () => {
   const { draft, table, root } = sample();
   const request = { kind: 'run', manifest: makeManifest(draft, table, root.id, 2) };
-  let worker, failPost = false;
-  const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
-  t.after(() => {
-    if (original) Object.defineProperty(globalThis, 'Worker', original);
-    else delete globalThis.Worker;
-  });
-  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
-    constructor() { worker = this; }
-    terminate() { this.terminated = true; }
-    postMessage(message, transfer) {
-      assert.equal(message, request);
-      assert.equal(transfer, undefined);
-      if (failPost) throw new Error('Cannot clone');
-    }
-  } });
+  const workers = [];
+  let failPost = false;
+  const createWorker = () => {
+    const worker = {
+      onmessage: null, onerror: null, onmessageerror: null, terminated: false, messages: [],
+      postMessage(message, transfer) {
+        assert.equal(message, request);
+        assert.equal(transfer, undefined);
+        worker.messages.push(message);
+        if (failPost) throw new Error('Cannot clone');
+      },
+      terminate() { worker.terminated = true; },
+    };
+    workers.push(worker);
+    return worker;
+  };
 
   const controller = new AbortController();
-  const pending = workerTask(request, controller.signal);
+  const pending = workerTask(request, controller.signal, undefined, { createWorker });
+  const worker = workers.at(-1);
   const deliver = worker.onmessage;
   controller.abort();
   deliver({ data: { kind: 'complete' } });
   await assert.rejects(pending, { name: 'AbortError' });
   assert.equal(worker.terminated, true);
   assert.equal(worker.onmessage, null);
+  assert.deepEqual(worker.messages, [request]);
 
-  const illegible = workerTask(request, new AbortController().signal);
-  worker.onmessageerror();
+  const illegible = workerTask(request, new AbortController().signal, undefined, { createWorker });
+  const illegibleWorker = workers.at(-1);
+  illegibleWorker.onmessageerror();
   await assert.rejects(illegible, /read the simulation worker reply/);
-  assert.equal(worker.terminated, true);
+  assert.equal(illegibleWorker.terminated, true);
 
   failPost = true;
-  await assert.rejects(workerTask(request, new AbortController().signal), /Cannot clone/);
-  assert.equal(worker.terminated, true);
+  await assert.rejects(workerTask(request, new AbortController().signal, undefined, { createWorker }), /Cannot clone/);
+  assert.equal(workers.at(-1).terminated, true);
+
+  const aborted = new AbortController();
+  aborted.abort();
+  const before = workers.length;
+  await assert.rejects(workerTask(request, aborted.signal, undefined, { createWorker }), { name: 'AbortError' });
+  assert.equal(workers.length, before);
 });
 
-test('table preview worker validates the target tuple and bounds serialized page data', async t => {
+test('table preview handler validates the target tuple and bounds serialized page data', () => {
   const original = createSampleDraft();
   const source = original.project.tables[0];
   const rows = Array.from({ length: 102 }, (_, index) => ({
@@ -123,22 +136,16 @@ test('table preview worker validates the target tuple and bounds serialized page
   const draft = seedTableGraph({ ...original, project: { ...original.project, tables: [{ ...source, rows }] } },
     (() => { let id = 0; return () => `preview-${++id}`; })());
   const root = getTableRevision(draft, source.id);
-  const manifest = makeTablePreviewManifest(draft, source.id, root.id, 4);
+  const manifest = makeTablePreviewManifest(draft, source.id, root.id, 4, { makeJobId: () => 'preview-job' });
+  assert.equal(manifest.jobId, 'preview-job');
   assert.deepEqual(manifest.snapshot.programs, []);
 
-  let reply;
-  const worker = { postMessage: message => { reply = message; } };
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'self');
-  Object.defineProperty(globalThis, 'self', { configurable: true, value: worker });
-  t.after(() => {
-    if (previous) Object.defineProperty(globalThis, 'self', previous);
-    else delete globalThis.self;
-  });
-  await import('../../src/services/simulation-worker.ts');
+  const handler = createSimulationHandler();
   const context = { table: source.id, revision: root.id, target: root.nodeId, world: 2, page: 0 };
   const send = (change, options = { manifest }) => {
-    worker.onmessage({ data: { kind: 'table-preview', ...options, context: { ...context, ...change } } });
-    return reply;
+    const replies = Array.from(handler.handle({ kind: 'table-preview', ...options, context: { ...context, ...change } }));
+    assert.equal(replies.length, 1);
+    return replies[0];
   };
   const first = send({});
   assert.equal(first.kind, 'table-preview');

@@ -1,6 +1,6 @@
 import { guaranteesFiniteDraw, validateDistribution } from '../core/generators.ts';
 import { executeUnified, planUnified, schemaForTable, type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
-import { prepareGeneratedColumn, withParameters } from '../model/generated-column.ts';
+import { prepareGeneratedColumn, validBindingValue, withParameters } from '../model/generated-column.ts';
 import type { Cell, InputTable, NodeId } from '../model/project.ts';
 import { applyTableCommand } from '../model/table.ts';
 
@@ -18,6 +18,11 @@ export function executePreviewTarget(plan: UnifiedPlan, sources: ReadonlyMap<str
   return output;
 }
 
+/**
+ * Page-local proof obligation: every skipped row must be guaranteed to produce a finite draw
+ * without throwing during sampling. Any uncertain case conservatively declines eligibility and
+ * falls back to full execution, where normal validation surfaces the authoritative error.
+ */
 function canSkipDraws(node: UnifiedNode, table: InputTable, scope: Scope): boolean {
   const recipe = node.params?.command;
   if (recipe?.kind !== 'generate-column') return false;
@@ -32,7 +37,7 @@ function canSkipDraws(node: UnifiedNode, table: InputTable, scope: Scope): boole
     const parameters = new Map<string, Cell>();
     for (const binding of inputs) {
       const value = row.cells[binding.column];
-      if (value == null || typeof value !== binding.type || (typeof value === 'number' && !Number.isFinite(value))) return false;
+      if (!validBindingValue(value, binding.type)) return false;
       parameters.set(binding.key, value);
     }
     const distribution = withParameters(base, parameters);

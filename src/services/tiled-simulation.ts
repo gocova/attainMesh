@@ -2,7 +2,7 @@ import { columnOffset } from '../core/columnar.ts';
 import { createUnifiedBatchExecutor, createUnifiedBatchResources, outputColumns, planUnified, schemaForTable,
   type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
 import type { InputTable, NodeId, RowKey } from '../model/project.ts';
-import { simulationLimits, type ReplayValue } from './simulation.ts';
+import { simulationLimits, type ReplayValue } from './simulation-protocol.ts';
 
 const maxTileRows = 128;
 const rowLocal = new Set([

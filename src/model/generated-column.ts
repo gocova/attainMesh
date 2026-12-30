@@ -27,6 +27,16 @@ export function compatibleColumn(value: number | boolean, column: Column) {
   return !column.internal && (typeof value === 'boolean' ? column.type === 'boolean' : column.type === 'ratio' || column.type === 'money');
 }
 
+/** Shared generated-value binding check for normal execution and page-local draw proofs. */
+export function validBindingValue(value: unknown, type: 'number' | 'boolean'): value is number | boolean {
+  return value != null && typeof value === type && (typeof value !== 'number' || Number.isFinite(value));
+}
+
+export function requireBindingValue(value: Cell | undefined, type: 'number' | 'boolean', key: string): number | boolean {
+  if (!validBindingValue(value, type)) throw new Error(`Parameter ${key} needs a present ${type} value.`);
+  return value;
+}
+
 const address = (entry: Pick<ParameterBinding, 'path' | 'field'>) => parameterAddress(entry.path, entry.field);
 
 export function withParameters(base: Distribution, values: ReadonlyMap<string, Cell>, path: readonly Branch[] = []): Distribution {

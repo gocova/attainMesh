@@ -4,7 +4,7 @@ import { defaultDistribution } from '../../src/core/generators.ts';
 import { createSampleDraft, quickGeneratorId, quickGeneratorNode } from '../../src/services/fixture.ts';
 import { editVariables } from '../../src/model/variables.ts';
 import { commitGeneratorCommand, compileGeneratorSource, generatorVariableErrors, resolveGenerator } from '../../src/model/generator.ts';
-import { makeManifest } from '../../src/services/simulation.ts';
+import { makeManifest } from '../../src/services/simulation-manifest.ts';
 import { seedTableGraph } from '../../src/model/table-graph.ts';
 
 function seededSample() {

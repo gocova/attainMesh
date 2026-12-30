@@ -148,11 +148,11 @@ try {
   if (mode !== 'rss' || rssVariant === 'untiled') {
     baseline = await mkdtemp(join(tmpdir(), 'attainmesh-untiled-'));
     await cp(source, baseline, { recursive: true });
-    const path = join(baseline, 'services', 'simulation-worker.ts');
-    const worker = await readFile(path, 'utf8');
+    const path = join(baseline, 'services', 'simulation-handler.ts');
+    const handler = await readFile(path, 'utf8');
     const selection = 'const tiled = prepareTiledSimulation(compiled.plan, sources, keys, wanted);';
-    assert.ok(worker.includes(selection), 'Update the benchmark baseline to match the current tiling call.');
-    await writeFile(path, worker.replace(selection, 'const tiled = undefined;'));
+    assert.ok(handler.includes(selection), 'Update the benchmark baseline to match the current tiling call.');
+    await writeFile(path, handler.replace(selection, 'const tiled = undefined;'));
   }
   const baselineUrl = baseline && pathToFileURL(baseline + '/');
   if (mode === 'rss') {

@@ -2,7 +2,7 @@ import GenerateColumnInspector, { type GenerateSettings } from './generated-colu
 import { createSignal, For, Show } from 'solid-js';
 import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
 import type { ColumnId, InputTable, Node, ProjectVariable, Revision, RowKey } from '../model/project.ts';
-import type { ReplayValue, SimulationManifest } from '../services/simulation.ts';
+import type { ReplayValue, SimulationManifest } from '../services/simulation-protocol.ts';
 import OperatorInspector from './operator-inspector.tsx';
 import type { ComponentProps } from 'solid-js';
 import type { JSX } from '@solidjs/web';

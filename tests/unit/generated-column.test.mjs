@@ -3,7 +3,7 @@ import test from 'node:test';
 import { executeUnified, planUnified } from '../../src/core/unified.ts';
 import { columnOffset, worldView } from '../../src/core/columnar.ts';
 import { commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph, tableExecutionSources } from '../../src/model/table-graph.ts';
-import { makeManifest } from '../../src/services/simulation.ts';
+import { makeManifest } from '../../src/services/simulation-manifest.ts';
 import { applyTableCommand, exportCsv } from '../../src/model/table.ts';
 
 const table = {

@@ -1,7 +1,9 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Draft } from '../model/project.ts';
 import type { TableRevision } from '../model/table-history.ts';
-import { createTablePreviewSession, makeTablePreviewManifest, tablePreviewLimits, type SimulationManifest, type TablePreviewPage } from '../services/simulation.ts';
+import { createTablePreviewService, type TablePreviewInput, type TablePreviewSelection } from '../application/table-preview.ts';
+import { createTablePreviewSession } from '../services/simulation-client.ts';
+import { tablePreviewLimits, type SimulationManifest, type TablePreviewPage } from '../services/simulation-protocol.ts';
 import Spreadsheet from './spreadsheet.tsx';
 
 export interface TablePreviewSettings {
@@ -14,70 +16,31 @@ export interface TablePreviewSettings {
 }
 
 export default function TableWorldPreview(props: { draft: Draft; revision: TableRevision; settings: TablePreviewSettings; returnToTable: () => void }) {
-  const [capturedAt, setCapturedAt] = createSignal<string>();
+  const [captureVersion, setCaptureVersion] = createSignal(0);
   const [page, setPage] = createSignal<{ revision: string; index: number }>();
   let picker!: HTMLInputElement;
   let editButton!: HTMLButtonElement;
-  const currentTarget = () => ({ table: props.revision.tableId, revision: props.revision.id, target: props.revision.nodeId });
-  const covered = () => props.settings.completed?.snapshot.tableTargets.some(item =>
-    item.node === props.revision.nodeId && item.revision === props.revision.id && item.table === props.revision.tableId);
-  const run = () => props.settings.completed?.projectId === props.draft.project.id ? props.settings.completed : undefined;
-  const captureKey = () => JSON.stringify([run()?.jobId, props.draft.revision, props.revision.id]);
-  const captured = () => capturedAt() === captureKey();
-  const completed = () => {
-    const current = run();
-    return captured() || (current?.projectRevision === props.draft.revision && covered()) ? current : undefined;
-  };
-  const count = () => completed()?.count ?? props.settings.draftWorlds;
-  const target = () => {
-    const run = completed();
-    if (!run || covered()) return currentTarget();
-    return { table: run.table, revision: run.revision, target: run.snapshot.outputNode };
-  };
-  const selection = createMemo(() => {
-    const chosen = target();
-    return {
-      draft: props.draft, manifest: completed(), count: count(),
-      context: { ...chosen, world: props.settings.world, page: page()?.revision === chosen.revision ? page()!.index : 0 },
-    };
+  const preview = createTablePreviewService({ createSession: manifest => createTablePreviewSession(manifest) });
+  const input = (): TablePreviewInput => ({
+    draft: props.draft, revision: props.revision, completed: props.settings.completed,
+    draftWorlds: props.settings.draftWorlds, world: props.settings.world, requestedPage: page(),
   });
-  const [state, setState] = createSignal<{ selection: ReturnType<typeof selection>; value?: TablePreviewPage; error?: string }>();
+  const selection = createMemo(() => {
+    captureVersion();
+    return preview.select(input());
+  });
+  const [state, setState] = createSignal<{ selection: TablePreviewSelection; value?: TablePreviewPage; error?: string }>();
   const [lastPage, setLastPage] = createSignal<TablePreviewPage>();
   const active = () => state()?.selection === selection() ? state() : undefined;
-  const pageScope = (current: ReturnType<typeof selection>) => JSON.stringify([
-    current.draft.project.id, current.manifest?.jobId ?? current.draft.revision, current.count,
-    current.context.table, current.context.revision, current.context.target, current.context.world,
-  ]);
   const [pageTotal, setPageTotal] = createSignal<{ scope: string; rows: number }>();
-  const total = () => pageTotal()?.scope === pageScope(selection()) ? pageTotal()?.rows : undefined;
-  let session: { manifest: SimulationManifest; completed?: SimulationManifest; draft?: Draft; worker: ReturnType<typeof createTablePreviewSession> } | undefined;
-  const closeSession = () => {
-    session?.worker.close();
-    session = undefined;
-  };
-  onCleanup(closeSession);
+  const total = () => pageTotal()?.scope === selection().scope ? pageTotal()?.rows : undefined;
+  onCleanup(() => preview.close());
   createEffect(selection, current => {
-    const scope = pageScope(current);
-    const draft = current.manifest ? undefined : current.draft;
-    const { context } = current;
-    if (session && (session.completed !== current.manifest || session.draft !== draft || session.manifest.count !== current.count ||
-        !session.manifest.snapshot.tableTargets.some(item => item.table === context.table && item.revision === context.revision && item.node === context.target))) closeSession();
     void (async () => {
       try {
-        if (!Number.isInteger(context.world) || context.world < 0 || context.world >= current.count) {
-          throw new Error(`Enter a world number from 1 to ${current.count}.`);
-        }
-        if (!session) {
-          const manifest = current.manifest ?? makeTablePreviewManifest(current.draft, context.table, context.revision, current.count);
-          session = { manifest, completed: current.manifest, draft, worker: createTablePreviewSession(manifest) };
-        }
-        const activeSession = session;
-        const value = await activeSession.worker.page(context);
-        if (session !== activeSession || current !== selection()) return;
-        const received = value.context;
-        if (received.table !== context.table || received.revision !== context.revision || received.target !== context.target ||
-            received.world !== context.world || received.page !== context.page) throw new Error('The preview reply did not match the selected world.');
-        setPageTotal({ scope, rows: value.totalRows });
+        const value = await preview.load(current);
+        if (current !== selection()) return;
+        setPageTotal({ scope: current.scope, rows: value.totalRows });
         setLastPage(value);
         setState({ selection: current, value });
       } catch (cause) {
@@ -87,28 +50,29 @@ export default function TableWorldPreview(props: { draft: Draft; revision: Table
   });
   const offset = () => selection().context.page * tablePreviewLimits.rows;
   const shownRows = createMemo(() => lastPage()?.table.rows.map(row => row.key) ?? []);
-  const jump = (index: number) => setPage({ revision: target().revision, index });
+  const jump = (index: number) => setPage({ revision: selection().target.revision, index });
   return <section class="table-editor editable-table" aria-label="World table preview">
     <div class="table-actions">
       <button ref={editButton} onClick={props.returnToTable}>Return to table</button>
-      <label>Preview world <input ref={picker} aria-label="Preview world" type="number" min="1" max={count()}
+      <label>Preview world <input ref={picker} aria-label="Preview world" type="number" min="1" max={selection().count}
         value={Number.isFinite(selection().context.world) ? String(selection().context.world + 1) : ''}
         onInput={event => props.settings.setWorld(event.currentTarget.valueAsNumber - 1)} /></label>
-      <Show when={run() && (run()!.projectRevision !== props.draft.revision || !covered())}>
-        <button aria-pressed={captured() ? "true" : "false"} onClick={() => {
-          setCapturedAt(captured() ? undefined : captureKey());
+      <Show when={selection().showCapture}>
+        <button aria-pressed={selection().captured ? "true" : "false"} onClick={() => {
+          preview.toggleCapture(input());
+          setCaptureVersion(version => version + 1);
           setPage(undefined);
         }}>Replay captured table</button>
       </Show>
     </div>
-    <p class="muted">{captured() ? 'Captured run' : completed() ? 'Completed run' : 'Draft preview'} · Read-only</p>
-    <Show when={captured() && !covered()}>
-      <p>Run’s original revision · {run()?.snapshot.tableTargets.find(item => item.revision === run()?.revision)?.label}</p>
+    <p class="muted">{selection().mode === 'captured' ? 'Captured run' : selection().mode === 'completed' ? 'Completed run' : 'Draft preview'} · Read-only</p>
+    <Show when={selection().mode === 'captured' && !selection().covered}>
+      <p>Run’s original revision · {selection().run?.snapshot.tableTargets.find(item => item.revision === selection().run?.revision)?.label}</p>
     </Show>
     <Show when={active()?.error}><p role="alert">{active()!.error}</p></Show>
     <Show when={!active()}><p role="status">Loading world preview…</p></Show>
     <Show when={active()?.value}>{result =>
-      <p role="status">World {result().context.world + 1} of {count()} · {result().totalRows
+      <p role="status">World {result().context.world + 1} of {selection().count} · {result().totalRows
         ? `Rows ${offset() + 1}–${offset() + result().table.rows.length} of ${result().totalRows}` : 'No rows'}</p>
     }</Show>
     <Show when={lastPage()}>{result =>

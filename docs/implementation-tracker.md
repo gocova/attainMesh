@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_0E · Prompt 03
+
+**Status** — Implemented and independently verified. The changes are uncommitted.
+
+**Source** — [Extract the preview session and worker boundary](impl/261230_0e/03-worker-boundary.md).
+
+- Split the simulation protocol, manifest construction, transport-neutral handler, and browser client. The application preview service owns draft, completed, and captured selection and accepts only matching current replies. Solid owns the picker, page controls, rendering, and focus.
+- Review removed duplicate preview selection and the test-only manifest override. The fallback tests independently exercise an unsupported route, an invalid off-page binding, and a distribution without a finite-draw proof. Page-local and full replay match across worlds, sort and filter, and tiled and normal simulation preserve replay parity.
+- Typecheck, build, 99 affected Node checks, and 24 affected Chromium checks passed. The browser benchmark passed 15 checks on each build. The production review found no test-only code remaining.
+- Compared with stage-start `371d55c`, browser timing ranges overlap and the large tiled run retains its 433,769-byte tracked buffer peak. The untiled control used 6,938,009 bytes on that fixture, a 16.0× difference. The 100× whole-path speed and peak-memory targets remain open.
+
+**Evidence** — [Prompt 03 ledger and independent review](impl/261230_0e/03-progress.md#independent-review).
+
 ## v0.5 · Set 261230_0E · Prompt 02b
 
 **Status** — Implemented and independently verified. The changes are uncommitted.

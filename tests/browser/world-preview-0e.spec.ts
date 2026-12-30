@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
-import type { ReplayValue, TablePreviewPage, TablePreviewPageRequest, WorkerRequest } from '../../src/services/simulation';
+import type { ReplayValue, TablePreviewPage, TablePreviewPageRequest, WorkerRequest } from '../../src/services/simulation-protocol';
 
 type Probe = { pages: TablePreviewPage[]; requests: { worker: number; hasManifest: boolean }[]; held: (() => void)[]; holdPage?: number; batch: readonly ReplayValue[] };
 async function observeWorker(page: Page) {

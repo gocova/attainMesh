@@ -178,7 +178,7 @@ test('D1 application dependency closure excludes UI, browser clients and globals
   const root = fileURLToPath(new URL('../../src/', import.meta.url));
   const seen = new Set();
   const browserGlobals = new Set(['window', 'document', 'self', 'navigator', 'localStorage', 'sessionStorage', 'Worker', 'SharedWorker']);
-  const browserClient = /[/\\]src[/\\]services[/\\]simulation(?:-worker)?\.ts$/;
+  const browserClient = /[/\\]src[/\\]services[/\\]simulation-(?:client|worker)\.ts$/;
   function visit(file) {
     if (seen.has(file)) return;
     seen.add(file);
@@ -199,7 +199,62 @@ test('D1 application dependency closure excludes UI, browser clients and globals
   }
   visit(resolve(root, 'application/cell-batch.ts')); visit(resolve(root, 'application/simulation-run.ts'));
   visit(resolve(root, 'application/join-preflight.ts')); visit(resolve(root, 'application/join.ts'));
-  visit(resolve(root, 'application/workspace.ts'));
+  visit(resolve(root, 'application/workspace.ts')); visit(resolve(root, 'application/table-preview.ts'));
+});
+
+test('D3 protocol and handler stay transport-neutral and worker entry only binds the handler', () => {
+  const root = fileURLToPath(new URL('../../src/', import.meta.url));
+  const protocol = resolve(root, 'services/simulation-protocol.ts');
+  const handler = resolve(root, 'services/simulation-handler.ts');
+  const client = resolve(root, 'services/simulation-client.ts');
+  const worker = resolve(root, 'services/simulation-worker.ts');
+  const facade = resolve(root, 'services/simulation.ts');
+  const forbidden = new Set([client, worker, facade]);
+  const browserGlobals = new Set(['self', 'Worker', 'window', 'document', 'navigator', 'localStorage', 'sessionStorage', 'postMessage', 'onmessage']);
+  const compilerOptions = { allowImportingTsExtensions: true, moduleResolution: ts.ModuleResolutionKind.Bundler };
+  const parse = file => ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  function specs(source) {
+    const found = [];
+    function walk(node) {
+      let spec;
+      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) spec = node.moduleSpecifier.text;
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length > 0 && ts.isStringLiteral(node.arguments[0])) spec = node.arguments[0].text;
+      if (spec) found.push(spec);
+      ts.forEachChild(node, walk);
+    }
+    walk(source);
+    return found;
+  }
+  function resolveLocal(from, spec) {
+    if (!spec.startsWith('.')) return undefined;
+    const resolved = ts.resolveModuleName(spec, from, compilerOptions, ts.sys).resolvedModule;
+    assert.ok(resolved, spec);
+    return resolved.resolvedFileName;
+  }
+  const seen = new Set();
+  function visitNeutral(file) {
+    if (seen.has(file)) return;
+    seen.add(file);
+    assert.ok(!forbidden.has(file), file);
+    assert.ok(!/[/\\]src[/\\]ui[/\\]/.test(file), file);
+    const source = parse(file);
+    function walk(node) {
+      if (ts.isIdentifier(node) && browserGlobals.has(node.text)) assert.fail(`${file}: browser global ${node.text}`);
+      ts.forEachChild(node, walk);
+    }
+    walk(source);
+    for (const spec of specs(source)) {
+      const target = resolveLocal(file, spec);
+      if (target && /\.tsx?$/.test(target)) visitNeutral(target);
+    }
+  }
+  visitNeutral(protocol);
+  visitNeutral(handler);
+  const clientTargets = specs(parse(client)).map(spec => resolveLocal(client, spec)).filter(target => target && /\.tsx?$/.test(target));
+  assert.deepEqual([...new Set(clientTargets)], [protocol], 'browser client imports only the protocol');
+  const workerTargets = [...new Set(specs(parse(worker)).map(spec => resolveLocal(worker, spec)).filter(target => target && /\.tsx?$/.test(target)))].sort();
+  assert.deepEqual(workerTargets, [handler, protocol].sort(), 'worker entry binds only the handler and protocol');
+  assert.match(readFileSync(worker, 'utf8'), /self\.onmessage/);
 });
 
 test('every live draft write and head change routes through the application boundary', () => {

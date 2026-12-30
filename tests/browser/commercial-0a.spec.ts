@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readdirSync } from 'node:fs';
 import { createSampleDraft } from '../../src/services/fixture.ts';
 import { seedTableGraph, getTableRevision } from '../../src/model/table-graph.ts';
-import { makeManifest } from '../../src/services/simulation.ts';
+import { makeManifest } from '../../src/services/simulation-manifest.ts';
 
 test('commercial worker batches and replay agree on published amount and allocation', async ({ page }) => {
   const draft = createSampleDraft() as any;

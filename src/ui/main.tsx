@@ -7,7 +7,7 @@ import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } 
 import { defaultDistribution } from '../core/generators.ts';
 import { generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
 import { getTableRevision, isSourceEditLineage, revisionLabels, type TableRevision } from '../model/table-history.ts';
-import { simulationLimits } from '../services/simulation.ts';
+import { simulationLimits } from '../services/simulation-protocol.ts';
 import { visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
@@ -16,7 +16,9 @@ import { createSimulationRun } from '../application/simulation-run.ts';
 import type { WorkspaceLayout } from './table-workspace.tsx';
 import type { TableTransformSettings } from './table-transform-inspector.tsx';
 import { acceptsResponse, matchesDraft, type JobId, type RunResponse } from '../services/run.ts';
-import { makeManifest, workerTask, type ReplayValue, type SimulationManifest } from '../services/simulation.ts';
+import { makeManifest } from '../services/simulation-manifest.ts';
+import { workerTask } from '../services/simulation-client.ts';
+import type { ReplayValue, SimulationManifest } from '../services/simulation-protocol.ts';
 import CsvImport from './csv-import.tsx';
 import './style.css';
 
