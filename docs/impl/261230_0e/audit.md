@@ -1,5 +1,7 @@
 # Audit of three execution flows
 
+This records the original state before Prompt 01. See the [completed cell-batch work](01-progress.md), the [workspace follow-up](02b-workspace-actions.md), and the [runtime parameter contract](04-operator-extension-and-conformance.md#runtime-parameter-contract) for the current implementation plan.
+
 ## 1. Apply a cell batch
 
 **Live path.** RevoGrid events become sparse edits addressed by stable row and column IDs. `App` stages them, decides whether a reopened batch has changed or has dependents, and calls the table graph. A successful commit publishes the new revision, updates selection, and invalidates active jobs. [Grid commit](../../../src/ui/spreadsheet.tsx#L213) · [Batch actions](../../../src/ui/main.tsx#L71) · [Edit and commit](../../../src/ui/main.tsx#L402)
@@ -42,10 +44,10 @@ These are proposed rules. Add focused checks to the existing Node test command a
 
 | Check | Allowed direction and forbidden edges | Deterministic verification |
 | --- | --- | --- |
-| **D1. Workspace** | UI → application actions → model and declared ports. Actions and ports cannot import Solid, RevoGrid, DOM UI, or the browser worker client. Wire concrete clients at the composition root. | Node imports and exercises the action with deterministic IDs and a deferred fake run client. |
+| **D1. Workspace** | UI → application actions → model and declared ports. Actions and ports cannot import Solid, RevoGrid, DOM UI, or the browser worker client. Wire concrete clients at the composition root. Apply the rule to all migrated entry points for draft publication, mutations, and revision selection. | Node imports and exercises the actions with deterministic IDs and a deferred fake run client. |
 | **D2. Project compilation** | Compiler → authored definitions and revision data → shared values. Compiler → engine contract. Runtime and authored definitions may both use genuinely shared table/value types. Authored definitions cannot import runtime parameter types, and the runtime cannot import project graph, revision history, or compiler orchestration. | Check the type-only edge from `project.ts` as part of migration. Compile a saved fixture and assert the inputs and stable IDs that reach the runtime. |
 | **D3. Worker and preview** | Browser client and worker entry → protocol; worker entry → session handler → compiler/executor. The protocol and handler cannot import the client or worker entry, or use browser worker globals. | Import the handler in Node with no replacement `self` or `Worker`. Use an injected fake worker to test message correlation and cleanup. |
-| **D4. Operators** | Registry composition → operator definitions and generic engine contracts. Operators can import shared kernels and values. Operator modules cannot import UI, transport, graph authoring, or the registry that registers them. Generic planning consumes declared behavior. | A registry consistency test runs coverage by ID, including aliases, and reports the ID when a fixture or applicability decision is missing. |
+| **D4. Operators** | Registry composition → operator definitions and generic engine contracts. Operators can import shared kernels and values. Operator modules cannot import UI, transport, graph authoring, or the registry that registers them. Generic planning consumes declared behavior and carries the operator ID’s runtime parameter type through dispatch. | A registry consistency test runs coverage by ID, including aliases, and reports the ID when a fixture or applicability decision is missing. Compile-time cases check the ID and parameter pairing. |
 
 ## Four original priorities × three review questions
 

@@ -18,6 +18,8 @@ Run a common suite over every registered operator ID through its normal planning
 
 Each fixture has a fresh plan and sources factory, explicit expected results, invalid cases, and applicability information. Derive applicability from operator capabilities where possible and require a reason for fixture-specific exceptions. Aliases may share factory code, but the suite must reach them by each registered ID. Compare registry IDs and fixture IDs in both directions. Use an actual execution case per ID and reject skipped required requirements. Keep general graph invariants and workspace, transport, and browser behavior in their own suites.
 
+Construct valid fixtures through the typed runtime contract for their operator ID. Exercise malformed external parameters through the normal compiler or input boundary, and check that the expected diagnostic reaches the caller before execution. Run the [compile-time parameter checks](04-operator-extension-and-conformance.md#runtime-parameter-contract) alongside TypeScript checking.
+
 Normalize executed outputs by logical position and stable row/world IDs using the runtime view's offset rules. Compare order explicitly for joins, filters, and sorts. Do not compare elapsed time, random job IDs, default-generated UUIDs, or storage addresses as semantic data. Assert storage sharing independently when the implementation has a reuse contract.
 
 ## First fixtures

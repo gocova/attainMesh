@@ -1,5 +1,9 @@
 # Prompt 1. Extract and verify workspace actions
 
+Completed in the cell-batch refactor and its regression and performance follow-ups. See the [implementation ledger](01-progress.md). Use those changes as the starting point for [Prompt 2b](02b-workspace-actions.md) and as regression coverage under the [performance requirements](performance.md).
+
+## Original implementation prompt
+
 Implement the workspace boundary for **Apply cell batch**. Read C1–C3 and D1 in [the audit](audit.md), and O1 in [operator conformance](operator-conformance.md). Check the working tree first. Two untracked application helpers existed at audit time. Review and reuse compatible code and wire the live flow through it. Preserve work in progress.
 
 1. Move open, stage, change detection, branch indication, and apply policy behind a plain TypeScript workspace API. Pass stable edit addresses and an explicit apply intent. Share the reopened-command equality rule with its authoritative graph check. Return or expose row/column diagnostics from the edit validation boundary so the grid can highlight errors from the same rules.
