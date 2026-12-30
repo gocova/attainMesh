@@ -5,7 +5,7 @@ import {
   compareCells, exportCsv, groupKeyLabel, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
-import { isSourceEditLineage, type TableRevision } from '../model/table-graph.ts';
+import { isSourceEditLineage, type TableRevision } from '../model/table-history.ts';
 
 import type { CellBatch } from '../application/cell-batch.ts';
 import type { CellEditDiagnostic } from '../model/table.ts';

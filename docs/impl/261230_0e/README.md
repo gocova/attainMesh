@@ -7,11 +7,11 @@ The goal is to shorten the path from a new operator idea to a working feature, w
 - [Audit and dependency rules](audit.md) traces the three flows, identifies duplicated work and implicit contracts, and maps findings to the four architecture priorities.
 - [Operator conformance](operator-conformance.md) defines the proposed registry-driven Node suite and fixtures.
 - [Prompt 1. Workspace actions](01-workspace-actions.md) is complete. Use the shipped cell-batch flow, its regression fixes, and the [verification and benchmark ledger](01-progress.md) as the starting point.
-- [Prompt 2. Revision history and compilation](02-revision-history-and-compilation.md) gives joins and other edits a shared authoring execution step and separates authored data from the runtime plan.
+- [Prompt 2. Revision history and compilation](02-revision-history-and-compilation.md) gives joins and other edits a shared authoring execution step and separates authored data from the runtime plan. See the [stage ledger](02-progress.md) for verification and open performance targets.
 - [Prompt 2b. Workspace actions beyond cell batches](02b-workspace-actions.md) moves the remaining project mutations, revision selection, and publication policy out of the app shell.
 - [Prompt 3. Worker boundary](03-worker-boundary.md) moves generated-table preview policy and worker request handling behind injectable interfaces.
 - [Prompt 4. Operator extension and conformance](04-operator-extension-and-conformance.md) finishes operator-specific runtime typing and makes the registry suite mandatory.
 
-Resume at Prompt 2, then run 2b, 3, and 4. Extend the dependency checks as each boundary moves. Record each stage’s isolated and end-to-end results before passing its work forward. After Prompt 4, rerun the cumulative full-path benchmarks against the pre-architecture baseline and carry forward any remaining performance gaps.
+Resume at Prompt 2b, then run 3 and 4. Extend the dependency checks as each boundary moves. Record each stage’s isolated and end-to-end results before passing its work forward. After Prompt 4, rerun the cumulative full-path benchmarks against the pre-architecture baseline and carry forward any remaining performance gaps.
 
 The [audit](audit.md) records the original architecture. The [Prompt 1 ledger](01-progress.md) contains the later verification and performance results.

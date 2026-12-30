@@ -198,4 +198,5 @@ test('D1 application dependency closure excludes UI, browser clients and globals
     walk(source);
   }
   visit(resolve(root, 'application/cell-batch.ts')); visit(resolve(root, 'application/simulation-run.ts'));
+  visit(resolve(root, 'application/join-preflight.ts')); visit(resolve(root, 'application/join.ts'));
 });

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Draft } from '../model/project.ts';
-import type { TableRevision } from '../model/table-graph.ts';
+import type { TableRevision } from '../model/table-history.ts';
 import { createTablePreviewSession, makeTablePreviewManifest, tablePreviewLimits, type SimulationManifest, type TablePreviewPage } from '../services/simulation.ts';
 import Spreadsheet from './spreadsheet.tsx';
 

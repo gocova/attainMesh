@@ -1,17 +1,8 @@
 import type { Diagnostic, NodeId } from '../model/project.ts';
 import { arithmeticUnit } from './units.ts';
 
-/** Ordered identities define the row set at each axis. */
-export interface Axis { readonly id: string; readonly keys: readonly string[] }
-
-export interface ColumnSchema {
-  readonly type: 'number';
-  readonly storage: 'float64';
-  readonly unit: string;
-  readonly entity?: Axis;
-  readonly world?: Axis;
-  readonly nullable: boolean;
-}
+import type { Axis, ColumnSchema } from '../model/value-schema.ts';
+export type { Axis, ColumnSchema } from '../model/value-schema.ts';
 
 interface ColumnBuffers {
   readonly values: Float64Array;

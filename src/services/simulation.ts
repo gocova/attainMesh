@@ -1,7 +1,7 @@
 import type { Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { generatorVariableErrors } from '../model/generator.ts';
-import { captureProjectExecution, planProjectExecution } from '../model/table-graph.ts';
+import { captureProjectExecution, planProjectExecution } from '../compiler/table-compiler.ts';
 import { hasDraftErrors, type JobId, type RunIdentity } from './run.ts';
 
 export const executionVersion = 'unified-v1';

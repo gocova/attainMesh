@@ -1,8 +1,8 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { ColumnId, InputTable } from '../model/project.ts';
-import type { TableRevision } from '../model/table-graph.ts';
-import { joinTables } from '../model/table-join.ts';
+import type { TableRevision } from '../model/table-history.ts';
+import { createJoinPreflight } from '../application/join-preflight.ts';
 import { isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type ConcatCommand, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
 import ConcatInspector from './concat-inspector.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
@@ -63,6 +63,7 @@ function SortEditor(props: TableTransformSettings & { close: () => void }) {
 
 function TransformEditor(props: TableTransformSettings & { close: () => void }) {
   const joining = () => props.kind === 'join';
+  const preflightJoin = createJoinPreflight();
   const [inputA, setInputA] = createSignal(() => props.inputA);
   const [inputB, setInputB] = createSignal(() => props.inputB ?? '');
   const tableAt = (id: string) => props.options.find(item => item.revision.id === id)?.revision.table;
@@ -98,8 +99,14 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
     try {
       if (joining()) {
         if (!b || rules().some(rule => !rule.left || !rule.right)) return {};
-        const command: JoinCommand = { kind: 'join', rules: rules(), columns: includedColumns().filter(col => included().includes(col.id)).map(col => col.id) };
-        return { command, preview: joinTables(a, b, command, 5) };
+        const selected = new Set(included());
+        const available = new Set(includedColumns().map(col => col.id));
+        const original = inputB() === props.inputB ? originalJoin()?.columns : undefined;
+        const columns = original?.length === selected.size && original.every(id => selected.has(id) && available.has(id))
+          ? original : [...available].filter(id => selected.has(id));
+        const command: JoinCommand = { kind: 'join', rules: rules(), columns };
+        const preview = preflightJoin(a, b, command);
+        return preview.kind === 'ready' ? { command, preview } : { error: preview.diagnostics[0].message };
       }
       if (!rows() || !columns()) return {};
       const original = originalResize(), width = Number(columns());
@@ -252,23 +259,42 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
   </section>;
 }
 
-export default function TableTransformInspector(props: TableTransformSettings & { children?: JSX.Element }) {
-  const [editing, setEditing] = createSignal(() => !props.command);
-  const resize = () => props.command?.kind === 'resize' ? props.command : undefined;
+export default function TableTransformInspector(props: { settings: TableTransformSettings; children?: JSX.Element }) {
+  const settings = () => props.settings;
+  const [editing, setEditing] = createSignal(!settings().command);
+  const [openedJoin, setOpenedJoin] = createSignal<TableTransformSettings>();
+  const editorSettings = () => openedJoin() ?? settings();
+  const resize = () => {
+    const command = settings().command;
+    return command?.kind === 'resize' ? command : undefined;
+  };
+  function open() {
+    const current = settings();
+    if (current.command?.kind === 'join') {
+      // Keep this configuration and save basis for the lifetime of the open form.
+      setOpenedJoin({ ...current, save: (command, left, right, branch) => (branch ? settings() : current).save(command, left, right, branch) });
+    }
+    setEditing(true);
+  }
+  function close() {
+    if (!settings().command) { settings().cancel(); return; }
+    setEditing(false);
+    setOpenedJoin(undefined);
+  }
   return <Show when={editing()} fallback={<>
     <div class="panel-title"><strong>Inspector</strong></div>
     {props.children}
     <section class="group-inspector" aria-label="Table operator settings">
-      <h2 class="operator-label"><OperatorIcon operation={`table.${props.kind}`} />{title(props.kind)}</h2>
-      <p>{props.kind === 'join' ? 'Table A' : 'Input'}: {labelFor(props, props.inputA)}</p>
-      <Show when={props.kind === 'join' || props.kind === 'concat'}><p>Table B: {labelFor(props, props.inputB)}</p></Show>
-      <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(resizeWidth(props.options.find(item => item.revision.id === props.inputA)?.revision.table, command()), 'column')}</p>}</Show>
-      <button type="button" onClick={() => setEditing(true)}>Edit settings</button>
+      <h2 class="operator-label"><OperatorIcon operation={`table.${settings().kind}`} />{title(settings().kind)}</h2>
+      <p>{settings().kind === 'join' ? 'Table A' : 'Input'}: {labelFor(settings(), settings().inputA)}</p>
+      <Show when={settings().kind === 'join' || settings().kind === 'concat'}><p>Table B: {labelFor(settings(), settings().inputB)}</p></Show>
+      <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(resizeWidth(settings().options.find(item => item.revision.id === settings().inputA)?.revision.table, command()), 'column')}</p>}</Show>
+      <button type="button" onClick={open}>Edit settings</button>
     </section>
   </>}>
-    <Show when={props.kind === 'concat'} fallback={<Show when={props.kind === 'sort-rows'} fallback={<TransformEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} />}>
-      <SortEditor {...props} close={() => props.command ? setEditing(false) : props.cancel()} /></Show>}>
-      <ConcatInspector {...props} close={() => props.command ? setEditing(false) : props.cancel()} />
+    <Show when={settings().kind === 'concat'} fallback={<Show when={settings().kind === 'sort-rows'} fallback={<TransformEditor {...editorSettings()} close={close} />}>
+      <SortEditor {...settings()} close={close} /></Show>}>
+      <ConcatInspector {...settings()} close={close} />
     </Show>
   </Show>;
 }

@@ -1,3 +1,4 @@
+import { saveJoin } from '../application/join.ts';
 import type { GenerateSettings } from './generated-column-inspector.tsx';
 import { render } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, lazy, Show } from 'solid-js';
@@ -5,7 +6,9 @@ import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Prog
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { commitGeneratorCommand, generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
-import { captureProjectExecution, commitTableCommand, getTableRevision, isSourceEditLineage, planProjectExecution, renameGraphNode, renameTable, restoreTableRevision, revisionLabels, seedTableGraph, tableExecutionSources, updateTableJoin, validateTableName } from '../model/table-graph.ts';
+import { commitTableCommand, renameGraphNode, renameTable, restoreTableRevision, seedTableGraph, validateTableName } from '../model/table-graph.ts';
+import { getTableRevision, isSourceEditLineage, revisionLabels } from '../model/table-history.ts';
+import { captureProjectExecution, planProjectExecution, tableExecutionSources } from '../compiler/table-compiler.ts';
 import { executeUnified } from '../core/unified.ts';
 import { simulationLimits } from '../services/simulation.ts';
 import { replaceTable, visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
@@ -446,13 +449,16 @@ function App() {
       command: command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'concat' || command?.kind === 'sort-rows' ? command : undefined,
       cancel: cancelOperator,
       save: (action, inputA, inputB, branch) => {
-        const input = options.find(item => item.revision.id === inputA)?.revision;
-        if (!input) throw new Error('Select an input revision.');
         if (node && action.kind === 'join' && !branch) {
-          const next = updateTableJoin(current, node.id, inputA, inputB, action);
-          if (next !== current) commitDraft(next);
+          const latest = draft();
+          if (!latest) throw new Error('No project loaded.');
+          const outcome = saveJoin(latest, current, node.id, inputA, inputB, action);
+          if (outcome.kind === 'rejected') throw new Error(outcome.message);
+          if (outcome.kind === 'committed') commitDraft(outcome.draft);
           return;
         }
+        const input = options.find(item => item.revision.id === inputA)?.revision;
+        if (!input) throw new Error('Select an input revision.');
         if (!branch && node?.input === inputA && (node.inputB ?? '') === inputB && JSON.stringify(action) === JSON.stringify(command)) return;
         editTable(input.tableId, action, undefined, pending?.id, input.id, inputB || undefined, node?.label);
         if (pending) cancelOperator();

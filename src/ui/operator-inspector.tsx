@@ -3,7 +3,7 @@ import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, Pr
 import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import { visibleColumns } from '../model/table.ts';
-import { revisionLabels } from '../model/table-graph.ts';
+import { revisionLabels } from '../model/table-history.ts';
 
 type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);

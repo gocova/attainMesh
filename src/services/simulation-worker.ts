@@ -3,7 +3,7 @@ import { columnOffset } from '../core/columnar.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { visibleCell, visibleColumns } from '../model/table.ts';
 import type { Cell, ColumnId, NodeId } from '../model/project.ts';
-import { planProjectExecution, tableExecutionSources } from '../model/table-graph.ts';
+import { planProjectExecution, tableExecutionSources } from '../compiler/table-compiler.ts';
 import { executionVersion, simulationLimits, tablePreviewLimits, type SimulationManifest, type TablePreviewContext, type TablePreviewPage, type TablePreviewPageRequest, validateSimulationBounds, type ReplayValue, type WorkerReply, type WorkerRequest } from './simulation.ts';
 import { executePreviewTarget, prepareTablePreview } from './table-preview-execution.ts';
 import { prepareTiledSimulation, summarizeOutput } from './tiled-simulation.ts';

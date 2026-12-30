@@ -1,6 +1,7 @@
 import type { Draft, NodeId, TableId } from '../model/project.ts';
 import { findRowPositions, tableRowAt } from '../model/sparse-rows.ts';
-import { getTableRevision, commitTableCommand, type TableRevision } from '../model/table-graph.ts';
+import { commitTableCommand } from '../model/table-graph.ts';
+import { getTableRevision, type TableRevision } from '../model/table-history.ts';
 import { parseTypedValue, visibleCell, sameCellEdits, cellEditAddress, CellEditError, type CellEdit, type CellEditDiagnostic } from '../model/table.ts';
 
 export type CellBatch = {

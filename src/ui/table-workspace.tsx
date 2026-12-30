@@ -2,7 +2,7 @@ import TableWorldPreview, { type TablePreviewSettings } from './table-world-prev
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { visibleColumns, type TableCommand } from '../model/table.ts';
-import { getTableRevision, revisionLabels } from '../model/table-graph.ts';
+import { getTableRevision, revisionLabels } from '../model/table-history.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, WorkspaceIcon } from './operator-icons.tsx';
 import TableEditor, { download, type CellBatchControls } from './table.tsx';

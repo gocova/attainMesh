@@ -211,7 +211,7 @@ export default function Inspector(props: {
     </Show>
     </Show>
     <Show when={props.tableTransform?.key} keyed>{_key =>
-      <TableTransformInspector {...props.tableTransform!}>{worldReplay()}</TableTransformInspector>
+      <TableTransformInspector settings={props.tableTransform!}>{worldReplay()}</TableTransformInspector>
     }</Show>
   </aside>;
 }

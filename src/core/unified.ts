@@ -2,13 +2,14 @@ import { compileDistribution } from './generators.ts';
 import { prepareGeneratedColumn, withParameters } from '../model/generated-column.ts';
 import { compileGeneratorSource, type ResolvedGenerator } from '../model/generator.ts';
 import type { Cell, Column, ColumnId, InputTable, NodeId, ProjectVariable, RowKey, TableId } from '../model/project.ts';
-import { applyTableCommand, checkTableSize, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, visibleCell, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, checkTableSize, describeTableCommand, divisionWarnings, preserveColumnVisibility, sameColumn, visibleCell, type JoinCommand, type TableCommand } from '../model/table.ts';
 import { joinColumns, joinTables } from '../model/table-join.ts';
 import { appendKeyCandidate, concatColumns, concatTables } from '../model/table-concat.ts';
 import { allocateColumnBuffers, columnOffset, sameColumnSchema, operators as numericOperators, validAxis, type Axis, type ColumnSchema, type ColumnView, type CoreDiagnostic, type DagNode } from './columnar.ts';
 import { BatchBuffers } from './batch-buffers.ts';
 
-export interface TableSchema { readonly kind: 'table'; readonly tableId: TableId; readonly columns: readonly Column[]; readonly keyColumn?: ColumnId; readonly optionalKeyColumn?: ColumnId; readonly rows: readonly RowKey[]; readonly grain?: 'group'; readonly world?: Axis; readonly dynamicRows?: boolean; readonly rowSetKind?: 'subset' | 'grouped' | 'joined' | 'permutation' }
+import type { TableSchema } from '../model/value-schema.ts';
+export type { TableSchema } from '../model/value-schema.ts';
 export type UnifiedSchema = { readonly kind: 'column'; readonly column: ColumnSchema } | TableSchema;
 type TableValue = { readonly kind: 'table'; readonly table: InputTable; readonly worldColumns?: ReadonlyMap<ColumnId, ColumnView> };
 export type UnifiedValue = { readonly kind: 'column'; readonly column: ColumnView } | TableValue;
@@ -260,10 +261,14 @@ const generateColumn: UnifiedOperator = {
   },
 };
 
-const tableJoin: UnifiedOperator = {
-  infer(node, inputs) {
-    const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params?.command;
-    if (!left || !right || command?.kind !== 'join') return;
+export type JoinRuntimeNode = { readonly id: NodeId; readonly operator: 'table.join'; readonly inputs: readonly NodeId[]; readonly params: { readonly command: JoinCommand } };
+function isJoinRuntimeNode(node: UnifiedNode): node is JoinRuntimeNode {
+  return node.operator === 'table.join' && node.params?.command?.kind === 'join';
+}
+const joinOperator = {
+  infer(node: JoinRuntimeNode, inputs: readonly UnifiedSchema[]): TableSchema | undefined {
+    const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params.command;
+    if (!left || !right) return;
     const columns = joinColumns(left, right, command).columns;
     const world = columns.some(column => column.worldVarying) ? left.world ?? right.world : undefined;
     return {
@@ -271,13 +276,14 @@ const tableJoin: UnifiedOperator = {
       keyColumn: undefined, dynamicRows: true, rowSetKind: 'joined',
     };
   },
-  validate(node, inputs) {
+  validate(node: JoinRuntimeNode, inputs: readonly UnifiedSchema[]) {
     try {
-      if (node.inputs.length !== 2 || !tableJoin.infer(node, inputs)) throw new Error('Join requires two tables and match rules.');
-      const left = getTable(inputs[0])!, right = getTable(inputs[1])!, command = node.params!.command!;
-      if (command.kind === 'join' && left.columns.some(column => column.worldVarying) &&
+      const left = getTable(inputs[0]), right = getTable(inputs[1]), command = node.params.command;
+      if (node.inputs.length !== 2 || !left || !right || !joinOperator.infer(node, inputs)) throw new Error('Join requires two tables and match rules.');
+      const leftWorld = left.world, rightWorld = right.world;
+      if (left.columns.some(column => column.worldVarying) &&
           command.columns.some(id => right.columns.some(column => column.id === id && column.worldVarying)) &&
-          left.world && right.world && (left.world.id !== right.world.id || left.world.keys.length !== right.world.keys.length || left.world.keys.some((key, i) => key !== right.world!.keys[i]))) {
+          leftWorld && rightWorld && (leftWorld.id !== rightWorld.id || leftWorld.keys.length !== rightWorld.keys.length || leftWorld.keys.some((key, i) => key !== rightWorld.keys[i]))) {
         throw new Error('Join inputs must use the same world identities.');
       }
       return [];
@@ -285,13 +291,13 @@ const tableJoin: UnifiedOperator = {
       return [error(node, 'invalid-table-join', cause instanceof Error ? cause.message : 'Invalid join.')];
     }
   },
-  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
-    const [left, right] = inputs, command = node.params?.command;
-    if (left?.kind !== 'table' || right?.kind !== 'table' || command?.kind !== 'join') throw new Error('Expected two tables and match rules.');
+  execute(node: JoinRuntimeNode, inputs: readonly UnifiedValue[], schema: UnifiedSchema, _prepared?: UnifiedValue, cache?: ExecutionCache, allocate = allocateColumnBuffers): UnifiedValue {
+    const [left, right] = inputs, command = node.params.command;
+    if (left?.kind !== 'table' || right?.kind !== 'table') throw new Error('Expected two tables and match rules.');
     if (schema.kind !== 'table') throw new Error('Expected a table schema.');
     const { table, rowSources, appended, entity } = tableWork(cache, node, [left.table, right.table], () => {
       const joined = joinTables(left.table, right.table, command);
-      return { ...joined, appended: joinColumns(left.table, right.table, command).appended,
+      return { ...joined,
         entity: { id: joined.table.id, keys: joined.table.rows.map(row => row.key) } };
     });
     const sources = [...left.table.columns.map(column => ({ output: column.id, source: left.worldColumns?.get(column.id), side: 'left' as const })),
@@ -312,6 +318,15 @@ const tableJoin: UnifiedOperator = {
       worldColumns.set(output, { schema: columnSchema, values, validity, ownership: 'produced' });
     }
     return { kind: 'table', table, ...(worldColumns.size && { worldColumns }) };
+  },
+};
+// The dynamic registry is the entry boundary for persisted and extension nodes.
+const tableJoin: UnifiedOperator = {
+  infer: (node, inputs) => isJoinRuntimeNode(node) ? joinOperator.infer(node, inputs) : undefined,
+  validate: (node, inputs) => isJoinRuntimeNode(node) ? joinOperator.validate(node, inputs) : [error(node, 'invalid-table-join', 'Join requires two tables and match rules.')],
+  execute(node, inputs, schema, prepared, cache, allocate) {
+    if (!isJoinRuntimeNode(node)) throw new Error('Join requires two tables and match rules.');
+    return joinOperator.execute(node, inputs, schema, prepared, cache, allocate);
   },
 };
 const tableConcat: UnifiedOperator = {
