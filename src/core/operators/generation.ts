@@ -1,0 +1,171 @@
+import { compileDistribution, validateDistribution } from '../generators.ts';
+import { allocateColumnBuffers, columnOffset, validAxis, type ColumnSchema } from '../columnar.ts';
+import { prepareGeneratedColumn, requireBindingValue, withParameters, type GenerateColumn } from '../../model/generated-column.ts';
+import { compileGeneratorSource } from '../../model/generator.ts';
+import { describeTableCommand } from '../../model/table.ts';
+import type { Cell } from '../../model/project.ts';
+import {
+  defineOperator, error, getTable, isRecord, parseError, parseOk, tableWork,
+  type GeneratorInput, type GenerationParams, type OperatorDefinition, type ParseResult,
+} from '../operator-contract.ts';
+
+function parseGeneratorDrawParams(raw: unknown): ParseResult<{ readonly generator: GeneratorInput }> {
+  const resolved = isRecord(raw) && isRecord(raw.generator) ? raw.generator.resolved : undefined;
+  if (!isRecord(resolved) || !isRecord(resolved.asset) || typeof resolved.binding !== 'string' || !resolved.binding ||
+      typeof resolved.stream !== 'string' || !resolved.stream || !(resolved.bySource instanceof Map) ||
+      typeof resolved.asset.id !== 'string' || typeof resolved.asset.label !== 'string') {
+    return parseError('invalid-generator-binding', 'A generator needs a resolved asset, a world scope and one source table.');
+  }
+  try {
+    validateDistribution(resolved.asset.distribution as Parameters<typeof validateDistribution>[0]);
+    for (const [source, distribution] of resolved.bySource) {
+      if (typeof source !== 'string' || !source) throw new Error('Each source override needs a unique nonempty source ID.');
+      validateDistribution(distribution);
+    }
+  } catch (cause) {
+    return parseError('invalid-generator-binding', cause instanceof Error ? cause.message : 'Invalid generator binding.');
+  }
+  return parseOk(raw as { readonly generator: GeneratorInput });
+}
+
+const generatorDrawDefinition: OperatorDefinition<'generator.draw'> = defineOperator({
+  id: 'generator.draw',
+  capabilities: { acceptsWorldTable: true },
+  parseParams: parseGeneratorDrawParams,
+  infer(node, inputs) {
+    const table = getTable(inputs[0]), config = node.params.generator;
+    if (!table) return;
+    return {
+      kind: 'column',
+      column: {
+        type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
+        entity: { id: table.tableId, keys: table.rows }, world: config.worlds,
+      },
+    };
+  },
+  validate(node, inputs) {
+    const config = node.params.generator;
+    const table = getTable(inputs[0]);
+    if (node.inputs.length !== 1 || !table || !config.resolved) {
+      return [error(node, 'invalid-generator-binding', 'A generator needs a resolved asset, a world scope and one source table.')];
+    }
+    const { seed, worlds } = config;
+    if (typeof seed !== 'string' || !seed || !validAxis(worlds)) {
+      return [error(node, 'invalid-generator-scope', 'Specify a seed and a world axis with unique nonempty keys.')];
+    }
+    if (!validAxis({ id: table.tableId, keys: table.rows })) {
+      return [error(node, 'invalid-generator-source', 'Generator source rows need unique nonempty identities.')];
+    }
+    return [];
+  },
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
+    const input = inputs[0];
+    if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected generator source table and numeric output.');
+    const config = node.params.generator;
+    const draws = config.worlds.keys.length === 0 ? [] : tableWork(cache, node, [input.table], () => {
+      if (cache?.tables?.reserveSamplers(input.table.rows.length)) {
+        return input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
+      }
+      return undefined;
+    }) ?? input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
+    const { values, validity } = allocate(schema.column);
+    let offset = 0;
+    for (const world of config.worlds.keys) {
+      for (const draw of draws) values[offset++] = draw(world, 0);
+    }
+    validity.fill(1);
+    return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced' } };
+  },
+});
+
+function parseGenerateColumnParams(raw: unknown): ParseResult<{ readonly command: GenerateColumn; readonly generation: GenerationParams }> {
+  if (!isRecord(raw) || !isRecord(raw.command) || raw.command.kind !== 'generate-column' ||
+      !isRecord(raw.generation) || !Array.isArray(raw.generation.variables)) {
+    return parseError('invalid-generate-column', 'Generate column needs one input table, a recipe and a simulation scope.');
+  }
+  return parseOk(raw as { readonly command: GenerateColumn; readonly generation: GenerationParams });
+}
+
+const generateColumnDefinition: OperatorDefinition<'table.generate-column'> = defineOperator({
+  id: 'table.generate-column',
+  capabilities: {
+    acceptsWorldTable: true,
+    tableRowLimit: (_node, [input]) => input?.kind === 'table' ? input.table.rows.length : undefined,
+  },
+  parseParams: parseGenerateColumnParams,
+  infer(node, inputs) {
+    const input = getTable(inputs[0]), recipe = node.params.command, scope = node.params.generation;
+    if (!input) return;
+    return { ...describeTableCommand(input, recipe), world: scope.worlds };
+  },
+  validate(node, inputs) {
+    try {
+      const input = getTable(inputs[0]), recipe = node.params.command, scope = node.params.generation;
+      if (inputs.length !== 1 || !input || typeof scope.seed !== 'string' || !scope.seed || !validAxis(scope.worlds)) {
+        throw new Error('Generate column needs one input table, a recipe and a simulation scope.');
+      }
+      if (!validAxis({ id: input.tableId, keys: input.rows })) throw new Error('Generator source row identities must be unique.');
+      if (input.world && (input.world.id !== scope.worlds.id || input.world.keys.length !== scope.worlds.keys.length ||
+          input.world.keys.some((key, index) => key !== scope.worlds.keys[index]))) throw new Error('Generated inputs must share the requested world axis.');
+      describeTableCommand(input, recipe);
+      prepareGeneratedColumn(recipe, input.columns, scope.variables);
+      return [];
+    } catch (cause) {
+      return [error(node, 'invalid-generate-column', cause instanceof Error ? cause.message : 'Invalid generated column.')];
+    }
+  },
+  execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
+    const input = inputs[0], recipe = node.params.command, scope = node.params.generation;
+    if (input?.kind !== 'table' || schema.kind !== 'table') throw new Error('Invalid generated column.');
+    const { base, bindings, table, samplers } = tableWork(cache, node, [input.table], () => {
+      const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
+      const usesWorldColumn = bindings.some(binding => input.table.columns.some(column => column.id === binding.column && column.worldVarying));
+      const retainSamplers = !usesWorldColumn && cache?.tables?.reserveSamplers(input.table.rows.length);
+      return {
+        base, bindings, table: { ...input.table, columns: schema.columns },
+        samplers: retainSamplers ? new Array<ReturnType<typeof compileDistribution> | undefined>(input.table.rows.length) : undefined,
+      };
+    });
+    const rowCount = input.table.rows.length;
+    const columnSchema: ColumnSchema = {
+      type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
+      entity: { id: schema.tableId, keys: schema.rows }, world: scope.worlds,
+    };
+    const { values, validity } = allocate(columnSchema);
+    const varies = bindings.some(binding => input.worldColumns?.has(binding.column));
+    input.table.rows.forEach((row, index) => {
+      let sampler = samplers?.[index];
+      for (const [worldIndex, world] of scope.worlds.keys.entries()) {
+        const offset = worldIndex * rowCount + index;
+        try {
+          if (!sampler || varies) {
+            const parameters = new Map<string, Cell>();
+            for (const binding of bindings) {
+              const column = input.worldColumns?.get(binding.column);
+              const from = column ? columnOffset(column, worldIndex, index) : 0;
+              const value = column ? (column.validity[from] ? column.values[from] : null) : row.cells[binding.column];
+              parameters.set(binding.key, requireBindingValue(value, binding.type, binding.key));
+            }
+            sampler = compileDistribution(bindings.length ? withParameters(base, parameters) : base,
+              { seed: scope.seed, binding: node.id, stream: 'generate-column', source: row.key });
+            if (samplers) samplers[index] = sampler;
+          }
+          values[offset] = sampler(world, 0);
+          validity[offset] = 1;
+        } catch (cause) {
+          const fields = bindings.length ? ` (input parameters: ${bindings.map(binding => binding.key).join(', ')})` : '';
+          const message = cause instanceof Error ? cause.message : 'Generator sampling failed.';
+          throw new Error(`${recipe.label}, row ${row.key}, world ${world}: ${message}${fields}`);
+        }
+      }
+    });
+    const worldColumns = new Map(input.worldColumns);
+    worldColumns.set(recipe.id, { schema: columnSchema, values, validity, ownership: 'produced' });
+    return { kind: 'table', table, worldColumns };
+  },
+});
+
+export const generationDefinitions = {
+  'generator.draw': generatorDrawDefinition,
+  'table.generate-column': generateColumnDefinition,
+};

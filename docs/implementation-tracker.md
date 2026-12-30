@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_0E · Prompt 04
+
+**Status** — Implemented and independently verified. The changes are uncommitted. The 100× speed and peak-memory targets remain open.
+
+**Source** — [Make the operator registry a conformance gate](impl/261230_0e/04-operator-extension-and-conformance.md).
+
+- All 42 built-in IDs, including aliases, have keyed runtime parameter contracts and registry definitions. Operator capabilities own world-table acceptance, borrowed world buffers, row-limit prediction, and table warnings. The stage ledger documents how to extend a routine operator through the definition, registry, compiler, tests, and UI.
+- The review fixed malformed persisted inputs that reached execution or escaped diagnostics, and preserved legacy bound table-source behavior. The conformance gate checks diagnostic codes and targets, immutable inputs, borrowed storage, and pooled replay parity across a short final batch. The production review found no test-only hooks or imports.
+- Typecheck, production build, 144 affected Node tests, and 44 affected Chromium tests passed. The normal Node command includes all 42 registry fixtures and the D4 dependency checks.
+- The review removed a repeatable isolated execution slowdown by comparing fixed-shape table rows directly. Final medians were 1.807 → 1.828 ms against stage start, with overlapping ranges and exact value and validity parity. The reviewed browser journey against `d4a6c1c` measured 1809 → 1802 ms and 374,352 → 375,296 KiB sampled peak Chromium RSS, with overlapping ranges. Retained renderer heap was 164 KiB higher cumulatively and 29 KiB higher against stage start, where ranges overlapped.
+
+**Evidence** — [Prompt 04 independent review and measurements](impl/261230_0e/04-progress.md#independent-review).
+
 ## v0.5 · Set 261230_0E · Prompt 03
 
 **Status** — Implemented in `1a28be2` and independently verified. The whole-path measurements were completed before Prompt 04.

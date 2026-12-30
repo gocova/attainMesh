@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeUnified, planUnified, schemaForTable, unifiedOperators } from '../../src/core/unified.ts';
+import { defineExtensionOperator, executeUnified, planUnified, schemaForTable, unifiedOperators } from '../../src/core/unified.ts';
 import { seedTableGraph, commitTableCommand, getTableRevision, compileTableLineage, compileProjectExecution } from '../../src/model/table-graph.ts';
 import { createSampleDraft } from '../../src/services/fixture.ts';
 
@@ -61,6 +61,9 @@ test('project program operator bindings depend on the selected table lineage', (
   const selected = getTableRevision(edited, table.id);
   const port = (id, direction, type) => ({ id, label: id, direction, type });
   const nodes = [
+    { id: 'view', label: 'Table view', operation: 'table.source',
+      ports: [port('table', 'input', 'table'), port('value', 'output', 'table')], references: [],
+      execution: { tableInput: { port: 'table', table: table.id }, params: { source: 'previous-source', tableSchema: schemaForTable(table) } } },
     { id: 'projected', label: 'Quota', operation: 'table.column', ports: [port('table', 'input', 'table'), port('value', 'output', 'money')], references: [],
       execution: { tableInput: { port: 'table', table: table.id }, params: { column: 'quota' } } },
     { id: 'ratio', label: 'Rate', operation: 'source', ports: [port('value', 'output', 'ratio')], references: [],
@@ -78,6 +81,7 @@ test('project program operator bindings depend on the selected table lineage', (
   };
   const result = execute(selected.id);
   assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.outputs.get('view').table, result.outputs.get(selected.nodeId).table);
   assert.deepEqual([...result.outputs.get('revenue').column.values], [50, 400]);
   assert.deepEqual([...execute(root.id).outputs.get('revenue').column.values], [250, 1500]);
 
@@ -103,6 +107,60 @@ test('project program operator bindings depend on the selected table lineage', (
   const unsupported = { ...project, programs: [...project.programs, legacy] };
   assert.ok(compileProjectExecution(unsupported, table.id, selected.id).plan.diagnostics.some(d => d.code === 'unsupported-program-node'));
   assert.equal(unsupported.programs[1].nodes[0].operation, 'source');
+});
+
+test('persisted payloads with valid operator discriminants fail during planning', () => {
+  const roster = graph().find(node => node.id === 'roster');
+  const invalid = [
+    [{ ...roster, params: { ...roster.params, tableSchema: { kind: 'table' } } }, 'invalid-table-source'],
+    [{ id: 'rename', operator: 'table.rename-column', inputs: ['roster'], params: {
+      command: { kind: 'rename-column', id: 'quota', label: 17 },
+    } }, 'invalid-table-command'],
+    [{ id: 'range', operator: 'table.range', inputs: ['roster'], params: {
+      command: { kind: 'range', row: 0, column: 1, values: [[125]] },
+    } }, 'invalid-table-command'],
+    [{ id: 'draw', operator: 'generator.draw', inputs: ['roster'], params: {
+      generator: { resolved: {}, seed: 'fixed', worlds: { id: 'worlds', keys: ['world:0'] } },
+    } }, 'invalid-generator-binding'],
+  ];
+  for (const [node, code] of invalid) {
+    const plan = planUnified(node.id === roster.id ? [node] : [roster, node]);
+    assert.deepEqual(plan.diagnostics.map(item => [item.node, item.code]), [[node.id, code]]);
+    assert.equal(plan.schemas.has(node.id), false);
+    const result = executeUnified(plan, { get() { assert.fail('invalid plan attempted source preparation'); } });
+    assert.deepEqual(result.diagnostics, plan.diagnostics);
+    assert.equal(result.outputs.size, 0);
+  }
+});
+
+test('an extension parses once and receives its normalized parameters until execution', () => {
+  let parses = 0;
+  const extension = defineExtensionOperator({
+    id: 'example.constant', capabilities: {},
+    parseParams(raw) {
+      parses++;
+      return typeof raw === 'number'
+        ? { ok: true, value: { value: raw } }
+        : { ok: false, code: 'invalid-example-constant', message: 'Expected a number.' };
+    },
+    validate() { return []; },
+    infer() { return { kind: 'column', column: { type: 'number', storage: 'float64', unit: 'ratio', nullable: false } }; },
+    execute(node, _inputs, schema) {
+      return { kind: 'column', column: { schema: schema.column, values: Float64Array.of(node.params.value),
+        validity: Uint8Array.of(1), ownership: 'produced' } };
+    },
+  });
+  const registry = new Map([[extension.id, extension]]);
+  const node = { id: 'out', operator: extension.id, inputs: [], params: 12 };
+  const plan = planUnified([node], registry);
+  for (let run = 0; run < 2; run++) {
+    const result = executeUnified(plan, new Map());
+    assert.deepEqual(result.diagnostics, []);
+    assert.deepEqual([...result.outputs.get('out').column.values], [12]);
+  }
+  assert.equal(parses, 1);
+  assert.equal(node.params, 12);
+  assert.equal(planUnified([{ ...node, params: '12' }], registry).diagnostics[0].code, 'invalid-example-constant');
 });
 
 test('structural command errors block inference and missing sources block kernels before execution', () => {

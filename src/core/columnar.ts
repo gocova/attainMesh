@@ -73,8 +73,9 @@ export function columnOffset(column: ColumnView, world: number, entity: number):
 const numeric = { type: 'number', storage: 'float64' } as const;
 const hasSourceName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0;
 
-export function validAxis(axis: Axis | undefined): axis is Axis {
-  return !!axis && typeof axis.id === 'string' && !!axis.id && Array.isArray(axis.keys) &&
+export function validAxis(axis: unknown): axis is Axis {
+  return !!axis && typeof axis === 'object' && 'id' in axis && typeof axis.id === 'string' && !!axis.id &&
+    'keys' in axis && Array.isArray(axis.keys) &&
     new Set(axis.keys).size === axis.keys.length && Array.from(axis.keys).every(key => typeof key === 'string' && !!key);
 }
 

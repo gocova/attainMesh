@@ -3,7 +3,7 @@ import { applyIndexedCellEdits, applyTableCommand, CellEditError, sameCellEdits,
 import { canStoreSparseRows, registerRowLayout } from './sparse-rows.ts';
 import { joinTables, copyJoinCommand, sameJoinCommand } from './table-join.ts';
 import { concatTables } from './table-concat.ts';
-import type { UnifiedNode } from '../core/unified.ts';
+import type { RuntimeNodeInput } from '../core/unified.ts';
 import { addRevisionInput, executeAuthoring, lowerTableCommand } from '../compiler/table-compiler.ts';
 import { getTableRevision, isSourceEditLineage, type TableGraph, type TableNode, type TableRevision } from './table-history.ts';
 export { getTableRevision, isSourceEditLineage, revisionLabels, tableChildren } from './table-history.ts';
@@ -210,7 +210,7 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   } else {
     const needsGeneration = stored.kind === 'generate-column' || inputs.some(revision => revision.table.columns.some(column => column.worldVarying));
     const sourceTables = new Map<string, InputTable>();
-    const definitions = new Map<NodeId, UnifiedNode>();
+    const definitions = new Map<NodeId, RuntimeNodeInput>();
     for (const revision of inputs) {
       addRevisionInput(graph, revision, sourceTables, definitions, needsGeneration);
     }
@@ -269,7 +269,7 @@ export function updateTableJoin(draft: Draft, nodeId: NodeId, inputA: string, in
   for (const output of affected.keys()) {
     for (const node of consumers.get(output) ?? []) affected.set(node.output, node);
   }
-  const definitions = new Map<NodeId, UnifiedNode>();
+  const definitions = new Map<NodeId, RuntimeNodeInput>();
   const sources = new Map<string, InputTable>();
   const needsGeneration = [...affected.values()].some(node => node.operation === 'generate-column' ||
     [node.input, node.inputB].some(id => id !== undefined && revisions.get(id)?.table.columns.some(column => column.worldVarying)));

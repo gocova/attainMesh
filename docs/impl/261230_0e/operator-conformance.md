@@ -1,6 +1,6 @@
 # Standardized operator conformance in Node
 
-Run a common suite over every registered operator ID through its normal planning and execution entry points. The existing registry already exposes inference, validation, optional preparation, and execution. Use that lifecycle and the existing `node:test` setup. Keep operator fixtures separate from operator implementation. [Unified operator contract](../../../src/core/unified.ts#L82) · [Registry](../../../src/core/unified.ts#L732) · [Existing lifecycle design](../OPERATOR-LIFECYCLE-261227.md)
+Run a common suite over every registered operator ID through its normal planning and execution entry points. The operator contract exposes parameter parsing, inference, validation, optional preparation, and execution. Use that lifecycle and the existing `node:test` setup. Keep operator fixtures separate from operator implementation. [Operator contract](../../../src/core/operator-contract.ts) · [Registry composition](../../../src/core/operator-registry.ts) · [Existing lifecycle design](../OPERATOR-LIFECYCLE-261227.md)
 
 ## Common requirements
 
@@ -18,7 +18,7 @@ Run a common suite over every registered operator ID through its normal planning
 
 Each fixture has a fresh plan and sources factory, explicit expected results, invalid cases, and applicability information. Derive applicability from operator capabilities where possible and require a reason for fixture-specific exceptions. Aliases may share factory code, but the suite must reach them by each registered ID. Compare registry IDs and fixture IDs in both directions. Use an actual execution case per ID and reject skipped required requirements. Keep general graph invariants and workspace, transport, and browser behavior in their own suites.
 
-Construct valid fixtures through the typed runtime contract for their operator ID. Exercise malformed external parameters through the normal compiler or input boundary, and check that the expected diagnostic reaches the caller before execution. Run the [compile-time parameter checks](04-operator-extension-and-conformance.md#runtime-parameter-contract) alongside TypeScript checking.
+Supply each runtime fixture with the valid parameter shape for its operator ID. Exercise malformed external parameters with the same valid dependencies so arity and missing input errors cannot mask failures to parse. Check the diagnostic code and target node before execution. The keyed registry enforces compile-time definition coverage. The [compile-time parameter checks](04-operator-extension-and-conformance.md#runtime-parameter-contract) exercise representative node construction and extension handlers.
 
 Normalize executed outputs by logical position and stable row/world IDs using the runtime view's offset rules. Compare order explicitly for joins, filters, and sorts. Do not compare elapsed time, random job IDs, default-generated UUIDs, or storage addresses as semantic data. Assert storage sharing independently when the implementation has a reuse contract.
 

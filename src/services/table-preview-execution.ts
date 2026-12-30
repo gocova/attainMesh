@@ -1,13 +1,12 @@
 import { guaranteesFiniteDraw, validateDistribution } from '../core/generators.ts';
-import { executeUnified, planUnified, schemaForTable, type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
+import { executeUnified, planUnified, schemaForTable, type GenerationParams, type RuntimeNode, type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
 import { prepareGeneratedColumn, validBindingValue, withParameters } from '../model/generated-column.ts';
 import type { Cell, InputTable, NodeId } from '../model/project.ts';
 import { applyTableCommand } from '../model/table.ts';
 
 type TableOutput = Extract<UnifiedValue, { kind: 'table' }>;
 type Limits = Parameters<typeof executeUnified>[2];
-type Scope = NonNullable<NonNullable<UnifiedNode['params']>['generation']>;
-type Generator = { node: UnifiedNode; scope: Scope };
+type Generator = { node: RuntimeNode<'table.generate-column'>; scope: GenerationParams };
 
 export function executePreviewTarget(plan: UnifiedPlan, sources: ReadonlyMap<string, UnifiedValue>, target: NodeId, limits: Limits): TableOutput {
   const result = executeUnified(plan, sources, limits);
@@ -23,9 +22,8 @@ export function executePreviewTarget(plan: UnifiedPlan, sources: ReadonlyMap<str
  * without throwing during sampling. Any uncertain case conservatively declines eligibility and
  * falls back to full execution, where normal validation surfaces the authoritative error.
  */
-function canSkipDraws(node: UnifiedNode, table: InputTable, scope: Scope): boolean {
-  const recipe = node.params?.command;
-  if (recipe?.kind !== 'generate-column') return false;
+function canSkipDraws(node: RuntimeNode<'table.generate-column'>, table: InputTable, scope: GenerationParams): boolean {
+  const recipe = node.params.command;
   const { base, inputs } = prepareGeneratedColumn(recipe, table.columns, scope.variables);
   if (!inputs.length) return guaranteesFiniteDraw(base);
   const generated = new Set(table.columns.filter(column => column.worldVarying).map(column => column.id));
@@ -60,7 +58,8 @@ export function prepareTablePreview(plan: UnifiedPlan, sources: ReadonlyMap<stri
   }
 
   const suffix = plan.nodes.slice(first);
-  const sourceId = suffix[0].inputs[0];
+  const sourceId = suffix[0]?.inputs[0];
+  if (!sourceId) return;
   let previous = sourceId;
   for (const node of suffix) {
     if (node.inputs.length !== 1 || node.inputs[0] !== previous ||
@@ -72,14 +71,13 @@ export function prepareTablePreview(plan: UnifiedPlan, sources: ReadonlyMap<stri
   const generators: Generator[] = [];
   let table = source;
   for (const node of suffix) {
-    const command = node.params?.command;
-    if (command?.kind === 'generate-column') {
-      const scope = node.params?.generation, schema = plan.schemas.get(node.id);
-      if (!scope || schema?.kind !== 'table' || !canSkipDraws(node, table, scope)) return;
+    if (node.operator === 'table.generate-column') {
+      const scope = node.params.generation, schema = plan.schemas.get(node.id);
+      if (schema?.kind !== 'table' || !canSkipDraws(node, table, scope)) return;
       generators.push({ node, scope });
       table = { ...table, columns: schema.columns };
-    } else if (command?.kind === 'sort-rows' || command?.kind === 'filter') {
-      table = applyTableCommand(table, command);
+    } else if (node.operator === 'table.sort-rows' || node.operator === 'table.filter') {
+      table = applyTableCommand(table, node.params.command);
     }
   }
   const totalRows = table.rows.length;
@@ -89,11 +87,12 @@ export function prepareTablePreview(plan: UnifiedPlan, sources: ReadonlyMap<stri
       const pageSource = { ...source, rows: table.rows.slice(start, end) };
       const sourceNode: UnifiedNode = { id: sourceId, operator: 'table.source', inputs: [],
         params: { source: sourceId, tableSchema: schemaForTable(pageSource) } };
-      const nodes = [sourceNode, ...generators.map(({ node, scope }, index): UnifiedNode => ({
+      const nodes: UnifiedNode[] = [sourceNode, ...generators.map(({ node, scope }, index): UnifiedNode => ({
         ...node, inputs: [generators[index - 1]?.node.id ?? sourceId],
-        params: { ...node.params, generation: { ...scope, worlds: { ...scope.worlds, keys: [world] } } },
+        params: { command: node.params.command, generation: { ...scope, worlds: { ...scope.worlds, keys: [world] } } },
       }))];
-      return executePreviewTarget(planUnified(nodes), new Map([[sourceId, { kind: 'table', table: pageSource }]]), nodes.at(-1)!.id, limits);
+      const outputId = generators.at(-1)?.node.id ?? sourceId;
+      return executePreviewTarget(planUnified(nodes), new Map([[sourceId, { kind: 'table', table: pageSource }]]), outputId, limits);
     },
   };
 }

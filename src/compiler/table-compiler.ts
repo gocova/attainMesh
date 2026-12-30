@@ -3,13 +3,13 @@ import type { InputTable, NodeId, Port, Project, ProjectVariable, TableId } from
 import { revisionLabels, type TableGraph, type TableRevision } from '../model/table-history.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import type { TableCommand } from '../model/table.ts';
-import { executeUnified, planUnified, schemaForTable, type GeneratorScope, type JoinRuntimeNode, type UnifiedNode } from '../core/unified.ts';
+import type { AuthoredParameters } from '../model/authored-parameters.ts';
+import { executeUnified, planUnified, schemaForTable, type DynamicUnifiedNode, type GeneratorScope, type RuntimeNodeInput } from '../core/unified.ts';
 
 /** Lower known authored commands to runtime parameters; unknown persisted shapes stay dynamic for planner diagnostics. */
-export function lowerTableCommand(id: NodeId, operation: string, inputs: readonly NodeId[], command: TableCommand | undefined): UnifiedNode {
+export function lowerTableCommand(id: NodeId, operation: string, inputs: readonly NodeId[], command: TableCommand | undefined): RuntimeNodeInput {
   if (operation === 'join' && command?.kind === 'join') {
-    const join: JoinRuntimeNode = { id, operator: 'table.join', inputs, params: { command } };
-    return join;
+    return { id, operator: 'table.join', inputs, params: { command } };
   }
   return { id, operator: `table.${operation}`, inputs, params: { command } };
 }
@@ -34,7 +34,7 @@ function resolveTableLineage(graph: TableGraph, tableId: TableId, inputId: strin
   }
   chain.reverse();
   const source = chain[0];
-  const nodes = new Map<string, UnifiedNode>();
+  const nodes = new Map<string, RuntimeNodeInput>();
   const sources = new Map<string, InputTable>();
   const pending = [...chain];
   for (let index = 0; index < pending.length; index++) {
@@ -69,7 +69,7 @@ export function tableExecutionSources(lineage: { sources: readonly (readonly [st
 }
 
 export function addRevisionInput(graph: TableGraph, revision: TableRevision, sources: Map<string, InputTable>,
-  definitions: Map<NodeId, UnifiedNode>, replay: boolean) {
+  definitions: Map<NodeId, RuntimeNodeInput>, replay: boolean) {
   if (definitions.has(revision.nodeId)) return;
   if (replay) {
     const lineage = resolveTableLineage(graph, revision.tableId, revision.id);
@@ -85,20 +85,24 @@ export function addRevisionInput(graph: TableGraph, revision: TableRevision, sou
 const authoringLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024 };
 const authoringGeneration = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
 
-function bindGeneration(node: UnifiedNode, scope: GeneratorScope | undefined, variables: readonly ProjectVariable[]): UnifiedNode {
-  return node.params?.command?.kind === 'generate-column' && scope
-    ? { ...node, params: { ...node.params, generation: { ...scope, variables } } } : node;
+function bindGeneration(node: RuntimeNodeInput, scope: GeneratorScope | undefined, variables: readonly ProjectVariable[]): RuntimeNodeInput {
+  if (node.operator !== 'table.generate-column' || !scope) return node;
+  const params = node.params;
+  if (!params || typeof params !== 'object' || !('command' in params) || !params.command || typeof params.command !== 'object' ||
+      !('kind' in params.command) || params.command.kind !== 'generate-column') return node;
+  return { ...node, operator: 'table.generate-column', inputs: node.inputs,
+    params: { ...params, generation: { ...scope, variables } } };
 }
 
 /** Plan and execute one authoring transaction before any revision is published. */
-export function executeAuthoring(definitions: ReadonlyMap<NodeId, UnifiedNode>, sources: ReadonlyMap<string, InputTable>, variables: readonly ProjectVariable[], needsGeneration: boolean) {
+export function executeAuthoring(definitions: ReadonlyMap<NodeId, RuntimeNodeInput>, sources: ReadonlyMap<string, InputTable>, variables: readonly ProjectVariable[], needsGeneration: boolean) {
   const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, variables)));
   const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }), needsGeneration ? authoringLimits : undefined);
   return { plan, result, failure: result.diagnostics.find(item => item.severity === 'error') };
 }
 
 /** Compile persisted table operations and downstream operators as one dependency plan. */
-export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly UnifiedNode[] = []) {
+export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly RuntimeNodeInput[] = []) {
   const { nodes, ...lineage } = resolveTableLineage(graph, tableId, inputId);
   return { ...lineage, plan: planUnified([...nodes, ...downstream]) };
 }
@@ -123,10 +127,12 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
     if (!related.has(key)) related.set(key, { ...resolveTableLineage(graph, binding.table, revision), isHead: revision === head });
   }
   for (const node of [...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)]) {
-    const command = node.params?.command;
-    if (command?.kind === 'generate-column') {
-      for (const binding of command.bindings) if (binding.kind === 'variable') variableIds.add(binding.variable);
-    }
+    if (node.operator !== 'table.generate-column') continue;
+    const params = node.params;
+    if (!params || typeof params !== 'object' || !('command' in params)) continue;
+    const command = params.command;
+    if (!command || typeof command !== 'object' || !('bindings' in command) || !Array.isArray(command.bindings)) continue;
+    for (const binding of command.bindings) if (binding?.kind === 'variable') variableIds.add(binding.variable);
   }
   const coveredNodes = new Set([...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)].map(node => node.id));
   const labels = revisionLabels(graph);
@@ -147,7 +153,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
   const report = (node: NodeId, code: string, message: string) => {
     diagnostics.push({ severity: 'error', code, message, node });
   };
-  const downstream: UnifiedNode[] = [];
+  const downstream: RuntimeNodeInput[] = [];
   const outputPorts = new Map<NodeId, readonly Port[]>();
   const publications = new Map(programs.filter(program => program.kind !== 'policy')
     .flatMap(program => program.nodes.filter(node => node.operation === 'publish').map(node => [node.id, node] as const)));
@@ -196,7 +202,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
           inputs.push(selectedTable ? boundLineage!.outputNode : incoming[0].from.node);
         }
       }
-      let params: UnifiedNode['params'] = node.execution.params;
+      let params: (AuthoredParameters & { readonly generator?: unknown }) | undefined = node.execution.params;
       if (node.operation === 'consume') {
         const named = typeof params?.publicationName === 'string' && typeof params.publicationScope === 'string'
           ? namedPublications.get(JSON.stringify([params.publicationScope, params.publicationName])) : undefined;
@@ -234,9 +240,13 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
           continue;
         }
       }
+      // An authored table source with an input is a view. Its stored source metadata
+      // belongs to the unbound form and was historically ignored in the bound form.
+      if (node.operation === 'table.source' && inputs.length) params = undefined;
       const operator = node.operation === 'table.source' && inputs.length ? 'table.view'
         : node.operation === 'source' && inputs.length ? 'table.column' : node.operation;
-      downstream.push({ id: node.id, operator, inputs, params });
+      const runtimeNode: DynamicUnifiedNode = { id: node.id, operator, inputs, ...(params !== undefined ? { params } : {}) };
+      downstream.push(runtimeNode);
       outputPorts.set(node.id, node.ports.filter(port => port.direction === 'output'));
     }
   }
