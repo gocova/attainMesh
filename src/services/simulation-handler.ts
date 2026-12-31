@@ -1,6 +1,7 @@
 import { createUnifiedBatchExecutor, executeUnified } from '../core/unified.ts';
 import { readColumnValue } from '../core/columnar.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
+import { createPlannedWorker } from '../core/planned-worker.ts';
 import { visibleCell, visibleColumns } from '../model/table.ts';
 import type { Cell, ColumnId, NodeId } from '../model/project.ts';
 import { planProjectExecution, tableExecutionSources } from '../compiler/table-compiler.ts';
@@ -156,10 +157,11 @@ export function createSimulationHandler(options: SimulationHandlerOptions = {}):
           ? [manifest.defaultNode, ...ordered.filter(id => id !== manifest.defaultNode)]
           : ordered).slice(0, simulationLimits.cachedNodes);
         const wanted = new Set(summaryOrder);
-        const tiled = prepareTiledSimulation(compiled.plan, sources, keys, wanted);
-        const executor = tiled ? undefined : createUnifiedBatchExecutor(compiled.plan, sources, simulationLimits);
-        const lastWorld = tiled?.summaries ?? new Map<NodeId, ReplayValue>();
-        let peakBytes = 0;
+        let planned = createPlannedWorker(compiled.plan, sources, simulationLimits, keys, wanted);
+        const tiled = planned ? undefined : prepareTiledSimulation(compiled.plan, sources, keys, wanted);
+        let executor: ReturnType<typeof createUnifiedBatchExecutor> | undefined;
+        const lastWorld = planned?.summaries ?? tiled?.summaries ?? new Map<NodeId, ReplayValue>();
+        let peakBytes = planned?.peakBytes ?? 0;
         for (let offset = 0; offset < manifest.count; offset += manifest.batchSize) {
           const count = Math.min(manifest.batchSize, manifest.count - offset);
           if (offset) {
@@ -168,15 +170,26 @@ export function createSimulationHandler(options: SimulationHandlerOptions = {}):
             for (let index = 0; index < count; index++) keys[index] = `world:${offset + index}`;
           }
           const finalBatch = offset + count === manifest.count;
+          if (planned) {
+            try {
+              planned.execute(finalBatch ? count - 1 : undefined);
+            } catch {
+              // Fusion interleaves operators. Replay the batch in checked order to report
+              // the same first failure as the unified executor.
+              planned = undefined;
+            }
+          }
           if (tiled) {
             peakBytes = tiled.execute(finalBatch ? count - 1 : undefined);
-          } else {
-            const result = executor!.execute(offset === 0 || finalBatch ? (node, output, invariant) => {
+          } else if (!planned) {
+            const first = executor === undefined;
+            executor ??= createUnifiedBatchExecutor(compiled.plan, sources, simulationLimits);
+            const result = executor.execute(first || finalBatch ? (node, output, invariant) => {
               if (wanted.has(node) && (finalBatch || invariant)) lastWorld.set(node, summarizeOutput(node, output, count - 1));
             } : undefined);
             const failure = result.diagnostics.find(item => item.severity === 'error');
             if (failure) throw new Error(failure.message);
-            peakBytes = result.peakBytes;
+            peakBytes = Math.max(peakBytes, result.peakBytes);
           }
           yield { kind: 'progress', completed: offset + count };
         }

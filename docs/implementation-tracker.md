@@ -2,9 +2,22 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_16 · Prompt 04
+
+**Status** — Implemented and independently reviewed. Fixture A passed the 100× streamed peak-memory gate and stayed within the 17 ms warm handler budget. The 100× elapsed gate missed. The full fixture A browser elapsed and Chrome footprint gates remain unmeasured.
+
+**Source** — [Plan a scratch arena from shapes and lifetimes](impl/261230_16-memory_perf/04-planned-arena.md).
+
+- The worker prepares invariant numeric rows once, reuses aligned fused scratch through each value's last reader, and copies requested summaries into independently owned replies. Dynamic shapes, unsupported graphs and budget rejections use the checked executor. A failed fused batch is re-evaluated in checked operator order to preserve the first diagnostic.
+- On fixture A (64 rows, 1,537 worlds, batch 768), charged peak fell to **9,042 B** from 1,329,417 B at `21249a5` and 1,329,408 B at `aef1523` (147.0×). Warm handler medians were 13.9432 ms reviewed, 11.6935 ms at the stage, and 13.1078 ms cumulative. The dynamic filter retained its stage peak of 1,315,809 B and matched the stage replay oracle.
+- Allocator variants and dense controls live under `scripts/allocator-experiments`. The dense control verified 1,770,624 B of required output backing cell by cell. The mixed runtime comparison favored the accepted pool (3,968 B) over slabs (185,408 B).
+- Typecheck, production build, 67 affected Node tests and 30 affected Chromium tests passed. The production worker build contains the fused path and checked fallback. The allocator experiments and probes are exercised separately.
+
+**Evidence** — [Prompt 04 progress, affected tests, allocator results and open gates](impl/261230_16-memory_perf/04-progress.md).
+
 ## v0.5 · Set 261230_16 · Prompt 03
 
-**Status** — Implemented and independently reviewed. Prompt 04 is pending.
+**Status** — Implemented and independently reviewed. The next stage is recorded in the [Prompt 04 ledger](impl/261230_16-memory_perf/04-progress.md).
 
 **Source** — [Make world previews formula-aware](impl/261230_16-memory_perf/03-formula-aware-preview.md).
 

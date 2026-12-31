@@ -165,7 +165,8 @@ test('draft and completed pages preserve full-table rows, identity, and validity
 
   for (const batch of [2, 3]) {
     await run(page, 3, batch);
-    await expect(page.getByText(/^3 worlds ·/)).toContainText(`peak column buffers ${205 * batch * 9} bytes`);
+    // The summary is capped at 100 rows and shares one fused slot across worlds.
+    await expect(page.getByText(/^3 worlds ·/)).toContainText(`peak column buffers ${100 * 8 + 9} bytes`);
     await page.getByRole('button', { name: 'View table', exact: true }).click();
     await expect(preview(page)).toContainText('Completed run');
     await expect(world(page)).toHaveValue('3');

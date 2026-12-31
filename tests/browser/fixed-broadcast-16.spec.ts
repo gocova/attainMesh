@@ -72,11 +72,15 @@ test('fixed generated columns render compact previews and replay across batch si
   await authorFixed(page, 'Flat', false);
   await authorFixed(page, 'Bound', true);
   await run(page, 129, 128);
-  const metric = await page.getByText(/^129 worlds ·/).textContent();
-  expect(metric).toContain('peak column buffers 117 bytes');
+  const metrics = page.getByText(/^129 worlds ·/);
+  // Twelve bound values and validity bytes, plus two twelve-row summaries.
+  const peak = `peak column buffers ${12 * 9 + 2 * 12 * 8} bytes`;
+  await expect(metrics).toContainText(peak);
   const expected = Array.from({ length: 12 }, (_, index) => index % 3 + 1);
   await checkCells(page, expected);
   await run(page, 129, 37);
+  await expect(metrics).toContainText(peak);
+  const metric = await metrics.textContent();
   await checkCells(page, expected);
   console.log(JSON.stringify({ metric, worlds: 129, batch: [128, 37], rows: expected.length }));
 });

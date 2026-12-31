@@ -177,9 +177,11 @@ test('generated-column browser benchmark and exact replay across batch sizes', a
   await page.getByRole('button', { name: 'Run simulation' }).click();
   await expect(page.getByText('Simulation complete.')).toBeVisible();
   const timing = await page.evaluate(() => (window as unknown as { endBenchmark: () => { maxGap: number; wall: number } }).endBenchmark());
-  const metric = await page.getByText(/^10000 worlds ·/).textContent();
-  expect(metric).toContain('92160 bytes');
-  console.log(JSON.stringify({ metric, ...timing }));
+  const metrics = page.getByText(/^10000 worlds ·/);
+  // Forty summary values plus one fused value and validity slot.
+  const peak = `peak column buffers ${40 * 8 + 9} bytes`;
+  await expect(metrics).toContainText(peak);
+  console.log(JSON.stringify({ metric: await metrics.textContent(), ...timing }));
   await page.getByRole('button', { name: 'Inspect simulation world' }).click();
   const replay = page.getByRole('region', { name: 'World replay' });
   const result = replay.getByText(/^Selected node /);
@@ -193,5 +195,6 @@ test('generated-column browser benchmark and exact replay across batch sizes', a
   await expect(replay.getByText('From world replay')).toBeVisible();
   await expect(result).toHaveText(expected!);
   await run(page, 10000, 97);
+  await expect(metrics).toContainText(peak);
   await expect(result).toHaveText(expected!);
 });

@@ -109,7 +109,9 @@ test('40 sources over 10000 worlds and replay across batch sizes', async ({ page
   await expect(page.getByText('Simulation complete.')).toBeVisible();
   const duration = Date.now() - start;
   const metrics = page.getByText(/10000 worlds ·/);
-  await expect(metrics).toContainText('peak column buffers 92520 bytes');
+  // Two 40-row summaries, a 40-row invariant input, and one fused draw slot.
+  const peak = `peak column buffers ${2 * 40 * 8 + 40 * 9 + 9} bytes`;
+  await expect(metrics).toContainText(peak);
   const metric = await metrics.textContent();
   const timing = await page.evaluate(() => (window as unknown as { finishSimulationTiming: () => unknown }).finishSimulationTiming());
   await page.getByRole('button', { name: 'Inspect simulation world' }).click();
@@ -137,7 +139,7 @@ test('40 sources over 10000 worlds and replay across batch sizes', async ({ page
   await page.getByLabel('Batch size').fill('71');
   await page.getByRole('button', { name: 'Run simulation' }).click();
   await expect(page.getByText('Simulation complete.')).toBeVisible();
-  await expect(metrics).toContainText('peak column buffers 25920 bytes');
+  await expect(metrics).toContainText(peak);
   await page.getByRole('button', { name: 'View graph' }).click();
   await nodeEditor.getByRole('button', { name: /Attainment generator/ }).click();
   await expect(inspector.getByText('From completed batch')).toBeVisible();
