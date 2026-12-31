@@ -12,6 +12,8 @@ export interface GenerateSettings {
   readonly recipe?: GenerateColumn;
   readonly revisions: readonly { id: string; label: string; columns: readonly Column[] }[];
   readonly variables: readonly ProjectVariable[];
+  readonly redraw?: () => void;
+  readonly drawStatus?: string;
   save(input: string, recipe: GenerateColumn): void;
   cancel(): void;
 }
@@ -158,6 +160,10 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
     } catch (cause) { setMessage((cause as Error).message); }
   }}>
     <h3>Generate column</h3>
+    <Show when={props.settings.recipe && props.settings.redraw}>
+      <div class="prompt-actions"><button type="button" onClick={() => props.settings.redraw!()}>Generate new draw</button></div>
+    </Show>
+    <Show when={props.settings.drawStatus}><p role="status">{props.settings.drawStatus}</p></Show>
     <label>Input A <select aria-label="Input A" value={input()} onChange={event => setInput(event.currentTarget.value)}>
       <For each={props.settings.revisions}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
     </select></label>

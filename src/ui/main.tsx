@@ -1,7 +1,8 @@
 import { createWorkspace, type TableCommandIntent, type WorkspaceState, type WorkspaceOutcome } from '../application/workspace.ts';
+import { createActiveDrawService, type ActiveDrawState } from '../application/active-draw.ts';
 import type { GenerateSettings } from './generated-column-inspector.tsx';
 import { render } from '@solidjs/web';
-import { createEffect, createMemo, createSignal, lazy, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, lazy, onCleanup, Show } from 'solid-js';
 import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
@@ -66,6 +67,9 @@ function App() {
   const [replay, setReplay] = createSignal<WorldPreview>();
   const [replayError, setReplayError] = createSignal('');
   const [simulationMessage, setSimulationMessage] = createSignal('');
+  const activeDrawService = createActiveDrawService();
+  const [activeDrawState, setActiveDrawState] = createSignal<ActiveDrawState>(activeDrawService.snapshot());
+  onCleanup(activeDrawService.observe(setActiveDrawState));
   const [cellBatch, setCellBatch] = createSignal<CellBatch>();
   const [batchError, setBatchError] = createSignal('');
   const [batchDiagnostics, setBatchDiagnostics] = createSignal<readonly CellEditDiagnostic[]>([]);
@@ -564,16 +568,24 @@ function App() {
     if (!pending && !recipe) return;
     const input = pending?.tableInput?.revision ?? node?.input;
     if (!input) return;
+    const draw = activeDrawForSelection();
     return {
       key: pending?.id ?? selectedRevision!.id,
       id: recipe?.id ?? pending!.id as string as ColumnId,
       input, recipe, variables: current.project.variables ?? [],
       revisions: graph.revisions.filter(revision => revision.id !== selectedRevision?.id || !recipe)
         .map(revision => ({ id: revision.id, label: revisionLabel(revision.id, revision.table.label), columns: revision.table.columns })),
+      redraw: recipe ? () => {
+        void activeDrawService.redraw(current, selectedRevision!, selectedRevision!.nodeId);
+        setTablePreviewOpen(false);
+      } : undefined,
+      drawStatus: recipe && draw ? (draw.status === 'loading' ? 'Generating draw…' :
+        draw.selections?.has(selectedRevision!.nodeId) ? `Active draw ${draw.selections.get(selectedRevision!.nodeId)}` : undefined) : undefined,
       save: (revision, command) => {
         const source: TableRevision | undefined = graph.revisions.find(item => item.id === revision);
         if (!source) throw new Error('Choose an input revision.');
         applyEdit(source.tableId, command, { nodeId: pending?.id, inputRevision: source.id, label: command.label, observed: source, editedOutput: recipe ? selectedRevision : undefined });
+        setTablePreviewOpen(false);
       },
       cancel: () => {
         if (pending) cancelOperator();
@@ -720,6 +732,14 @@ function App() {
     const current = draft(), table = activeTable();
     return current && table ? getTableRevision(current, table, tableSelection()[table]) : undefined;
   };
+  createEffect(() => ({ current: draft(), revision: simulationInput(), regular: !quick() && !variablesOpen() && !tablePreviewOpen() }),
+    ({ current, revision, regular }) => {
+      if (regular) void activeDrawService.request(current, revision);
+  });
+  const activeDrawForSelection = () => {
+    const revision = simulationInput(), state = activeDrawState();
+    return state.context?.draft === draft() && state.context?.revision === revision ? state : undefined;
+  };
   const replayTarget = () => {
     if (quick()) return binding()?.id ?? simulation()?.manifest.defaultNode;
     if (pendingOperator()) return;
@@ -858,7 +878,7 @@ function App() {
         <Show when={variablesOpen() && !quick() ? draft() : undefined}>{current => <ProjectVariables draft={current()}
           prepare={workspace.prepareVariables} commit={workspace.commitVariables} />}</Show>
         <Show when={!quick() && !variablesOpen()}>
-          <TableWorkspace draft={draft()} preview={{ open: tablePreviewOpen(), world: tablePreviewWorld(), setWorld: setTablePreviewWorld,
+          <TableWorkspace draft={draft()} activeDraw={activeDrawForSelection()} retryDraw={() => { void activeDrawService.retry(); }} preview={{ open: tablePreviewOpen(), world: tablePreviewWorld(), setWorld: setTablePreviewWorld,
             setOpen: open => afterBatch(() => setTablePreviewOpen(open)), completed: completedTableRun(),
             draftWorlds: Number.isInteger(worldCount()) && worldCount() >= 1 && worldCount() <= 100000 ? worldCount() : 1 }} newTable={openNewTable} openImport={element => afterBatch(() => openCsvImport(element))} importedTable={importedTable()} clearImportedTable={() => setImportedTable(undefined)} selected={selected()} selectProgram={node => afterBatch(() => selectProgram(node))} pendingOperator={pendingOperator()}
             activeTable={activeTable()} selectTable={table => afterBatch(() => selectTableUI(table))} tableSelection={tableSelection()} pathTips={pathTips()}

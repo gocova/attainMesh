@@ -14,3 +14,8 @@ Start from the existing [operator lifecycle](../OPERATOR-LIFECYCLE-261227.md), [
 | [04. Preview the selected expression](04-expression-preview.md) | A `Row n` picker and expandable value tags for the chosen part using the table's active draw | The table and Inspector agree for different rows, local edits, and redraws |
 
 Work through the prompts in order. Run `yarn typecheck` and the affected suites at each gate. At the final gate, run `yarn typecheck`, `yarn test`, `yarn build`, and the affected Playwright suites. Record what ran and any verification still outstanding.
+
+## Stage status
+
+- **Prompt 01 — Implemented and independently reviewed.** The regular table shows a deterministic draw after Generator Apply. The committed Inspector can redraw a generator, and the checked table lineage carries those values through joins and concats. [Prompt 01 review and verification](01-progress.md)
+- **Prompts 02–04 — Pending.**

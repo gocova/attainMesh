@@ -84,7 +84,7 @@ export function addRevisionInput(graph: TableGraph, revision: TableRevision, sou
   }
 }
 
-const authoringLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024 };
+export const authoringTableLimits = { tableRows: 10000, columnBytes: 64 * 1024 * 1024 };
 const authoringGeneration = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
 
 function bindGeneration(node: RuntimeNodeInput, scope: GeneratorScope | undefined, variables: readonly ProjectVariable[]): RuntimeNodeInput {
@@ -125,7 +125,7 @@ function addCommandFormulaVariables(params: unknown, variableIds: Set<string>): 
 /** Plan and execute one authoring transaction before any revision is published. */
 export function executeAuthoring(definitions: ReadonlyMap<NodeId, RuntimeNodeInput>, sources: ReadonlyMap<string, InputTable>, variables: readonly ProjectVariable[], needsGeneration: boolean) {
   const plan = planUnified([...definitions.values()].map(node => bindExecutionNode(node, authoringGeneration, variables)));
-  const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }), needsGeneration ? authoringLimits : undefined);
+  const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }), needsGeneration ? authoringTableLimits : undefined);
   return { plan, result, failure: result.diagnostics.find(item => item.severity === 'error') };
 }
 

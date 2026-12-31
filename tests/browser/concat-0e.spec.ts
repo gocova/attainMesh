@@ -108,6 +108,7 @@ test('side-by-side pairs committed positions, resolves names, and replays genera
   await expect(inspector.getByRole('region', { name: 'Concat preview' })).toContainText('2 rows × 6 columns');
   await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
   const grid = page.locator('revo-grid');
+  await expect(cell(grid, 2, 0)).toHaveText('1');
   await expect(cell(grid, 3, 0)).toHaveText('750');
   await expect(cell(grid, 4, 0)).toHaveText('002');
   await grid.getByRole('button', { name: 'Sort Source ID', exact: true }).click();

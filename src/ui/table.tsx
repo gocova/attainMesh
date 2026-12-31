@@ -22,7 +22,7 @@ export type CellBatchControls = {
   diagnostics: readonly CellEditDiagnostic[];
 };
 
-type Props = { openGenerateColumn: () => void; openCalculatedColumn: () => void; openCalculation: (revision: string) => void; batch: CellBatchControls; activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; revision?: TableRevision; editTable: (table: TableId, action: TableCommand, revisedOutput?: TableRevision) => InputTable; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditGroup: (open: () => void) => void; };
+type Props = { openGenerateColumn: () => void; openCalculatedColumn: () => void; openCalculation: (revision: string) => void; batch: CellBatchControls; activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; revision?: TableRevision; displayTable?: InputTable; editTable: (table: TableId, action: TableCommand, revisedOutput?: TableRevision) => InputTable; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditGroup: (open: () => void) => void; };
 type GroupCommand = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregation = GroupCommand['aggregates'][number];
 type GroupDraft = GroupCommand & { revision: TableRevision };
@@ -77,17 +77,18 @@ function EditableTable(props: {
   let gridHelp: HTMLElement | undefined;
   let previousRevision: string | undefined;
   let lastEdit: InputTable | undefined;
+  const authoredTable = () => props.revision?.table ?? props.table;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
   const rowColumns = () => visibleColumns(props.table).filter(col => !isCalculatedColumn(col) && !col.worldVarying);
   const columnIds = () => visibleColumns(props.table).map(column => column.id);
   createEffect(() => ({ current: sort(), columns: columns() }), state => { if (state.current && !state.columns.has(state.current.column)) setSort(undefined); });
   const rowIds = createMemo(() => {
     const selected = sort();
-    if (!selected) return props.rowKeys ?? props.table.rows.map(row => row.key);
-    return props.table.rows.slice().sort((a, b) => compareCells(visibleCell(a, selected.column),
+    if (!selected) return props.rowKeys ?? authoredTable().rows.map(row => row.key);
+    return authoredTable().rows.slice().sort((a, b) => compareCells(visibleCell(a, selected.column),
       visibleCell(b, selected.column), selected.direction)).map(row => row.key);
   });
-  createEffect(() => ({ revision: props.revision?.id, table: props.table }), current => {
+  createEffect(() => ({ revision: props.revision?.id, table: authoredTable() }), current => {
     if (previousRevision !== undefined && previousRevision !== current.revision) {
       if (lastEdit !== current.table) setSort(undefined);
       setDraftRow(undefined); setColumnDraft(undefined); setGroupDraft(undefined); setAddMenu(false); setMenu(undefined);
@@ -236,7 +237,7 @@ function EditableTable(props: {
       </div>
     }</Show>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} revision={props.revision?.id ?? ''} rows={rowIds()} inTableOrder={!sort()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
+      <Spreadsheet table={props.table} authoredTable={authoredTable()} revision={props.revision?.id ?? ''} rows={rowIds()} inTableOrder={!sort()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
         tableActions={<Show when={!props.batch.current}>
           <Show when={props.table.grain !== 'group'}>
             <button type="button" disabled={!rowIds().length || !rowColumns().length} onClick={() => { props.report(''); if (props.revision) props.batch.start(props.table.id, props.revision.id); }}><OperatorIcon operation="table.edit-cells" />Edit cells</button>
@@ -348,7 +349,24 @@ export default function TableEditor(props: Props) {
       {tableId => {
         const selectedRevision = () => props.revision?.tableId === tableId ? props.revision : undefined;
         const batchInput = () => props.batch.current?.input.tableId === tableId ? props.batch.current?.input : undefined;
-        const selectedTable = () => batchInput()?.table ?? selectedRevision()?.table ?? props.draft!.project.tables.find(table => table.id === tableId)!;
+        const selectedTable = createMemo(() => {
+          const batch = batchInput();
+          const display = props.displayTable;
+          if (batch) {
+            if (!display) return batch.table;
+            if (batch === selectedRevision()) return display;
+            // A reopened cell edit stages against its input. The edit preserves row and column identities.
+            const generated = display.columns.filter(column => column.worldVarying).map(column => column.id);
+            return { ...batch.table, rows: batch.table.rows.map((row, index) => {
+              const shown = display.rows[index];
+              if (shown?.key !== row.key) return row;
+              const cells = { ...row.cells };
+              for (const id of generated) cells[id] = shown.cells[id];
+              return { ...row, cells, generatedCells: shown.generatedCells };
+            }) };
+          }
+          return props.displayTable ?? selectedRevision()?.table ?? props.draft!.project.tables.find(table => table.id === tableId)!;
+        });
         const appliedFilters = () => {
           const graph = props.draft?.project.tableGraph;
           const filters: Extract<TableCommand, { kind: 'filter' }>[] = [];

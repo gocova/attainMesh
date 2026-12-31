@@ -20,6 +20,7 @@ function gridOperatorIcon(h: HyperFunc<VNode>, operation: string) {
     style: { color: operatorDetails(operation)?.color } }, h('use', { href: operatorSymbol(operation) }));
 }
 type Props = {
+  authoredTable?: InputTable;
   table: InputTable; revision: string; rows: readonly RowKey[];
   inTableOrder?: boolean;
   fixedColumns?: boolean;
@@ -89,7 +90,8 @@ export default function Spreadsheet(props: Props) {
   const preview = () => !!(props.fixedColumns && props.readOnly);
   const [renderedTable, setRenderedTable] = createSignal<InputTable>();
   const viewHidden = () => props.viewHidden || (preview() && renderedTable() !== props.table);
-  const columns = createMemo(() => visibleColumns(props.table));
+  const editInput = () => props.authoredTable ?? props.table;
+  const columns = createMemo(() => visibleColumns(editInput()));
   const [selectedRows, setSelectedRows] = createSignal<ReadonlySet<RowKey>>(new Set());
   const [selectMultiple, setSelectMultiple] = createSignal(false);
   const staged = createMemo(() => {
@@ -209,12 +211,12 @@ export default function Spreadsheet(props: Props) {
       })));
       restoreCell = { row: rowId, column: columnId, x: column, y: start };
       props.batch.stage(edits);
-      return props.table;
+      return editInput();
     }
-    const row = findRowPositions(props.table, new Set([rowId])).get(rowId);
+    const old = editInput();
+    const row = findRowPositions(old, new Set([rowId])).get(rowId);
     if (row === undefined) throw new Error('The selected cell is no longer available.');
     if (props.sort && values.length > 1) throw new Error('Turn off sorting before pasting multiple rows.');
-    const old = props.table;
     restoreCell = { row: rowId, column: columnId, x: column, y: props.rows.indexOf(rowId) };
     const result = props.edit?.({
       kind: 'range', row, column, values,
@@ -267,12 +269,12 @@ export default function Spreadsheet(props: Props) {
       return;
     }
     const row = props.rows[event.detail.rowIndex];
-    editing = row && column ? { version, revision: props.revision, table: props.table, row, column: column.id, index: event.detail.rowIndex, model: event.detail.model } : undefined;
+    editing = row && column ? { version, revision: props.revision, table: editInput(), row, column: column.id, index: event.detail.rowIndex, model: event.detail.model } : undefined;
   }
   function edit(event: CustomEvent<{ rowIndex: number; prop: string; val: string; model: unknown }>) {
     event.preventDefault();
     const context = editing;
-    if (!context || context.version !== version || context.revision !== props.revision || context.table !== props.table ||
+    if (!context || context.version !== version || context.revision !== props.revision || context.table !== editInput() ||
         context.column !== event.detail.prop || context.index !== event.detail.rowIndex || context.model !== event.detail.model) return;
     editing = undefined;
     try {
@@ -291,7 +293,7 @@ export default function Spreadsheet(props: Props) {
       }
     } catch (error) {
       fail(error);
-      if (context.version === version && context.revision === props.revision && context.table === props.table) clearRejected();
+      if (context.version === version && context.revision === props.revision && context.table === editInput()) clearRejected();
     }
   }
   function copy(event: CustomEvent<{ event: DataTransfer; data?: Cell[][] }>) {

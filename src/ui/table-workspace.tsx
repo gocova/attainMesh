@@ -1,5 +1,6 @@
 import TableWorldPreview, { type TablePreviewSettings } from './table-world-preview.tsx';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import type { ActiveDrawState } from '../application/active-draw.ts';
 import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
 import { visibleColumns, type TableCommand } from '../model/table.ts';
 import { getTableRevision, revisionLabels, type TableRevision } from '../model/table-history.ts';
@@ -22,6 +23,8 @@ function scrollDelta(start: number, end: number, viewportStart: number, viewport
 type Props = {
   draft?: Draft;
   preview: TablePreviewSettings;
+  activeDraw?: ActiveDrawState;
+  retryDraw: () => void;
   batch: CellBatchControls;
   newTable: (trigger: HTMLButtonElement) => void;
   openImport: (trigger: HTMLElement) => void;
@@ -381,9 +384,13 @@ export default function TableWorkspace(props: Props) {
           <Show when={selectedProgram()}>
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
+          <Show when={!props.preview.open && !selectedProgram() && props.activeDraw?.error}>{error =>
+            <div class="prompt-actions"><p role="alert">{error()}</p><button type="button" onClick={props.retryDraw}>Retry draw</button></div>
+          }</Show>
           <Show when={tableVisible() && props.preview.open && !selectedProgram() && !props.batch.current && materialized()} fallback={
           <TableEditor openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} batch={props.batch} registerEditGroup={open => { editGroup = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
+            displayTable={props.activeDraw?.table}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
           }>{revision => <TableWorldPreview draft={props.draft!} revision={revision()} settings={props.preview} returnToTable={() => {
             props.preview.setOpen(false);

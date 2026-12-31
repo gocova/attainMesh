@@ -141,9 +141,22 @@ export function parseNoParams(raw: unknown, code = 'invalid-parameters', message
   return parseError(code, message);
 }
 
+export interface AuthoringDrawColumn {
+  readonly world: string;
+  readonly rows: InputTable['rows'];
+  readonly bindings: ReadonlyMap<ColumnId, ColumnView>;
+  readonly column: ColumnView;
+}
+
+export interface AuthoringDraws {
+  readonly worlds: ReadonlyMap<NodeId, string>;
+  readonly columns: Map<NodeId, AuthoringDrawColumn>;
+}
+
 export interface ExecutionCache {
   readonly relationships: Map<string, readonly { readonly source: number; readonly target: number; readonly weight: number }[]>;
   readonly tables?: TableBatchCache;
+  readonly authoringDraws?: AuthoringDraws;
 }
 export class TableBatchCache {
   private readonly work = new WeakMap<DynamicUnifiedNode, { inputs: readonly InputTable[]; result: unknown }>();

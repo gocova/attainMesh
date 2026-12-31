@@ -2,6 +2,14 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_03 · Prompt 01
+
+**Status** — Implemented and independently reviewed. Changes are uncommitted. [Show the active draw in the table](impl/261231_03-draw_and_formula_improvements/01-active-draw.md)
+
+- Generator Apply displays one deterministic draw in the regular table. The committed Inspector can redraw one generator, retaining independent draws and refreshing dependent inputs with the original sampler address. The table surfaces sampling failures and supports retry.
+- Review fixed join and concat projections, restored committed CSV export, and kept grid identity and editing tied to the authored revision. Tests exercise the real generation path, including sampling failures, history, scrolling, and captured replay.
+- Typecheck, build, 133 affected Node tests, 47 affected Chromium tests, and diff checks passed. The 10,000-row authoring benchmark measured 13.09 ms for the initial draw and 8.04 ms for scoped redraw. Simulation Fixture A retained its 147× reduction in peak charged backing against the frozen cumulative baseline. Warm handler time was 14.21 ms and the 100× elapsed gate remains open. [Prompt 01 review, commands, and measurements](impl/261231_03-draw_and_formula_improvements/01-progress.md)
+
 ## v0.5 · Set 261230_16 · Prompt 04
 
 **Status** — Implemented and independently reviewed. Fixture A passed the 100× streamed peak-memory gate and stayed within the 17 ms warm handler budget. The 100× elapsed gate missed. The full fixture A browser elapsed and Chrome footprint gates remain unmeasured.
