@@ -31,7 +31,7 @@ function displayDraw(table: InputTable, columns: ReadonlyMap<ColumnId, ColumnVie
 }
 
 /** Session-local draw selections shared by every table target that uses the same generator. */
-export function createActiveDrawService() {
+export function createActiveDrawService(sharedSelection?: (generator: NodeId) => number) {
   const listeners = new Set<(state: ActiveDrawState) => void>();
   const selections = new Map<NodeId, number>();
   const relationships: ExecutionCache['relationships'] = new Map();
@@ -43,6 +43,7 @@ export function createActiveDrawService() {
   let columns = new Map<NodeId, AuthoringDrawColumn>();
   let rowPositions: Map<RowKey, number> | undefined;
   let token = 0;
+  const selection = (generator: NodeId) => sharedSelection?.(generator) ?? selections.get(generator) ?? 0;
 
   function publish(next: ActiveDrawState) {
     if (state.table !== next.table) rowPositions = undefined;
@@ -82,9 +83,9 @@ export function createActiveDrawService() {
       const worlds = new Map<NodeId, string>();
       for (const node of plan.plan.nodes) {
         if (node.operator !== 'table.generate-column') continue;
-        const selection = selections.get(node.id) ?? 0;
-        selected.set(node.id, selection);
-        worlds.set(node.id, `world:${selection}`);
+        const index = selection(node.id);
+        selected.set(node.id, index);
+        worlds.set(node.id, `world:${index}`);
       }
       const nextColumns = new Map(columns);
       const result = executeUnified(plan.plan, tableExecutionSources(plan), authoringTableLimits, {
@@ -108,6 +109,7 @@ export function createActiveDrawService() {
   }
 
   return {
+    selection,
     snapshot: () => state,
     observe(listener: (next: ActiveDrawState) => void) {
       listeners.add(listener);

@@ -2,6 +2,7 @@ import { findRowPositions, indexRows, markRowsValidated, storeSparseRows, type I
 import type { GenerateColumn } from './generated-column.ts';
 import type { Calculation, Cell, Column, ColumnId, Diagnostic, Draft, InputTable, ProjectVariable, Revision, RowKey, TableId, ValueType, VariableId } from './project.ts';
 import { arithmeticUnit } from '../core/units.ts';
+import { allocateColumnBuffers, readColumnValue, type Axis, type ColumnSchema, type ColumnView } from '../core/columnar.ts';
 import {
   createFormulaWarningCollector, evaluateFormula, formulaDependencies, formulaEquals,
   formulaRowReader, formulaVersion, legacyCalculationPayload, prepareFormula, validateFormulaPayload,
@@ -174,6 +175,8 @@ function prepareCalculation(column: Column, columns: readonly Column[]): Prepare
 const warningOrder: readonly FormulaWarningCode[] = ['division-by-zero', 'numeric-domain', 'non-finite'];
 type WarningTotals = Map<ColumnId, Map<FormulaWarningCode, number>>;
 const tableWarnings = new WeakMap<InputTable, WarningTotals>();
+type WarnedRows = ReturnType<typeof createFormulaWarningCollector>['warnedRows'];
+const worldCalculationWarnings = new WeakMap<InputTable, Map<ColumnId, WarnedRows>>();
 
 function cloneWarnings(warnings: WarningTotals): WarningTotals {
   return new Map([...warnings].map(([id, codes]) => [id, new Map(codes)]));
@@ -215,7 +218,7 @@ function hasCalculatedColumns(columns: readonly Column[]): boolean {
 function latestWarnings(table: InputTable, output?: ColumnId): WarningTotals {
   const stored = tableWarnings.get(table) ?? new Map<ColumnId, Map<FormulaWarningCode, number>>();
   for (const column of table.columns) {
-    if ((output !== undefined && output !== column.id) || !isCalculatedColumn(column) || stored.has(column.id)) continue;
+    if ((output !== undefined && output !== column.id) || !isCalculatedColumn(column) || column.worldVarying || stored.has(column.id)) continue;
     const { read, warnings } = calculationEvaluator(column, table.columns);
     for (const row of table.rows) read(formulaRowReader(row.cells));
     stored.set(column.id, warningsForColumn(warnings));
@@ -231,11 +234,44 @@ export function preserveTableWarnings(source: InputTable, target: InputTable): v
   tableWarnings.set(target, new Map([...stored].filter(([id]) => columns.has(id))));
 }
 
+/** A retained world calculation carries warnings for the row identities that survive the operation. */
+export function preserveWorldCalculationWarnings(source: InputTable, target: InputTable, sourceRow?: (index: number) => RowKey): void {
+  if (source === target) return;
+  const previous = worldCalculationWarnings.get(source);
+  if (!previous && !worldCalculationWarnings.has(target)) return;
+  const totals = tableWarnings.get(target) ?? new Map();
+  const retained = new Map<ColumnId, WarnedRows>();
+  for (const column of target.columns) {
+    if (!column.worldVarying || !isCalculatedColumn(column)) continue;
+    totals.delete(column.id);
+    const codes = previous?.get(column.id);
+    if (!codes) continue;
+    const rowsByCode = new Map<FormulaWarningCode, ReadonlySet<string | number>>();
+    const counts = new Map<FormulaWarningCode, number>();
+    for (const [code, rows] of codes) {
+      const kept = target.rows === source.rows && !sourceRow ? rows : new Set(target.rows
+        .filter((row, index) => rows.has(sourceRow ? sourceRow(index) : row.key))
+        .map(row => row.key));
+      if (!kept.size) continue;
+      rowsByCode.set(code, kept);
+      counts.set(code, kept.size);
+    }
+    if (counts.size) {
+      retained.set(column.id, rowsByCode);
+      totals.set(column.id, counts);
+    }
+  }
+  if (retained.size) worldCalculationWarnings.set(target, retained);
+  else worldCalculationWarnings.delete(target);
+  tableWarnings.set(target, totals);
+}
+
 /** A left join keeps one copy of every left row and may append more matches. */
 export function addRepeatedRowWarnings(source: InputTable, target: InputTable, repeatedRows: Iterable<InputTable['rows'][number]>): void {
   const totals = latestWarnings(source);
   if (totals.size) {
-    const calculations = source.columns.filter(column => totals.has(column.id)).map(column => calculationEvaluator(column, source.columns));
+    const calculations = source.columns.filter(column => totals.has(column.id) && !column.worldVarying)
+      .map(column => calculationEvaluator(column, source.columns));
     for (const row of repeatedRows) {
       const readColumn = formulaRowReader(row.cells);
       for (const calculation of calculations) calculation.read(readColumn);
@@ -556,65 +592,126 @@ export function calculatedColumn(columns: readonly Column[], command: CalculateC
     const unit = arithmeticUnit(legacy.operation, leftUnit, rightUnit);
     if (!unit) throw new Error('These units cannot be combined by this operation.');
     const calculation = { left: legacy.left, right: legacy.right, operation: legacy.operation };
-    return unit === 'ratio' ? { id: command.id, label: command.label, type: 'ratio', calculation } : { id: command.id, label: command.label, type: 'money', currency: unit, calculation };
+    const worldVarying = left.worldVarying || right.worldVarying;
+    const result = unit === 'ratio'
+      ? { id: command.id, label: command.label, type: 'ratio' as const, calculation }
+      : { id: command.id, label: command.label, type: 'money' as const, currency: unit, calculation };
+    return worldVarying ? { ...result, worldVarying: true, worldNullable: true } : result;
   }
   const variables = context.variables ?? [];
-  const dependencies = formulaDependencies(decoded.payload.expression);
-  for (const id of dependencies.variables) {
+  for (const id of formulaDependencies(decoded.payload.expression).variables) {
     if (!variables.some(variable => variable.id === id)) throw new Error(`Missing formula global binding ${JSON.stringify(id)}.`);
   }
-  const prepared = prepareFormula(decoded.payload.expression, { columns, variables }, { outputColumn: command.id });
+  const prepared = prepareFormula(decoded.payload.expression, { columns, variables }, {
+    outputColumn: command.id, numericWorldOutput: true,
+  });
   if (!prepared.ok) throw new Error(formulaDiagnosticMessage(prepared.diagnostics));
   const type = outputColumnType(prepared.prepared.type);
-  const resolved = resolvedVariables(variables, dependencies.variables);
+  const resolved = resolvedVariables(variables, prepared.prepared.dependencies.variables);
   return {
     id: command.id, label: command.label, ...type,
     formula: cloneFormulaPayload(decoded.payload),
     ...(resolved.length ? { formulaVariables: resolved } : {}),
+    ...(prepared.prepared.worldVarying ? { worldVarying: true, worldNullable: true } : {}),
   } as Column;
+}
+
+/** Prepare a calculation over the table's logical row order and the requested world axis. */
+export function prepareWorldCalculation(table: InputTable, column: Column, entity: Axis) {
+  const prepared = prepareCalculation(column, table.columns);
+  const worldInputs = table.columns.filter(input => input.worldVarying && prepared.dependencies.columns.includes(input.id));
+  return (worldColumns: ReadonlyMap<ColumnId, ColumnView>, world: Axis, allocate = allocateColumnBuffers): ColumnView => {
+    for (const input of worldInputs) {
+      if (!worldColumns.has(input.id)) throw new Error(`World values for [${input.label}] are unavailable.`);
+    }
+    const schema: ColumnSchema = {
+      type: 'number', storage: 'float64', unit: column.type === 'money' ? column.currency : 'ratio',
+      nullable: true, entity, world,
+    };
+    const buffers = allocate(schema);
+    const calculation = calculationEvaluator(column, table.columns, prepared);
+    const rowCount = table.rows.length;
+    let rowIndex = 0, worldIndex = 0;
+    let cells: InputTable['rows'][number]['cells'];
+    // World views share the table's logical axes. readColumnValue also handles broadcast and row remapping.
+    const readColumn: FormulaColumnReader = id => {
+      const view = worldColumns.get(id);
+      return view ? readColumnValue(view, worldIndex, rowIndex) : cells[id];
+    };
+    for (rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      const row = table.rows[rowIndex];
+      cells = row.cells;
+      for (worldIndex = 0; worldIndex < world.keys.length; worldIndex++) {
+        const value = calculation.read(readColumn, row.key);
+        if (value == null) continue;
+        if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Expected a finite numeric calculation result.');
+        const index = worldIndex * rowCount + rowIndex;
+        buffers.values[index] = value;
+        buffers.validity[index] = 1;
+      }
+    }
+    const warnings = tableWarnings.get(table) ?? new Map();
+    warnings.set(column.id, warningsForColumn(calculation.warnings));
+    tableWarnings.set(table, warnings);
+    if (calculation.warnings.warnedRows.size) {
+      const rows = worldCalculationWarnings.get(table) ?? new Map();
+      rows.set(column.id, calculation.warnings.warnedRows);
+      worldCalculationWarnings.set(table, rows);
+    } else {
+      worldCalculationWarnings.get(table)?.delete(column.id);
+    }
+    return { schema, ...buffers, ownership: 'produced' };
+  };
+}
+
+export function prepareWorldRecalculations(table: InputTable, entity: Axis) {
+  return orderedCalculationColumns(table.columns).filter(column => column.worldVarying)
+    .map(column => ({ id: column.id, evaluate: prepareWorldCalculation(table, column, entity) }));
 }
 
 export function validateColumnCalculations(columns: readonly Column[]): string | undefined {
   try {
-    prepareTableCalculations(columns);
+    for (const column of orderedCalculationColumns(columns)) calculationEvaluator(column, columns);
     return undefined;
   } catch (cause) {
     return cause instanceof Error ? cause.message : 'Invalid calculation dependency graph.';
   }
 }
 
-function calculationEvaluator(column: Column, columns: readonly Column[]) {
-  const prepared = prepareCalculation(column, columns);
+function calculationEvaluator(column: Column, columns: readonly Column[], prepared = prepareCalculation(column, columns)) {
   if (prepared.type.type !== column.type || (prepared.type.type === 'money' &&
       (column.type !== 'money' || prepared.type.currency !== column.currency))) {
     throw new Error(`${column.label}: Calculation output type does not match its column.`);
   }
   const warnings = createFormulaWarningCollector(column.id);
   const legacy = legacyCalculationOf(column);
-  const options = { warnings };
-  const read = legacy ? (readColumn: FormulaColumnReader): Cell => {
+  const options: { warnings: typeof warnings; row?: string | number } = { warnings };
+  const read = legacy ? (readColumn: FormulaColumnReader, row?: string | number): Cell => {
     const a = readColumn(legacy.left), b = readColumn(legacy.right);
     if (a == null || b == null) return null;
     if (legacy.operation === 'divide' && b === 0) {
-      warnings.warn('division-by-zero');
+      warnings.warn('division-by-zero', row);
       return null;
     }
     if (typeof a !== 'number' || typeof b !== 'number') throw new Error('Calculation inputs must be numeric.');
     const value = legacy.operation === 'add' ? a + b : legacy.operation === 'subtract' ? a - b : legacy.operation === 'multiply' ? a * b : a / b;
     if (!Number.isFinite(value)) throw new Error('Calculation produced a non-finite result.');
     return value;
-  } : (readColumn: FormulaColumnReader) => evaluateFormula(prepared, readColumn, options);
+  } : (readColumn: FormulaColumnReader, row?: string | number) => {
+    options.row = row;
+    return evaluateFormula(prepared, readColumn, options);
+  };
   return { column, read, warnings };
 }
 
-function prepareTableCalculations(columns: readonly Column[]): ReturnType<typeof calculationEvaluator>[] {
+function orderedCalculationColumns(columns: readonly Column[]): Column[] {
   const calculated = columns.filter(isCalculatedColumn);
   if (!calculated.length) return [];
   const byId = new Map(columns.map(column => [column.id, column]));
-  const prepared = new Map<ColumnId, ReturnType<typeof calculationEvaluator>>();
+  const ordered = new Map<ColumnId, Column>();
   const active = new Set<ColumnId>();
   const visit = (column: Column): void => {
-    if (!isCalculatedColumn(column) || prepared.has(column.id)) return;
+    if (!isCalculatedColumn(column) || ordered.has(column.id)) return;
     if (active.has(column.id)) throw new Error('Calculation dependencies contain a cycle.');
     active.add(column.id);
     for (const id of calculationDependencies(column)) {
@@ -622,14 +719,15 @@ function prepareTableCalculations(columns: readonly Column[]): ReturnType<typeof
       if (!dependency) throw new Error('Calculation input column is unavailable.');
       visit(dependency);
     }
-    prepared.set(column.id, calculationEvaluator(column, columns));
+    ordered.set(column.id, column);
     active.delete(column.id);
   };
   for (const column of calculated) visit(column);
-  return [...prepared.values()];
+  return [...ordered.values()];
 }
 
-function evaluateTableRows(rows: InputTable['rows'], columns: readonly Column[], calculations = prepareTableCalculations(columns)):
+function evaluateTableRows(rows: InputTable['rows'], columns: readonly Column[], calculations = orderedCalculationColumns(columns)
+  .filter(column => !column.worldVarying).map(column => calculationEvaluator(column, columns))):
   { rows: InputTable['rows']; warnings: WarningTotals } {
   if (!calculations.length) return { rows, warnings: new Map() };
   const output = rows.map(row => {
@@ -694,8 +792,8 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
       throw new Error('The range extends beyond the table.');
     }
     const editedColumns = targets.slice(command.column, command.column + width);
-    if (editedColumns.some(col => col.worldVarying)) throw new Error('Generated columns are read-only.');
     if (editedColumns.some(isCalculatedColumn)) throw new Error('Calculated columns are read-only.');
+    if (editedColumns.some(col => col.worldVarying)) throw new Error('Generated columns are read-only.');
   } else if (command.kind === 'edit-cells') {
     if (!Array.isArray(command.edits)) throw new Error('Provide a list of cell edits.');
     if (command.edits.length) {
@@ -786,14 +884,6 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     columns = [...columns, { id: command.id, label: command.label.trim(), type: 'ratio', worldVarying: true }];
   } else if (command.kind === 'calculate-column') {
     if (columns.some(c => c.id === command.id)) throw new Error('Column identity already exists.');
-    const decoded = decodeCalculateColumnPayload(command);
-    if (!decoded.ok) throw new Error(decoded.message);
-    if (decoded.legacy) {
-      const legacy = command as Extract<CalculateColumnCommand, { readonly left: ColumnId }>;
-      if (columns.some(col => col.worldVarying && (col.id === legacy.left || col.id === legacy.right))) {
-        throw new Error('Project the generated column into graph arithmetic.');
-      }
-    }
     columns = [...columns, calculatedColumn(columns, command, context)];
   } else {
     const found = columns.find(c => c.id === command.id);
@@ -851,8 +941,8 @@ export class CellEditError extends Error {
 function cellEditProblem(edit: CellEdit, hasRow: boolean, column: Column | undefined, seen: Map<RowKey, Set<ColumnId>>): string | undefined {
   if (!hasRow) return 'An edited row is unavailable.';
   if (!column) return 'An edited column is unavailable.';
-  if (column.worldVarying) return 'Generated columns are read-only.';
   if (isCalculatedColumn(column)) return 'Calculated columns are read-only.';
+  if (column.worldVarying) return 'Generated columns are read-only.';
   const edited = seen.get(edit.rowId);
   if (edited?.has(edit.columnId)) return 'A cell can only be edited once in a batch.';
   if (edited) edited.add(edit.columnId);
@@ -1096,7 +1186,13 @@ export function applyTableCommand(table: InputTable, command: TableCommand, cont
       pendingWarnings = result => hasCalculatedColumns(result.columns) ? filterWarningsToColumns(latestWarnings(table), result.columns) : new Map();
       break;
     case 'calculate-column': {
-      const calculation = calculationEvaluator(columns[columns.length - 1], table.columns);
+      const column = columns[columns.length - 1];
+      if (column.worldVarying) {
+        const result = { ...table, columns };
+        preserveTableWarnings(table, result);
+        return result;
+      }
+      const calculation = calculationEvaluator(column, table.columns);
       const evaluated = evaluateTableRows(rows, columns, [calculation]);
       const result = { ...table, columns, rows: evaluated.rows };
       validate(result);

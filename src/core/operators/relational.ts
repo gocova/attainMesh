@@ -1,7 +1,7 @@
 import { allocateColumnBuffers, columnOffset } from '../columnar.ts';
 import { appendKeyCandidate, concatColumns, concatTables } from '../../model/table-concat.ts';
 import { joinColumns, joinTables } from '../../model/table-join.ts';
-import { checkTableSize, materializeColumn, preserveColumnVisibility, preserveTableWarnings, visibleCell, type ConcatCommand, type JoinCommand } from '../../model/table.ts';
+import { checkTableSize, materializeColumn, preserveColumnVisibility, preserveTableWarnings, preserveWorldCalculationWarnings, visibleCell, type ConcatCommand, type JoinCommand } from '../../model/table.ts';
 import type { Column, ColumnId } from '../../model/project.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseOk, tableLookupKey, tableWork,
@@ -57,6 +57,7 @@ const tableJoinDefinition: OperatorDefinition<'table.join'> = defineOperator({
         entity: { id: joined.table.id, keys: joined.table.rows.map(row => row.key) },
       };
     });
+    preserveWorldCalculationWarnings(left.table, table, index => left.table.rows[rowSources[index].left].key);
     const sources = [
       ...left.table.columns.map(column => ({ output: column.id, source: left.worldColumns?.get(column.id), side: 'left' as const })),
       ...appended.map(({ source, column }) => ({ output: column.id, source: right.worldColumns?.get(source), side: 'right' as const })),
@@ -137,6 +138,7 @@ const tableConcatDefinition: OperatorDefinition<'table.concat'> = defineOperator
         appended: new Map(command.columns.map(item => [item.output, item.source])),
       };
     });
+    if (command.mode === 'columns') preserveWorldCalculationWarnings(a.table, table);
     const worldColumns = new Map<ColumnId, import('../columnar.ts').ColumnView>();
     for (const column of table.columns) {
       if (!column.worldVarying) continue;

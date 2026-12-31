@@ -2,9 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_03 · Prompt 02
+
+**Status** — Implemented and independently reviewed. The Fixture A peak backing gate passed. The 100× elapsed gate remains open.
+
+**Source** — [Support generated formula inputs and typed arithmetic](impl/261231_03-draw_and_formula_improvements/02-formula-inputs-and-arithmetic.md)
+
+- Formulas and legacy calculations accept world-varying column references, with shared ratio and currency rules, nullable numeric outputs, and stable IDs. Invariant formulas retain row-local reuse. Simulation and captured replay use the requested worlds.
+- Review fixed preview values for alternate input revisions, nullable numeric projections, and recalculation after ordinary edits. Warning counts follow retained rows after filtering. The tests check exact values through authoring, tiled execution, and captured replay.
+- Fixture A retained a 147× reduction in peak charged backing against the frozen cumulative baseline and ran at 14.00 ms warm. The new 10,000-row × 8-world formula workload measured 19.92 ms median and 2,160,000 B of peak backing. Typecheck, production build, 228 affected Node tests, 49 affected Chromium tests and the diff check passed. [Review and reproducible measurements](impl/261231_03-draw_and_formula_improvements/02-progress.md)
+
 ## v0.5 · Set 261231_03 · Prompt 01
 
-**Status** — Implemented and independently reviewed. Changes are uncommitted. [Show the active draw in the table](impl/261231_03-draw_and_formula_improvements/01-active-draw.md)
+**Status** — Implemented and independently reviewed in `2fed380`. [Show the active draw in the table](impl/261231_03-draw_and_formula_improvements/01-active-draw.md)
 
 - Generator Apply displays one deterministic draw in the regular table. The committed Inspector can redraw one generator, retaining independent draws and refreshing dependent inputs with the original sampler address. The table surfaces sampling failures and supports retry.
 - Review fixed join and concat projections, restored committed CSV export, and kept grid identity and editing tied to the authored revision. Tests exercise the real generation path, including sampling failures, history, scrolling, and captured replay.

@@ -74,6 +74,11 @@ export function prepareTablePreview(plan: UnifiedPlan, sources: ReadonlyMap<stri
   let previous = sourceId;
   for (const node of suffix) {
     if (node.inputs.length !== 1 || node.inputs[0] !== previous || !allowed.has(node.operator)) return;
+    if (node.operator === 'table.calculate-column') {
+      const schema = plan.schemas.get(node.id);
+      // A world-varying calculation needs the requested world's generated values; use checked full replay.
+      if (schema?.kind === 'table' && schema.columns.at(-1)?.worldVarying) return;
+    }
     previous = node.id;
   }
   const prefix = { ...plan, nodes: plan.nodes.slice(0, first) };

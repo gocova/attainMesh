@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
-import type { Column, ColumnId, InputTable, ProjectVariable } from '../model/project.ts';
+import type { Cell, Column, ColumnId, InputTable, ProjectVariable, RowKey } from '../model/project.ts';
 import { decodeCalculateColumnPayload, visibleColumns, type CalculateColumnCommand } from '../model/table.ts';
 import {
   bindFormula, createFormulaWarningCollector, evaluateFormula, formatFormula, formulaLimits,
@@ -8,6 +8,7 @@ import {
   type FormulaBinaryOperation, type FormulaCutoff, type FormulaDiagnostic, type FormulaExpression,
   type FormulaFixed, type FormulaRange, type FormulaType, type FormulaUnaryOperation, type SourceSpan,
 } from '../core/formula.ts';
+import { arithmeticUnit } from '../core/units.ts';
 import type { FormulaBinary, FormulaConditional, FormulaUnary } from '../model/formula-types.ts';
 import FormulaTextField from './formula-text.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
@@ -19,12 +20,18 @@ export interface CalculateColumnSettings {
   readonly inputLabel: string;
   readonly variables: readonly ProjectVariable[];
   readonly command?: CalculateColumnCommand;
+  readonly activeDraw?: (columnId: ColumnId, rowKey: RowKey) => Cell | undefined;
   readonly save: (command: CalculateColumnCommand) => void;
   readonly cancel?: () => void;
 }
 
 type Mode = 'expression' | 'conditional' | 'range';
-type Expectation = FormulaType | { readonly ratioOrMoney: string } | 'numeric' | 'boolean' | 'any' | undefined;
+type ArithmeticExpectation = {
+  readonly operation: Parameters<typeof arithmeticUnit>[0];
+  readonly sibling: string;
+  readonly side: 'left' | 'right';
+};
+type Expectation = FormulaType | ArithmeticExpectation | 'numeric' | 'boolean' | 'any' | undefined;
 interface EditorContext {
   readonly columns: readonly Column[];
   readonly visible: readonly Column[];
@@ -90,14 +97,21 @@ function matchesExpectation(type: FormulaType, expectation: Expectation): boolea
   if (!expectation || expectation === 'any') return true;
   if (expectation === 'numeric') return type.type === 'ratio' || type.type === 'money';
   if (expectation === 'boolean') return type.type === 'boolean';
-  if ('ratioOrMoney' in expectation) {
-    return type.type === 'ratio' || (type.type === 'money' && type.currency === expectation.ratioOrMoney);
+  if ('operation' in expectation) {
+    if (type.type !== 'ratio' && type.type !== 'money') return false;
+    const unit = type.type === 'money' ? type.currency : 'ratio';
+    return !!(expectation.side === 'left'
+      ? arithmeticUnit(expectation.operation, unit, expectation.sibling)
+      : arithmeticUnit(expectation.operation, expectation.sibling, unit));
   }
   return sameType(type, expectation);
 }
 
 function fixedTypeForExpectation(expectation: Expectation): FormulaType {
   if (expectation && typeof expectation === 'object' && 'type' in expectation) return expectation;
+  if (expectation && typeof expectation === 'object' && !matchesExpectation({ type: 'ratio' }, expectation)) {
+    return { type: 'money', currency: expectation.sibling };
+  }
   if (expectation === 'boolean') return { type: 'boolean' };
   return { type: 'ratio' };
 }
@@ -111,12 +125,12 @@ function bindText(text: string, context: EditorContext): Pick<ModeDraft, 'tree' 
 }
 
 function defaultNumericLeaf(columns: readonly Column[]): FormulaExpression {
-  const numeric = columns.find(column => !column.worldVarying && (column.type === 'ratio' || column.type === 'money'));
+  const numeric = columns.find(column => column.type === 'ratio' || column.type === 'money');
   return numeric ? { kind: 'column', column: numeric.id } : { kind: 'fixed', type: 'ratio', value: 0 };
 }
 
 function defaultExpression(columns: readonly Column[]): FormulaExpression {
-  const visible = columns.filter(column => !column.worldVarying && !column.internal);
+  const visible = columns.filter(column => !column.internal);
   const numeric = visible.filter(column => column.type === 'ratio' || column.type === 'money');
   if (numeric.length) {
     const left = numeric[0];
@@ -131,7 +145,7 @@ function defaultExpression(columns: readonly Column[]): FormulaExpression {
 }
 
 function defaultBooleanCondition(columns: readonly Column[]): FormulaExpression {
-  const boolean = columns.find(column => !column.worldVarying && column.type === 'boolean');
+  const boolean = columns.find(column => column.type === 'boolean');
   return boolean ? { kind: 'column', column: boolean.id } : { kind: 'fixed', type: 'boolean', value: true };
 }
 
@@ -158,15 +172,10 @@ function childExpectation(parent: FormulaExpression, slot: string, context: Edit
       return sibling && (sibling.type === 'ratio' || sibling.type === 'money') ? sibling : 'numeric';
     }
     if (operation === 'eq' || operation === 'ne') return sibling ?? inferType(parent, context) ?? 'any';
-    if (operation === 'add' || operation === 'subtract') {
-      return sibling && (sibling.type === 'ratio' || sibling.type === 'money') ? sibling : 'numeric';
-    }
-    if (operation === 'multiply' && sibling?.type === 'money') return { type: 'ratio' };
-    if (operation === 'divide') {
-      if (slot === 'left' && sibling?.type === 'money') return sibling;
-      if (slot === 'right' && sibling?.type === 'money') return { ratioOrMoney: sibling.currency };
-      if (slot === 'right' && sibling?.type === 'ratio') return sibling;
-    }
+    if (sibling?.type === 'ratio' || sibling?.type === 'money') return {
+      operation, sibling: sibling.type === 'money' ? sibling.currency : 'ratio',
+      side: slot === 'left' ? 'left' : 'right',
+    };
     return 'numeric';
   }
   if (parent.kind === 'conditional') {
@@ -313,7 +322,7 @@ export default function CalculatedColumnInspector(props: {
   inputPicker?: JSX.Element;
 }) {
   const columns = () => props.settings.input.columns;
-  const visible = createMemo(() => visibleColumns(props.settings.input).filter(column => !column.worldVarying));
+  const visible = createMemo(() => visibleColumns(props.settings.input));
   const context = createMemo<EditorContext>(() => ({
     columns: columns(), visible: visible(), variables: props.settings.variables, types: new WeakMap(),
   }));
@@ -341,7 +350,9 @@ export default function CalculatedColumnInspector(props: {
     if (!active.tree || active.diagnostics?.length) {
       return { ok: false as const, diagnostics: active.diagnostics ?? [] };
     }
-    return prepareFormula(active.tree, context(), { outputColumn: props.settings.id, spans: active.spans });
+    return prepareFormula(active.tree, context(), {
+      outputColumn: props.settings.id, spans: active.spans, numericWorldOutput: true,
+    });
   }
   const result = createMemo(() => prepareDraft(draft()));
   const firstDiagnostic = () => {
@@ -418,10 +429,18 @@ export default function CalculatedColumnInspector(props: {
     try {
       const rows = props.settings.input.rows.slice(0, 5);
       const warnings = createFormulaWarningCollector(props.settings.id);
-      const values = rows.map(row => ({
-        key: row.key,
-        value: evaluateFormula(active.prepared, formulaRowReader(row.cells), { warnings, row: row.key }),
-      }));
+      const worldColumns = new Set(active.prepared.worldVarying
+        ? columns().filter(column => column.worldVarying).map(column => column.id) : []);
+      const values = rows.map(row => {
+        const readCell = formulaRowReader(row.cells);
+        const read = (columnId: ColumnId) => {
+          if (!worldColumns.has(columnId)) return readCell(columnId);
+          const value = props.settings.activeDraw?.(columnId, row.key);
+          if (value === undefined) throw new Error('Preview is waiting for the active draw of the input revision.');
+          return value;
+        };
+        return { key: row.key, value: evaluateFormula(active.prepared, read, { warnings, row: row.key }) };
+      });
       return { type: active.prepared.type, values, warnings: warnings.warnings() };
     } catch (cause) {
       return { error: cause instanceof Error ? cause.message : 'Preview failed.' };
@@ -863,8 +882,8 @@ function SlotEditor(props: {
   function selectedFixedType(type: FormulaType['type']): FormulaType {
     if (type !== 'money') return { type };
     const expectation = props.expectation;
-    if (expectation && typeof expectation === 'object' && 'ratioOrMoney' in expectation) {
-      return { type, currency: expectation.ratioOrMoney };
+    if (expectation && typeof expectation === 'object' && 'sibling' in expectation && expectation.sibling !== 'ratio') {
+      return { type, currency: expectation.sibling };
     }
     const expected = fixedTypeForExpectation(expectation);
     return expected.type === 'money' ? expected : { type: 'money', currency: 'USD' };

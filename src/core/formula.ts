@@ -87,7 +87,7 @@ export const formulaInputRestrictions = Object.freeze({
   rangeSelector: ['ratio', 'money'] as const,
   rangeCutoff: ['fixed-number', 'global'] as const,
   rootDegree: 'positive-integer',
-  worldVaryingColumns: 'unsupported',
+  worldVaryingColumns: 'world-context',
   columnReference: ['[name]', 'COLUMN_ID("id")'] as const,
   globalReference: ['{name}', 'GLOBAL_ID("id")'] as const,
 } as const);
@@ -127,10 +127,13 @@ export interface FormulaWarningCollector {
 }
 
 const warningOrder: readonly FormulaWarningCode[] = ['division-by-zero', 'numeric-domain', 'non-finite'];
-export function createFormulaWarningCollector(outputColumn?: ColumnId): FormulaWarningCollector {
+export function createFormulaWarningCollector(outputColumn?: ColumnId): FormulaWarningCollector & {
+  readonly warnedRows: ReadonlyMap<FormulaWarningCode, ReadonlySet<string | number>>;
+} {
   const counts = new Map<FormulaWarningCode, number>();
   const rows = new Map<FormulaWarningCode, Set<string | number>>();
   return {
+    warnedRows: rows,
     warn(code, row) {
       if (row === undefined) {
         counts.set(code, (counts.get(code) ?? 0) + 1);
@@ -904,10 +907,12 @@ export interface PreparedFormula {
   readonly type: FormulaType;
   readonly dependencies: { readonly columns: readonly ColumnId[]; readonly variables: readonly VariableId[] };
   readonly outputColumn?: ColumnId;
+  readonly worldVarying: boolean;
 }
 export interface FormulaPrepareOptions {
   readonly outputColumn?: ColumnId;
   readonly spans?: ReadonlyMap<object, SourceSpan>;
+  readonly numericWorldOutput?: boolean;
 }
 export type FormulaPrepareResult =
   | { readonly ok: true; readonly prepared: PreparedFormula }
@@ -948,6 +953,7 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
   const diagnostics: FormulaDiagnostic[] = [];
   const columns = context.columns ?? [];
   const variables = context.variables ?? [];
+  let worldVarying = false;
   const spanOf = (node: FormulaExpression | FormulaCutoff | undefined): SourceSpan | undefined =>
     node ? options.spans?.get(node as object) : undefined;
   const add = (code: FormulaDiagnosticCode, message: string, node?: FormulaExpression | FormulaCutoff) => {
@@ -968,7 +974,7 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
       const matches = columns.filter(column => column.id === node.column);
       if (matches.length !== 1) return failNode('formula-unknown-name', `Unknown column ID ${JSON.stringify(node.column)}.`, node);
       const column = matches[0];
-      if (column.worldVarying) return failNode('formula-world-input', `Column [${column.label}] varies across simulation worlds and cannot be used in a row-local formula.`, node);
+      worldVarying ||= column.worldVarying === true;
       return { kind: 'column', type: columnFormulaType(column), column: column.id };
     }
     if (node.kind === 'global') {
@@ -1086,10 +1092,15 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
     return { ok: false, diagnostics };
   }
   const type = compiled.type;
+  if (options.numericWorldOutput && worldVarying && type.type !== 'ratio' && type.type !== 'money') {
+    add('formula-world-input', 'A calculated column that uses world-varying inputs must produce a ratio or money result.', expression);
+    return { ok: false, diagnostics };
+  }
   const dependencies = formulaDependencies(expression);
   const prepared: PreparedFormula = {
     type,
     dependencies,
+    worldVarying,
     ...(options.outputColumn !== undefined ? { outputColumn: options.outputColumn } : {}),
   };
   preparedNodes.set(prepared, compiled);

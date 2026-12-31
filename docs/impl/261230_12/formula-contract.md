@@ -22,6 +22,10 @@ Represent a cutoff as a fixed or global leaf in its own narrower type. Condition
 
 Expose a common way to enumerate column and global IDs, compare canonical trees, and validate the serialized shape. Gather dependencies from every branch, including branches that are skipped on a given row. Compile against the input schema and the settings for the current operation before entering the row loop. Keep source spans and raw text in the editor for diagnostics.
 
+A reference can read a generated column or a calculated column that varies by world. Any dependency on a world-varying column makes the result world-varying and read-only. Current world-column storage supports nullable ratio and money results. Boolean and text can still appear inside these formulas, for example as conditions of a numeric result. Invariant calculated outputs can use all existing types and keep the row-local path.
+
+Resolve world inputs against the selected input revision. The Inspector and regular table read the active authoring draw, while simulation and captured replay read the requested world. Read by the logical row order of the input table, including after a sort or filter. Deduplicate calculation warnings by input row and warning code within each world execution. World previews use checked full replay for lineages with world-varying calculations. [Prompt 02 evidence](../261231_03-draw_and_formula_improvements/02-progress.md)
+
 ## Operation and type rules
 
 Use the existing table types `ratio`, `money`, `boolean`, and `text`. Map Number and Percentage globals to ratio, using stored fractional percentages. Boolean and Text globals keep their types. Infer the output type and money currency and show them in the Inspector. Branch results must share a type and, for money, a currency. Give an incompatibility diagnostic on the operand or result that needs correction.

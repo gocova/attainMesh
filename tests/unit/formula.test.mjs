@@ -379,9 +379,18 @@ test('binder and type checker enforce names, globals, units, currencies, branche
     assert.ok(diagnostic.span, `${text}: expected span`);
     if (spanStart !== undefined) assert.equal(diagnostic.span.start, spanStart, `${text}: span start`);
   }
-  const worldCtx = context({ columns: [...structuredClone(columns), { id: 'world_col', label: 'world_col', type: 'ratio', worldVarying: true }] });
-  const worldFailure = prepareFail('[world_col] + 1', worldCtx);
-  assert.ok(worldFailure.diagnostics.some(item => item.code === 'formula-world-input' && item.span));
+  const worldCtx = context({ columns: [...structuredClone(columns), { id: 'world_col', label: 'world_col', type: 'ratio', worldVarying: true },
+    { id: 'world_usd', label: 'world_usd', type: 'money', currency: 'USD', worldVarying: true }] });
+  const worldCompiled = prepareOk('[world_col] + 1', worldCtx);
+  assert.equal(worldCompiled.prepared.worldVarying, true);
+  assert.equal(evalWith(worldCompiled, { world_col: 0.5 }), 1.5);
+  const worldMoney = prepareOk('[world_usd] * [world_col]', worldCtx);
+  assert.deepEqual(worldMoney.prepared.type, { type: 'money', currency: 'USD' });
+  assert.equal(worldMoney.prepared.worldVarying, true);
+  assert.deepEqual(prepareOk('[world_col] * [world_usd]', worldCtx).prepared.type, { type: 'money', currency: 'USD' });
+  assert.deepEqual(prepareOk('[world_usd] / [world_col]', worldCtx).prepared.type, { type: 'money', currency: 'USD' });
+  assert.deepEqual(prepareOk('[world_usd] / [world_usd]', worldCtx).prepared.type, { type: 'ratio' });
+  assert.equal(prepareOk('[quota] + 1', context()).prepared.worldVarying, false);
 
   // Malformed asserted trees are rejected at the typed boundary.
   const malformed = prepareFormula({ kind: 'unknown' }, ctx);

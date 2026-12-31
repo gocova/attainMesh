@@ -70,6 +70,9 @@ function App() {
   const activeDrawService = createActiveDrawService();
   const [activeDrawState, setActiveDrawState] = createSignal<ActiveDrawState>(activeDrawService.snapshot());
   onCleanup(activeDrawService.observe(setActiveDrawState));
+  const calculationDrawService = createActiveDrawService(activeDrawService.selection);
+  const [calculationDrawState, setCalculationDrawState] = createSignal<ActiveDrawState>(calculationDrawService.snapshot());
+  onCleanup(calculationDrawService.observe(setCalculationDrawState));
   const [cellBatch, setCellBatch] = createSignal<CellBatch>();
   const [batchError, setBatchError] = createSignal('');
   const [batchDiagnostics, setBatchDiagnostics] = createSignal<readonly CellEditDiagnostic[]>([]);
@@ -456,6 +459,15 @@ function App() {
       return {
         key: `${pending.id}:${chosen.id}`, id: pending.id as unknown as ColumnId, input: chosen.table,
         inputLabel: revisionLabel(chosen.id, chosen.table.label), variables: current.project.variables ?? [],
+        activeDraw: (columnId, rowKey) => {
+          if (chosen === simulationInput()) {
+            return activeDrawForSelection()?.table && activeDrawService.value(columnId, rowKey);
+          }
+          const state = calculationDrawState();
+          if (state.context?.draft === current && state.context.revision === chosen && state.table) {
+            return calculationDrawService.value(columnId, rowKey);
+          }
+        },
         cancel: cancelOperator,
         save: command => {
           applyEdit(chosen.tableId, command, { nodeId: pending.id, inputRevision: chosen.id, observed: chosen });
@@ -472,6 +484,7 @@ function App() {
     return {
       key: revision.id, id: node.command.id, input: input.table, inputLabel: revisionLabel(input.id, input.table.label),
       variables: current.project.variables ?? [], command: node.command,
+      activeDraw: (columnId, rowKey) => activeDrawForSelection()?.table && activeDrawService.value(columnId, rowKey),
       save: replacement => {
         applyEdit(table, replacement, { replacing: revision.id, label: node.label, observed: revision });
       },
@@ -740,6 +753,14 @@ function App() {
     const revision = simulationInput(), state = activeDrawState();
     return state.context?.draft === draft() && state.context?.revision === revision ? state : undefined;
   };
+  createEffect(() => ({
+    current: draft(),
+    revision: pendingOperator()?.operation === 'table.calculate-column' ? draftInput() : undefined,
+    displayed: simulationInput(),
+  }), ({ current, revision, displayed }) => {
+    const alternate = revision !== displayed && revision;
+    void calculationDrawService.request(alternate ? current : undefined, alternate || undefined);
+  });
   const replayTarget = () => {
     if (quick()) return binding()?.id ?? simulation()?.manifest.defaultNode;
     if (pendingOperator()) return;

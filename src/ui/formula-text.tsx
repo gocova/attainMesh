@@ -89,7 +89,7 @@ export default function FormulaTextField(props: FormulaTextFieldProps) {
     const query = found.query.toLowerCase();
     let items: FormulaSuggestion[];
     if (found.opening === '[') {
-      const columns = props.columns.filter(column => !column.worldVarying && (!props.filterColumn || props.filterColumn(column)));
+      const columns = props.columns.filter(column => !props.filterColumn || props.filterColumn(column));
       const counts = new Map<string, number>();
       for (const column of props.columns) counts.set(column.label, (counts.get(column.label) ?? 0) + 1);
       items = columns.filter(column => column.label.toLowerCase().includes(query))

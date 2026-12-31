@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readColumnValue } from '../../src/core/columnar.ts';
+import { executeUnified } from '../../src/core/unified.ts';
+import { compileTableLineage } from '../../src/compiler/table-compiler.ts';
+import { createActiveDrawService } from '../../src/application/active-draw.ts';
+import {
+  calculatedColumn, calculationWarnings,
+} from '../../src/model/table.ts';
+import { commitTableCommand, getTableRevision, planProjectExecution, seedTableGraph, tableExecutionSources } from '../../src/model/table-graph.ts';
+import { createSimulationHandler } from '../../src/services/simulation-handler.ts';
+import { makeManifest, makeTablePreviewManifest } from '../../src/services/simulation-manifest.ts';
+import { simulationLimits } from '../../src/services/simulation-protocol.ts';
+import { prepareTablePreview } from '../../src/services/table-preview-execution.ts';
+import { summarizeOutput } from '../../src/services/tiled-simulation.ts';
+
+let serial = 0;
+const nextId = () => `world-formula-${++serial}`;
+const col = id => ({ kind: 'column', column: id });
+const fixed = (value, type = 'ratio', currency) => ({ kind: 'fixed', type, ...(currency ? { currency } : {}), value });
+const money = value => fixed(value, 'money', 'USD');
+const global = id => ({ kind: 'global', variable: id });
+const binary = (operation, left, right) => ({ kind: 'binary', operation, left, right });
+const calc = (id, expression, label = id) => ({
+  kind: 'calculate-column', id, label, formula: { version: 1, expression },
+});
+
+function makeTable(rows = 3) {
+  return {
+    id: 'roster', label: 'Roster', keyColumn: 'id',
+    columns: [
+      { id: 'id', label: 'ID', type: 'text' },
+      { id: 'quota', label: 'Quota', type: 'money', currency: 'USD' },
+      { id: 'quota2', label: 'Quota 2', type: 'money', currency: 'USD' },
+      { id: 'eur', label: 'Euro', type: 'money', currency: 'EUR' },
+      { id: 'denom', label: 'Denominator', type: 'ratio' },
+    ],
+    rows: Array.from({ length: rows }, (_, index) => ({
+      key: `row-${index}`,
+      cells: rows === 3
+        ? [
+          { id: 'R0', quota: 100, quota2: 50, eur: 10, denom: 2 },
+          { id: 'R1', quota: null, quota2: 25, eur: 20, denom: 4 },
+          { id: 'R2', quota: 40, quota2: 10, eur: 30, denom: 0 },
+        ][index]
+        : { id: `R${index}`, quota: index + 1, quota2: 10, eur: 1, denom: index === 205 ? 0 : 1 },
+    })),
+  };
+}
+
+function project(rows = 3) {
+  const table = makeTable(rows);
+  let draft = seedTableGraph({
+    revision: 0, diagnostics: [],
+    project: {
+      id: 'world-formula-project', label: 'World formula', tables: [table], programs: [],
+      scenarios: [], policies: [], variables: [{ id: 'share', name: 'share', type: 'percentage', value: 0.5 }],
+    },
+  }, nextId);
+  const apply = (command, options) => {
+    draft = commitTableCommand(draft, table.id, getTableRevision(draft, table.id).id, command, nextId, options);
+    return getTableRevision(draft, table.id);
+  };
+  const draw = () => apply({
+    kind: 'generate-column', id: 'draw', label: 'Draw', bindings: [],
+    distribution: { kind: 'uniform', parameters: { lower: 0.25, upper: 0.75 } },
+  }, { nodeId: 'gen-draw' });
+  const current = () => draft;
+  return { table, apply, draw, current };
+}
+
+function executeWorlds(draft, tableId, revisionId, target, worlds) {
+  const manifest = makeManifest(draft, tableId, revisionId, worlds.length, worlds.length);
+  const compiled = planProjectExecution(manifest.snapshot, {
+    seed: manifest.seed, worlds: { id: 'simulation-worlds', keys: worlds },
+  }, target);
+  const result = executeUnified(compiled.plan, tableExecutionSources(compiled), simulationLimits);
+  assert.equal(result.diagnostics.some(item => item.severity === 'error'), false, JSON.stringify(result.diagnostics));
+  return result.outputs.get(target);
+}
+
+test('generated ratio inputs support both multiplication orders, chained formulas, nulls and lazy outputs in every world', () => {
+  const setup = project();
+  setup.draw();
+  const revision = (() => {
+    setup.apply(calc('value', binary('multiply', col('draw'), col('quota'))));
+    setup.apply(calc('reversed', binary('multiply', col('quota'), col('draw'))));
+    setup.apply(calc('divided', binary('divide', col('quota'), col('draw'))));
+    setup.apply(calc('moneyRatio', binary('divide', col('quota'), col('quota2'))));
+    setup.apply(calc('added', binary('add', col('quota'), col('quota2'))));
+    setup.apply(calc('literal', binary('add', col('quota'), money(10))));
+    setup.apply(calc('nested', binary('multiply', binary('add', col('draw'), fixed(1)), col('quota'))));
+    setup.apply(calc('chained', binary('add', col('value'), money(5))));
+    setup.apply(calc('discounted', binary('multiply', col('value'), global('share'))));
+    setup.apply(calc('invariant', binary('multiply', col('quota'), fixed(2))));
+    setup.apply(calc('lazy', {
+      kind: 'conditional', condition: binary('gt', col('draw'), fixed(0.5)),
+      then: col('quota'),
+      else: { kind: 'conditional', condition: fixed(true, 'boolean'), then: money(0), else: binary('divide', col('quota'), fixed(0)) },
+    }));
+    return setup.apply(calc('range', {
+      kind: 'range', selector: col('draw'),
+      branches: [
+        { cutoff: fixed(0.3), result: fixed(1) },
+        { cutoff: fixed(0.6), result: fixed(2) },
+      ],
+      otherwise: fixed(3),
+    }));
+  })();
+  const byId = new Map(revision.table.columns.map(column => [column.id, column]));
+  for (const id of ['value', 'reversed', 'divided', 'nested', 'chained', 'discounted', 'lazy']) {
+    assert.equal(byId.get(id).type, 'money', id);
+    assert.equal(byId.get(id).currency, 'USD', id);
+    assert.equal(byId.get(id).worldVarying, true, id);
+  }
+  assert.equal(byId.get('range').type, 'ratio');
+  assert.equal(byId.get('range').worldVarying, true);
+  for (const id of ['moneyRatio', 'added', 'literal', 'invariant']) {
+    assert.equal(byId.get(id).worldVarying, undefined, id);
+  }
+  assert.equal(byId.get('moneyRatio').type, 'ratio');
+  assert.equal(byId.get('added').type, 'money');
+  assert.equal(byId.get('added').currency, 'USD');
+  assert.equal(byId.get('literal').type, 'money');
+  assert.equal(byId.get('literal').currency, 'USD');
+  assert.equal(byId.get('invariant').type, 'money');
+  assert.equal(byId.get('invariant').currency, 'USD');
+
+  const worlds = ['world:0', 'world:1', 'world:2', 'world:3', 'world:4'];
+  const output = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, worlds);
+  assert.deepEqual(calculationWarnings(output.table), []);
+  assert.deepEqual([...output.worldColumns.keys()].filter(id => ['value', 'reversed', 'divided', 'moneyRatio', 'added', 'literal', 'nested', 'chained', 'lazy', 'range', 'invariant'].includes(id)).sort(),
+    ['chained', 'divided', 'lazy', 'nested', 'range', 'reversed', 'value']);
+  for (let world = 0; world < worlds.length; world++) {
+    for (let row = 0; row < 3; row++) {
+      const draw = readColumnValue(output.worldColumns.get('draw'), world, row);
+      const quota = output.table.rows[row].cells.quota;
+      const quota2 = output.table.rows[row].cells.quota2;
+      const expected = {
+        value: quota === null ? null : draw * quota,
+        reversed: quota === null ? null : quota * draw,
+        divided: quota === null ? null : quota / draw,
+        moneyRatio: quota === null ? null : quota / quota2,
+        added: quota === null ? null : quota + quota2,
+        literal: quota === null ? null : quota + 10,
+        nested: quota === null ? null : (draw + 1) * quota,
+        chained: quota === null ? null : draw * quota + 5,
+        discounted: quota === null ? null : draw * quota * 0.5,
+        lazy: draw > 0.5 ? quota : 0,
+        range: draw <= 0.3 ? 1 : draw <= 0.6 ? 2 : 3,
+      };
+      for (const [id, value] of Object.entries(expected)) {
+        const worldColumn = output.worldColumns.get(id);
+        const actual = worldColumn ? readColumnValue(worldColumn, world, row) : output.table.rows[row].cells[id];
+        assert.ok(Object.is(actual, value), `${id} world ${world} row ${row}: ${actual} !== ${value}`);
+      }
+      assert.equal(output.worldColumns.has('invariant'), false);
+      assert.ok(Object.is(output.table.rows[row].cells.invariant, quota === null ? null : quota * 2));
+    }
+  }
+});
+
+test('numeric compatibility rules are shared by formula validation and calculated column metadata', () => {
+  const setup = project();
+  const revision = setup.draw();
+  const columns = revision.table.columns;
+  const typeOf = expression => calculatedColumn(columns, calc('probe', expression));
+  for (const expression of [
+    binary('multiply', col('draw'), col('quota')),
+    binary('multiply', col('quota'), col('draw')),
+    binary('divide', col('quota'), col('draw')),
+    binary('multiply', binary('add', col('draw'), fixed(1)), col('quota')),
+  ]) {
+    const result = typeOf(expression);
+    assert.equal(result.type, 'money');
+    assert.equal(result.currency, 'USD');
+    assert.equal(result.worldVarying, true);
+  }
+  assert.equal(typeOf(binary('divide', col('quota'), col('quota2'))).type, 'ratio');
+  assert.equal(typeOf(binary('add', col('quota'), col('quota2'))).type, 'money');
+  assert.equal(typeOf(binary('add', col('quota'), money(10))).currency, 'USD');
+  assert.equal(typeOf(binary('add', col('draw'), fixed(1))).worldVarying, true);
+  const legacy = calculatedColumn(columns, {
+    kind: 'calculate-column', id: 'legacy', label: 'Legacy',
+    operation: 'multiply', left: 'draw', right: 'quota',
+  });
+  assert.equal(legacy.type, 'money');
+  assert.equal(legacy.currency, 'USD');
+  assert.equal(legacy.worldVarying, true);
+
+  const rejected = [
+    [binary('add', col('quota'), col('eur')), /incompatible units or currencies/],
+    [binary('add', col('quota'), fixed(10)), /incompatible units or currencies/],
+    [binary('multiply', col('quota'), col('quota2')), /incompatible units or currencies/],
+    [binary('divide', col('draw'), col('quota')), /incompatible units or currencies/],
+    [binary('add', fixed(10), col('quota')), /incompatible units or currencies/],
+    [{ kind: 'binary', operation: 'power', left: col('quota'), right: fixed(2) }, /ratio operands/],
+    [{ kind: 'binary', operation: 'root', left: col('quota'), right: fixed(2) }, /ratio operands/],
+    [{ kind: 'binary', operation: 'gt', left: col('quota'), right: fixed(1) }, /same unit or currency/],
+  ];
+  for (const [expression, pattern] of rejected) {
+    assert.throws(() => typeOf(expression), pattern, JSON.stringify(expression));
+  }
+  // Boolean world-varying results need a non-numeric world column representation.
+  assert.throws(() => typeOf(binary('gt', col('draw'), fixed(0.5))), /ratio or money result/);
+});
+
+test('world-varying calculated columns run through tiled simulation, checked preview fallback, warnings and captured replay', () => {
+  const setup = project(601);
+  setup.draw();
+  setup.apply(calc('value', binary('multiply', col('quota'), col('draw'))));
+  const revision = setup.apply(calc('ratio', binary('divide', col('value'), col('denom'))));
+  assert.deepEqual(calculationWarnings(revision.table).map(item => [item.code, item.message]), [
+    ['division-by-zero', 'ratio: 1 row(s) have a zero denominator; the result is null.'],
+  ]);
+  const manifest = makeManifest(setup.current(), setup.table.id, revision.id, 37, 36);
+  const compiled = planProjectExecution(manifest.snapshot, {
+    seed: manifest.seed, worlds: { id: 'simulation-worlds', keys: Array.from({ length: 36 }, (_, index) => `world:${index}`) },
+  }, revision.nodeId);
+  assert.equal(prepareTablePreview(compiled.plan, tableExecutionSources(compiled), revision.nodeId, simulationLimits), undefined,
+    'world-varying formula uses checked full replay');
+  const complete = Array.from(createSimulationHandler().handle({ kind: 'run', manifest })).at(-1);
+  assert.equal(complete.kind, 'complete');
+  const finalWorld = `world:${manifest.count - 1}`;
+  const reference = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, [finalWorld]);
+  assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId), summarizeOutput(revision.nodeId, reference, 0));
+  const replay = Array.from(createSimulationHandler().handle({
+    kind: 'replay', manifest: structuredClone(manifest), world: manifest.count - 1, target: revision.nodeId,
+  })).at(-1);
+  assert.equal(replay.kind, 'replay');
+  assert.deepEqual(replay.value, complete.lastWorld.find(item => item.node === revision.nodeId));
+
+  // A batch width change reaches the same final-world summary.
+  const narrow = { ...manifest, batchSize: 7 };
+  const narrowComplete = Array.from(createSimulationHandler().handle({ kind: 'run', manifest: narrow })).at(-1);
+  assert.equal(narrowComplete.kind, 'complete');
+  assert.deepEqual(narrowComplete.lastWorld, complete.lastWorld);
+
+  // Table preview falls back to checked full execution for the requested world and page.
+  const previewManifest = makeTablePreviewManifest(setup.current(), setup.table.id, revision.id, 5, { makeJobId: () => 'world-formula-preview' });
+  const previewReply = Array.from(createSimulationHandler().handle({
+    kind: 'table-preview', manifest: previewManifest, requestId: 1,
+    context: { table: setup.table.id, revision: revision.id, target: revision.nodeId, world: 3, page: 2 },
+  })).at(-1);
+  assert.equal(previewReply.kind, 'table-preview');
+  const worldThree = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:3']);
+  assert.ok(previewReply.value.table.rows.length > 0);
+  assert.deepEqual(calculationWarnings(worldThree.table).map(item => [item.code, item.message]), [
+    ['division-by-zero', 'ratio: 1 row(s) have a zero denominator; the result is null.'],
+  ]);
+  for (const row of previewReply.value.table.rows) {
+    const worldColumn = worldThree.worldColumns.get('ratio');
+    const index = worldColumn.schema.entity.keys.indexOf(row.key);
+    assert.ok(index >= 0);
+    assert.ok(Object.is(row.cells.ratio, readColumnValue(worldColumn, 0, index)), `preview row ${row.key}`);
+  }
+  assert.equal(previewReply.value.table.rows.find(row => row.key === 'row-205')?.cells.ratio, null);
+
+  // World-varying results stay read-only and cannot be used in invariant-only downstream transforms.
+  assert.throws(() => commitTableCommand(setup.current(), setup.table.id, revision.id, {
+    kind: 'sort-rows', keys: [{ column: 'ratio', direction: 'ascending' }],
+  }, nextId), /varies across worlds/);
+  for (const [operator, expectedWarnings] of [['eq', 1], ['gt', 0]]) {
+    const filtered = commitTableCommand(setup.current(), setup.table.id, revision.id, {
+      kind: 'filter', column: 'denom', operator, value: 0,
+    }, nextId);
+    assert.equal(calculationWarnings(getTableRevision(filtered, setup.table.id).table).length, expectedWarnings);
+  }
+  const edited = setup.apply({
+    kind: 'edit-cells', edits: [{ rowId: 'row-205', columnId: 'denom', value: '2' }],
+  });
+  assert.deepEqual(calculationWarnings(edited.table), []);
+  assert.deepEqual(setup.current().diagnostics, []);
+});
+
+test('world calculations project as nullable numeric columns and refresh after ordinary cell edits', () => {
+  const setup = project();
+  setup.draw();
+  setup.apply({ kind: 'sort-rows', keys: [{ column: 'quota2', direction: 'ascending' }] });
+  setup.apply(calc('value', binary('multiply', col('draw'), col('quota'))));
+  setup.apply(calc('total', binary('add', col('value'), money(5))));
+  const revision = setup.apply({
+    kind: 'edit-cells', edits: [{ rowId: 'row-0', columnId: 'quota', value: '150' }],
+  });
+  const projected = 'project-total';
+  const lineage = compileTableLineage(setup.current().project.tableGraph, setup.table.id, revision.id,
+    [{ id: projected, operator: 'table.column', inputs: [revision.nodeId], params: { column: 'total' } }]);
+  const result = executeUnified(lineage.plan, tableExecutionSources(lineage), simulationLimits);
+  assert.deepEqual(result.diagnostics, []);
+  const { column } = result.outputs.get(projected);
+  assert.deepEqual(column.schema.entity.keys, ['row-2', 'row-1', 'row-0']);
+  assert.equal(column.schema.unit, 'USD');
+  assert.equal(column.schema.nullable, true);
+  const draw = result.outputs.get(revision.nodeId).worldColumns.get('draw');
+  assert.deepEqual(column.schema.entity.keys.map((_, row) => readColumnValue(column, 0, row)), [
+    readColumnValue(draw, 0, 0) * 40 + 5, null, readColumnValue(draw, 0, 2) * 150 + 5,
+  ]);
+});
+
+
+test('legacy calculations consume generated values without changing their column identity', () => {
+  const setup = project();
+  setup.draw();
+  const revision = setup.apply({
+    kind: 'calculate-column', id: 'legacyOut', label: 'Legacy output',
+    operation: 'multiply', left: 'draw', right: 'quota',
+  });
+  const column = revision.table.columns.find(item => item.id === 'legacyOut');
+  assert.equal(column.type, 'money');
+  assert.equal(column.currency, 'USD');
+  assert.equal(column.worldVarying, true);
+  const output = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:0', 'world:1']);
+  for (let world = 0; world < 2; world++) {
+    for (let row = 0; row < 3; row++) {
+      const draw = readColumnValue(output.worldColumns.get('draw'), world, row);
+      const quota = output.table.rows[row].cells.quota;
+      const expected = quota === null ? null : draw * quota;
+      const actual = readColumnValue(output.worldColumns.get('legacyOut'), world, row);
+      assert.ok(Object.is(actual, expected), `legacy world ${world} row ${row}`);
+    }
+  }
+});
+
+test('active draw redraw refreshes world-varying formula cells without changing simulation inputs', async () => {
+  const setup = project();
+  setup.draw();
+  const revision = (() => {
+    setup.apply(calc('value', binary('multiply', col('quota'), col('draw'))));
+    return setup.apply(calc('invariant', binary('multiply', col('quota'), fixed(2))));
+  })();
+  const service = createActiveDrawService();
+  await service.request(setup.current(), revision);
+  assert.equal(service.snapshot().status, 'ready');
+  const firstDraw = service.snapshot().table.rows.map(row => row.cells.draw);
+  assert.deepEqual(service.snapshot().table.rows.map(row => row.cells.value),
+    setup.table.rows.map((row, index) => row.cells.quota === null ? null : row.cells.quota * firstDraw[index]));
+  assert.deepEqual(service.snapshot().table.rows.map(row => row.cells.invariant), [200, null, 80]);
+
+  const manifest = makeManifest(setup.current(), setup.table.id, revision.id, 3, 2, { makeJobId: () => 'active-formula-run' });
+  const handler = createSimulationHandler();
+  const complete = Array.from(handler.handle({ kind: 'run', manifest })).at(-1);
+  assert.equal(complete.kind, 'complete');
+
+  await service.redraw(setup.current(), revision, 'gen-draw');
+  assert.equal(service.snapshot().status, 'ready');
+  const secondDraw = service.snapshot().table.rows.map(row => row.cells.draw);
+  assert.notDeepEqual(secondDraw, firstDraw);
+  assert.deepEqual(service.snapshot().table.rows.map(row => row.cells.value),
+    setup.table.rows.map((row, index) => row.cells.quota === null ? null : row.cells.quota * secondDraw[index]));
+  assert.deepEqual(service.snapshot().table.rows.map(row => row.cells.invariant), [200, null, 80]);
+
+  const replay = Array.from(handler.handle({ kind: 'replay', manifest, target: revision.nodeId, world: 2 })).at(-1);
+  assert.equal(replay.kind, 'replay');
+  const reference = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:2']);
+  const expected = Array.from({ length: 3 }, (_, row) => readColumnValue(reference.worldColumns.get('value'), 0, row));
+  assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId).values, expected);
+  assert.deepEqual(replay.value.values, expected);
+  assert.notDeepEqual(expected, service.snapshot().table.rows.map(row => row.cells.value));
+});

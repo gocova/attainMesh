@@ -2,7 +2,7 @@ import { compileDistribution, validateDistribution } from '../generators.ts';
 import { allocateColumnBuffers, readColumnValue, validAxis, type ColumnSchema, type ColumnView } from '../columnar.ts';
 import { prepareGeneratedColumn, requireBindingValue, withParameters, type GenerateColumn } from '../../model/generated-column.ts';
 import { compileGeneratorSource } from '../../model/generator.ts';
-import { describeTableCommand, preserveTableWarnings } from '../../model/table.ts';
+import { describeTableCommand, preserveTableWarnings, preserveWorldCalculationWarnings } from '../../model/table.ts';
 import type { Cell, ColumnId, NodeId } from '../../model/project.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseOk, tableWork,
@@ -174,6 +174,7 @@ const generateColumnDefinition: OperatorDefinition<'table.generate-column'> = de
         samplers: retainSamplers ? new Array<ReturnType<typeof compileDistribution> | undefined>(input.table.rows.length) : undefined,
       };
     });
+    preserveWorldCalculationWarnings(input.table, table);
     const rowCount = input.table.rows.length;
     const columnSchema: ColumnSchema = {
       type: 'number', storage: 'float64', unit: 'ratio', nullable: false,

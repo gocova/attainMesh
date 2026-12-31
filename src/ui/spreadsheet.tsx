@@ -204,8 +204,8 @@ export default function Spreadsheet(props: Props) {
       if (!width || values.some(line => line.length !== width)) throw new Error('Enter a rectangular range.');
       if (start < 0 || start + values.length > props.rows.length || column + width > displayedColumns.length) throw new Error('The range extends beyond the table.');
       const targets = displayedColumns.slice(column, column + width);
-      if (targets.some(target => target.worldVarying)) throw new Error('Generated columns are read-only.');
       if (targets.some(target => isCalculatedColumn(target))) throw new Error('Calculated columns are read-only.');
+      if (targets.some(target => target.worldVarying)) throw new Error('Generated columns are read-only.');
       const edits: CellEdit[] = values.flatMap((line, y) => line.map((value, x) => ({
         rowId: props.rows[start + y], columnId: targets[x].id, value,
       })));
@@ -252,7 +252,7 @@ export default function Spreadsheet(props: Props) {
     const column = columns().find(item => item.id === event.detail.prop);
     if (column && (isCalculatedColumn(column) || column.worldVarying)) {
       event.preventDefault();
-      props.report?.(column.worldVarying ? 'Generated columns are read-only.' : 'Calculated columns are read-only.');
+      props.report?.(isCalculatedColumn(column) ? 'Calculated columns are read-only.' : 'Generated columns are read-only.');
       return;
     }
     if (pendingClear) {
@@ -314,8 +314,8 @@ export default function Spreadsheet(props: Props) {
       const column = columns()[focus.x];
       if (props.readOnly) return;
       if (props.table.grain === 'group') props.report?.('Grouped views are read-only.');
-      else if (column?.worldVarying) props.report?.('Generated columns are read-only.');
       else if (column && isCalculatedColumn(column)) props.report?.('Calculated columns are read-only.');
+      else if (column?.worldVarying) props.report?.('Generated columns are read-only.');
       else if (column) void grid.setCellEdit(focus.y, column.id);
     } else if (original.key === 'Tab') {
       event.preventDefault(); original.preventDefault();

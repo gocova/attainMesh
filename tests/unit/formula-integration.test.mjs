@@ -180,7 +180,7 @@ test('authored formula commands evaluate expression, conditional, and range root
   assert.deepEqual(getTableRevision(branch, table.id).table.rows.map(row => row.cells.cloned), [6, 8, 10]);
 });
 
-test('malformed persisted columns, scope errors, and world-varying inputs fail before evaluation', () => {
+test('malformed persisted columns and scope errors fail before evaluation', () => {
   const table = sourceTable();
   const variables = defaultVariables();
   let draft = projectDraft({ tables: [table], variables });
@@ -263,27 +263,33 @@ test('malformed persisted columns, scope errors, and world-varying inputs fail b
     assert.equal(result.outputs.size, 0);
   }
 
-  // Referencing a generated world column is rejected while unrelated generated columns are preserved.
+  // A formula may consume a generated world column and becomes world-varying itself.
   const generatedProject = projectDraft({ tables: [table], variables });
   const generated = commitTableCommand(generatedProject, table.id, getTableRevision(generatedProject, table.id).id, {
     kind: 'generate-column', id: 'draw', label: 'Draw', bindings: [],
     distribution: { kind: 'fixed', parameters: { value: 2 } },
   }, nextId);
   const generatedView = getTableRevision(generated, table.id);
-  assert.throws(() => commitTableCommand(generated, table.id, generatedView.id,
-    calc('bad', 'Bad', binary('add', col('draw'), fixed(1))), nextId), /varies across simulation worlds/);
-  const preservedDraft = commitTableCommand(generated, table.id, generatedView.id,
+  const withDraw = commitTableCommand(generated, table.id, generatedView.id,
+    calc('drawPlus', 'Draw plus', binary('add', col('draw'), fixed(1))), nextId);
+  const withDrawView = getTableRevision(withDraw, table.id);
+  assert.deepEqual(withDrawView.table.columns.find(column => column.id === 'draw'),
+    { id: 'draw', label: 'Draw', type: 'ratio', worldVarying: true });
+  assert.equal(withDrawView.table.columns.find(column => column.id === 'drawPlus')?.worldVarying, true);
+  const preservedDraft = commitTableCommand(withDraw, table.id, withDrawView.id,
     calc('ok', 'OK', binary('multiply', col('score'), fixed(2))), nextId);
   const preserved = getTableRevision(preservedDraft, table.id);
-  assert.deepEqual(preserved.table.columns.find(column => column.id === 'draw'),
-    { id: 'draw', label: 'Draw', type: 'ratio', worldVarying: true });
   const generatedLineage = compileTableLineage(preservedDraft.project.tableGraph, table.id, preserved.id);
   const generatedReplay = executeUnified(generatedLineage.plan, tableExecutionSources(generatedLineage));
   assert.deepEqual(generatedReplay.diagnostics, []);
-  const draw = generatedReplay.outputs.get(generatedLineage.outputNode).worldColumns.get('draw');
+  const worldOutput = generatedReplay.outputs.get(generatedLineage.outputNode);
+  const draw = worldOutput.worldColumns.get('draw');
   assert.equal(draw.schema.entity.keys.length, 3);
   assert.deepEqual(draw.schema.entity.keys.map((_, row) => readColumnValue(draw, 0, row)), [2, 2, 2]);
   assert.deepEqual(draw.schema.entity.keys.map((_, row) => draw.validity[columnOffset(draw, 0, row)]), [1, 1, 1]);
+  const drawPlus = worldOutput.worldColumns.get('drawPlus');
+  assert.equal(drawPlus.schema.entity.keys.length, 3);
+  assert.deepEqual(drawPlus.schema.entity.keys.map((_, row) => readColumnValue(drawPlus, 0, row)), [3, 3, 3]);
 });
 
 test('edits, sparse rows, insertion, and lazy branches recompute formulas and keep warning counts current', () => {

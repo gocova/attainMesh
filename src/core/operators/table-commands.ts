@@ -1,5 +1,6 @@
 import {
-  applyTableCommand, calculationWarnings, decodeCalculateColumnPayload, describeTableCommand, type TableCommand,
+  applyTableCommand, calculationWarnings, decodeCalculateColumnPayload, describeTableCommand, isCalculatedColumn,
+  prepareWorldCalculation, prepareWorldRecalculations, preserveTableWarnings, preserveWorldCalculationWarnings, type TableCommand,
 } from '../../model/table.ts';
 import type { ProjectVariable } from '../../model/project.ts';
 import {
@@ -117,10 +118,23 @@ function tableCommandDefinition<K extends CommandKind>(kind: K): OperatorDefinit
         return [error(node, 'invalid-table-command', cause instanceof Error ? cause.message : 'Invalid table command.')];
       }
     },
-    execute(node, inputs, _schema, _prepared, cache, _allocate, allocateRowIndices = length => new Uint32Array(length)) {
+    execute(node, inputs, schema, _prepared, cache, allocate, allocateRowIndices = length => new Uint32Array(length)) {
       const input = inputs[0];
-      if (input?.kind !== 'table') throw new Error('Expected a table input.');
+      if (input?.kind !== 'table' || schema.kind !== 'table') throw new Error('Expected a table input.');
+      if ((kind === 'edit-cells' || kind === 'range') && schema.world && input.worldColumns &&
+          schema.columns.some(column => column.worldVarying && isCalculatedColumn(column))) {
+        const { table, recalculations } = tableWork(cache, node, [input.table], () => {
+          const table = applyTableCommand(input.table, node.params.command);
+          const recalculations = table === input.table ? [] : prepareWorldRecalculations(table, { id: table.id, keys: schema.rows });
+          return { table, recalculations };
+        });
+        preserveWorldCalculationWarnings(input.table, table);
+        const worldColumns = new Map(input.worldColumns);
+        for (const { id, evaluate } of recalculations) worldColumns.set(id, evaluate(worldColumns, schema.world, allocate));
+        return { kind: 'table', table, worldColumns };
+      }
       const table = tableWork(cache, node, [input.table], () => applyTableCommand(input.table, node.params.command));
+      preserveWorldCalculationWarnings(input.table, table);
       return retainWorldColumns(input, table, allocateRowIndices);
     },
   });
@@ -151,11 +165,26 @@ const calculateColumnDefinition: OperatorDefinition<'table.calculate-column'> = 
       return [error(node, 'invalid-table-command', cause instanceof Error ? cause.message : 'Invalid table command.')];
     }
   },
-  execute(node, inputs, _schema, _prepared, cache, _allocate, allocateRowIndices = length => new Uint32Array(length)) {
+  execute(node, inputs, schema, _prepared, cache, allocate, allocateRowIndices = length => new Uint32Array(length)) {
     const input = inputs[0];
-    if (input?.kind !== 'table') throw new Error('Expected a table input.');
+    if (input?.kind !== 'table' || schema.kind !== 'table') throw new Error('Expected a table input.');
     const command = node.params.command;
-    const table = tableWork(cache, node, [input.table], () => applyTableCommand(input.table, command, { variables: node.params.variables ?? [] }));
+    const variables = node.params.variables ?? [];
+    const column = schema.columns[schema.columns.length - 1];
+    if (column.worldVarying) {
+      if (!schema.world || !input.worldColumns) throw new Error('A world-varying calculation requires world values.');
+      const { table, evaluate } = tableWork(cache, node, [input.table], () => {
+        const table = { ...input.table, columns: schema.columns };
+        return { table, evaluate: prepareWorldCalculation(table, column, { id: table.id, keys: schema.rows }) };
+      });
+      preserveTableWarnings(input.table, table);
+      preserveWorldCalculationWarnings(input.table, table);
+      const worldColumns = new Map(input.worldColumns);
+      worldColumns.set(command.id, evaluate(worldColumns, schema.world, allocate));
+      return { kind: 'table', table, worldColumns };
+    }
+    const table = tableWork(cache, node, [input.table], () => applyTableCommand(input.table, command, { variables }));
+    preserveWorldCalculationWarnings(input.table, table);
     return retainWorldColumns(input, table, allocateRowIndices);
   },
 });

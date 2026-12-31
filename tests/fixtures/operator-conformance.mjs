@@ -916,7 +916,7 @@ const calculateColumnFixture = (() => {
         ...calculationNodes().slice(0, 2),
         { id: 'out', operator: 'table.calculate-column', inputs: ['generated'], params: { variables: calculationVariables,
           command: { kind: 'calculate-column', id: 'out', label: 'Bad', formula: { version: 1,
-            expression: { kind: 'binary', operation: 'add', left: { kind: 'column', column: 'draw' }, right: { kind: 'fixed', type: 'ratio', value: 1 } } } } } },
+            expression: { kind: 'binary', operation: 'add', left: { kind: 'column', column: 'draw' }, right: { kind: 'fixed', type: 'money', currency: 'USD', value: 1 } } } } } },
       ], sources: new Map([['base', tableValue(calculationTable())]]) }) },
       { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
         formula: { version: 1, expression: { kind: 'range', selector: { kind: 'column', column: 'qty' },

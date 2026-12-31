@@ -18,4 +18,5 @@ Work through the prompts in order. Run `yarn typecheck` and the affected suites 
 ## Stage status
 
 - **Prompt 01 — Implemented and independently reviewed.** The regular table shows a deterministic draw after Generator Apply. The committed Inspector can redraw a generator, and the checked table lineage carries those values through joins and concats. [Prompt 01 review and verification](01-progress.md)
-- **Prompts 02–04 — Pending.**
+- **Prompt 02 — Implemented and independently reviewed.** Calculated columns use the selected revision’s active draw in the Inspector and the requested worlds in simulation and replay. The review verified nullable projections, ordinary edits, and the existing invariant preview path. Fixture A retained its peak backing reduction and the 100× elapsed gate remains open. [Prompt 02 review and evidence](02-progress.md)
+- **Prompts 03–04 — Pending.**
