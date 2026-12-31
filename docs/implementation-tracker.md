@@ -2,6 +2,16 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_03 · Prompt 03
+
+**Status** — Implemented and independently reviewed. The Fixture A peak charged-backing gate remains met. The 100× elapsed gate remains open.
+
+**Source** — [Build the collapsible formula canvas](impl/261231_03-draw_and_formula_improvements/03-formula-canvas.md).
+
+- The Calculated column Inspector combines compact formula notation, direct typing, guided slot editing and full or selected-part clipboard actions. Existing Apply, Cancel, revision selection, preview and world-varying calculation behavior are covered by affected checks.
+- Review fixed nested clipboard targeting, non-destructive reference shortcuts, invalid local Apply and stale reactive updates after replacing an expression. The tests exercise real keyboard and clipboard interactions, exact table values and draft recovery. Typecheck, production build, 46 affected Node tests and 31 distinct affected Chromium tests passed. The production review found no test-only code.
+- Fixture A used 9,042 B of peak charged backing, a 147.0× reduction against the cumulative baseline. The warm-handler median was 14.50 ms versus 14.61 ms at the Prompt 03 baseline and 13.51 ms at the cumulative baseline. Browser process footprint for Fixture A remains unmeasured. [Prompt 03 review, verification and benchmarks](impl/261231_03-draw_and_formula_improvements/03-progress.md)
+
 ## v0.5 · Set 261231_03 · Prompt 02
 
 **Status** — Implemented and independently reviewed. The Fixture A peak backing gate passed. The 100× elapsed gate remains open.

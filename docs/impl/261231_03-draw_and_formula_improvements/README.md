@@ -2,7 +2,7 @@
 
 Show one active draw in the regular table during authoring. Generate it when the user applies a generator definition and allow the user to redraw that generator from its Inspector. Keep the multi-world simulation and captured-run paths available for simulation and replay.
 
-Replace the separate formula text field and guided controls with a collapsible canvas in the Calculated column Inspector. Support generated columns, whole-formula and partial copy and paste, and value tags for the selected expression on one chosen row.
+Bring compact formula display, direct text entry and guided controls together in a collapsible canvas in the Calculated column Inspector. Support generated columns, whole-formula and partial copy and paste, and value tags for the selected expression on one chosen row.
 
 Start from the existing [operator lifecycle](../OPERATOR-LIFECYCLE-261227.md), [formula contract](../261230_12/formula-contract.md), [Generate column authoring](../261227_0E-draw_node_improvement/02-generate-column.md), and [formula-aware table preview](../261230_16-memory_perf/03-formula-aware-preview.md). The prompts below extend those contracts for world-varying formula inputs and the new authoring surfaces.
 
@@ -19,4 +19,5 @@ Work through the prompts in order. Run `yarn typecheck` and the affected suites 
 
 - **Prompt 01 — Implemented and independently reviewed.** The regular table shows a deterministic draw after Generator Apply. The committed Inspector can redraw a generator, and the checked table lineage carries those values through joins and concats. [Prompt 01 review and verification](01-progress.md)
 - **Prompt 02 — Implemented and independently reviewed.** Calculated columns use the selected revision’s active draw in the Inspector and the requested worlds in simulation and replay. The review verified nullable projections, ordinary edits, and the existing invariant preview path. Fixture A retained its peak backing reduction and the 100× elapsed gate remains open. [Prompt 02 review and evidence](02-progress.md)
-- **Prompts 03–04 — Pending.**
+- **Prompt 03 — Implemented and independently reviewed.** The Calculated column Inspector now uses one collapsible formula canvas with tokenized compact display, independent slot Apply/folding, keyboard editing, and full/selected-part copy and paste with checked validation. Fixture A retained its peak backing reduction and the 100× elapsed gate remains open. [Prompt 03 progress and evidence](03-progress.md)
+- **Prompt 04 — Pending.**

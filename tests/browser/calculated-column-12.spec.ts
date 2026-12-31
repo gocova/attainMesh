@@ -83,7 +83,7 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
 
   await leftSlot.getByRole('button', { name: /collapse expression/i }).click();
   await expect(leftSlot.locator(':scope > .formula-operation')).toHaveCount(0);
-  await expect(leftSlot.locator('.formula-summary')).toContainText('{global_ratio} / 3');
+  await expect(leftSlot.getByRole('button', { name: 'Expand expression in Left', exact: true })).toContainText('{global_ratio} / 3');
   await leftSlot.getByRole('button', { name: /expand expression/i }).click();
 
   await nestedSlots.nth(1).getByRole('button', { name: /edit as text/i }).click();

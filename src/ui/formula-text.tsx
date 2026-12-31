@@ -138,7 +138,7 @@ export default function FormulaTextField(props: FormulaTextFieldProps) {
         document.getElementById(`${listId}-${index}`)?.scrollIntoView({ block: 'nearest' });
         return;
       }
-      if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) { event.preventDefault(); choose(active()); return; }
+      if (event.key === 'Enter') { event.preventDefault(); choose(active()); return; }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setSuggestions([]); return; }
     }
     props.onKeyDown?.(event);

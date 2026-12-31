@@ -267,7 +267,7 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .formula-operation > label, .formula-conditional > label { display: grid; gap: 3px; }
 .formula-slot { display: grid; gap: 6px; min-width: 0; padding: 6px; border: 1px solid #e2ecee; border-radius: 6px; background: #fbfdfd; }
 .formula-slot-deep { padding-inline: 0; border-inline: 0; }
-.formula-slot-deep > :is(.formula-operation, .formula-conditional, .formula-range) { padding-left: 0; border-left: 0; }
+.formula-slot-deep > :is(.formula-operation, .formula-conditional, .formula-range) { padding-left: 2px; border-left: 0; }
 .formula-slot-header { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; min-width: 0; }
 .formula-slot-header > label { display: grid; gap: 2px; flex: 1 1 110px; min-width: 0; font-size: 12px; font-weight: 650; }
 .formula-slot label { display: grid; gap: 3px; min-width: 0; font-size: 12px; }
@@ -275,7 +275,6 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .formula-expand, .formula-text-toggle, .formula-add-operation, .range-remove { padding: 3px 7px; font-size: 12px; }
 .formula-add-operation { justify-self: start; }
 .formula-slot-text { display: grid; gap: 4px; min-width: 0; }
-.formula-collapsed { margin: 0; padding: 4px 6px; background: #eff7f7; border-radius: 4px; overflow-wrap: anywhere; }
 .formula-inline-error { margin: 0; color: #8b2b35; font-size: 12px; overflow-wrap: anywhere; }
 .formula-preview { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
 .formula-preview h3 { margin: 0; }
@@ -305,3 +304,26 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 
 .project-variable-sheet > .spreadsheet-grid { height: clamp(180px, 40vh, 420px); }
 .project-variable-sheet form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-top: 12px; }
+
+/* Collapsible formula canvas */
+.formula-canvas { display: grid; gap: 8px; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #f7fbfb; }
+.formula-canvas-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
+.formula-canvas-toolbar button { padding: 3px 7px; font-size: 12px; }
+.formula-canvas-display { min-width: 0; padding: 6px 8px; background: white; border: 1px solid #e2ecee; border-radius: 5px; overflow-x: auto; }
+.formula-display { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.formula-token-column { color: #0b6b6f; background: #e1f4f1; border-radius: 3px; }
+.formula-token-global { color: #7a4b00; background: #fff1cf; border-radius: 3px; }
+.formula-token-literal { color: #8b2b35; }
+.formula-token-operation { color: #5b3b8c; font-weight: 650; }
+.formula-token-group { color: #294555; font-weight: 650; }
+.formula-canvas-message { margin: 0; font-size: 12px; color: #294555; }
+.formula-canvas-error { margin: 0; font-size: 12px; color: #8b2b35; background: #fde9e9; border-left: 3px solid #bd5960; padding: 5px 7px; overflow-wrap: anywhere; }
+.formula-canvas .formula-text-field textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.formula-slot:focus, .formula-slot:focus-visible { outline: 2px solid #46a4c3; outline-offset: 1px; }
+.formula-compact { display: block; width: 100%; text-align: left; padding: 4px 6px; background: #eff7f7; border: 1px solid #d5e6e8; border-radius: 4px; cursor: pointer; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.formula-compact:hover, .formula-compact:focus-visible { border-color: #46a4c3; background: #e7f5f5; outline: 2px solid #46a4c3; outline-offset: 1px; }
+.formula-group-delimiter { font: 650 12px ui-monospace, monospace; color: #294555; }
+.formula-slot-actions { display: flex; justify-content: flex-end; }
+.formula-slot-apply { padding: 3px 7px; font-size: 12px; }
+.formula-slot-header, .formula-slot > label, .formula-slot-text { min-width: 0; }
+.formula-slot-header :is(select, button), .formula-canvas-toolbar button { min-width: 0; }
