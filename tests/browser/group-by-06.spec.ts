@@ -98,8 +98,13 @@ test('integrated source, filter, calculation and grouping share revisions', asyn
   await grid.getByRole('button', { name: 'Actions Amount' }).click(); await page.getByRole('button', { name: 'Move left' }).click();
   await grid.getByRole('button', { name: 'Filter Amount' }).click();
   const filter = page.getByRole('complementary', { name: 'Inspector' }).getByRole('region', { name: 'Filter settings' }); await filter.getByLabel('Comparison').selectOption('not-null'); await filter.getByRole('button', { name: 'Apply filter' }).click();
-  await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column' }).click();
-  const calc = page.getByRole('group', { name: 'Calculated column' }); await calc.getByLabel('New column name').fill('Weighted'); await calc.getByLabel('Left input').selectOption({ label: 'Amount' }); await calc.getByLabel('Right input').selectOption({ label: 'Factor' }); await calc.getByLabel('Operation').selectOption('multiply'); await calc.getByRole('button', { name: 'Add column' }).click();
+  await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
+  const calc = page.getByRole('form', { name: 'Calculated column settings' });
+  await calc.getByLabel('Column name').fill('Weighted');
+  await calc.getByLabel('Left column').selectOption({ label: 'Amount' });
+  await calc.getByLabel('Operation').selectOption('multiply');
+  await calc.getByLabel('Right column').selectOption({ label: 'Factor' });
+  await calc.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.getByRole('button', { name: 'Add group by', exact: true }).click();
   const form = page.getByRole('region', { name: 'Group by settings' }); await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check(); await aggregate(page, 2, 'Weighted sum', 'sum', 'Weighted'); await aggregate(page, 3, 'Amount mean', 'average', 'Amount');
   await expect(form.getByRole('status', { name: 'Inspector grouping preview' })).toContainText('["a|b", "c", 3, 11, 5.666666666666667] ["a", "b|c", 1, 10, 20] ["", "x", 1, 0, 0]');

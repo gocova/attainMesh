@@ -250,6 +250,48 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .filter-inspector dd { color: #526776; overflow-wrap: anywhere; }
 .filter-inspector form { display: grid; gap: 10px; }
 
+.calculated-column-inspector { gap: 10px; }
+.calculated-column-inspector h3 { margin-top: 0; }
+.calculated-column-inspector > label { display: grid; gap: 3px; }
+.calculated-column-inspector :is(input:not([type=checkbox]), select, textarea) { min-width: 0; width: 100%; font: inherit; padding: 6px; color: inherit; background: white; border: 1px solid #cbd8dd; border-radius: 5px; }
+.calculated-column-inspector :is(input, select, textarea):focus-visible { outline: 3px solid #46a4c3; }
+.calculated-column-inspector textarea { resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere; }
+.calculated-column-inspector [role="alert"] { color: #8b2b35; background: #fde9e9; border-left: 3px solid #bd5960; padding: 6px 8px; margin: 0; overflow-wrap: anywhere; }
+.formula-text-field { display: grid; gap: 4px; min-width: 0; }
+.formula-suggestions { display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 5px; background: white; max-height: 170px; overflow: auto; padding: 4px; box-shadow: 0 4px 12px #1a4a5322; }
+.formula-suggestion { display: flex; justify-content: space-between; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+.formula-suggestion span { color: #6e828c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formula-suggestion.active { background: #d7f0e9; }
+.formula-guides { display: grid; gap: 10px; min-width: 0; }
+.formula-operation, .formula-conditional, .formula-range { display: grid; gap: 8px; min-width: 0; padding-left: 10px; border-left: 3px solid var(--line); }
+.formula-operation > label, .formula-conditional > label { display: grid; gap: 3px; }
+.formula-slot { display: grid; gap: 6px; min-width: 0; padding: 6px; border: 1px solid #e2ecee; border-radius: 6px; background: #fbfdfd; }
+.formula-slot-deep { padding-inline: 0; border-inline: 0; }
+.formula-slot-deep > :is(.formula-operation, .formula-conditional, .formula-range) { padding-left: 0; border-left: 0; }
+.formula-slot-header { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; min-width: 0; }
+.formula-slot-header > label { display: grid; gap: 2px; flex: 1 1 110px; min-width: 0; font-size: 12px; font-weight: 650; }
+.formula-slot label { display: grid; gap: 3px; min-width: 0; font-size: 12px; }
+.formula-summary { flex: 1 1 100%; min-width: 0; padding: 4px 6px; border-radius: 4px; background: #eff7f7; color: #294555; font-size: 12px; overflow-wrap: anywhere; }
+.formula-expand, .formula-text-toggle, .formula-add-operation, .range-remove { padding: 3px 7px; font-size: 12px; }
+.formula-add-operation { justify-self: start; }
+.formula-slot-text { display: grid; gap: 4px; min-width: 0; }
+.formula-collapsed { margin: 0; padding: 4px 6px; background: #eff7f7; border-radius: 4px; overflow-wrap: anywhere; }
+.formula-inline-error { margin: 0; color: #8b2b35; font-size: 12px; overflow-wrap: anywhere; }
+.formula-preview { display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.formula-preview h3 { margin: 0; }
+.formula-preview p { margin: 0; }
+.formula-preview-values { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.formula-preview-warnings { color: #785020; background: #fff5db; border-left: 3px solid #c68b31; padding: 5px 7px; font-size: 12px; }
+.formula-preview-error { color: #6e828c; font-size: 12px; }
+.range-rows { display: grid; gap: 8px; }
+.range-row-headings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; color: #6e828c; font-size: 11px; font-weight: 650; }
+.range-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 7px; border: 1px solid #e2ecee; border-radius: 6px; }
+.range-cutoff { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.range-row > :is(.formula-inline-error, .range-interval, .range-remove) { grid-column: 1 / -1; }
+.range-interval { margin: 0; color: #526776; font-size: 12px; }
+.range-remove { justify-self: end; }
+.calculated-column-inspector .prompt-actions { justify-content: flex-end; }
+
 .results { display: none; }
 
 .home-link { color: var(--teal); }

@@ -15,6 +15,7 @@ import { OperatorIcon } from './operator-icons.tsx';
 import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import { operatorDetails } from './operator-catalog.ts';
+import CalculatedColumnInspector, { type CalculateColumnSettings } from './calculated-column-inspector.tsx';
 
 type RowCommand = (Omit<Extract<TableCommand, { kind: 'add-row' }>, 'rowId'> | { kind: 'remove-row' }) & { rowId: string };
 
@@ -118,6 +119,7 @@ export default function Inspector(props: {
   editingCells: boolean;
   pendingCellBatch: boolean;
   tableOperator?: Omit<ComponentProps<typeof TableCommandEditor>, 'cancel'> & { key: string; inputLabel: string; cancel?: () => void };
+  calculation?: CalculateColumnSettings;
   tableTransform?: TableTransformSettings;
   generate?: GenerateSettings;
   tableInputPicker?: { title: string; selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
@@ -157,13 +159,13 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={() => props.replayWorld()}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>;
-  const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.tableInputPicker;
+  const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.calculation || props.tableInputPicker;
   return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
     <Show when={!props.tableTransform}>
     <div class="panel-title"><strong>Inspector</strong></div>
     {worldReplay()}
     <Show when={props.generate?.key} keyed>{_key => <GenerateColumnInspector settings={props.generate!} />}</Show>
-    <Show when={!props.tableOperator && !props.group && props.tableInputPicker}>{picker =>
+    <Show when={!props.tableOperator && !props.group && !props.calculation && props.tableInputPicker}>{picker =>
       <section class="group-inspector" aria-label="Table operator settings">
         <OperatorInspectorHeader title={picker().title} cancel={picker().cancel} disabled />
         {inputPicker()}
@@ -181,6 +183,10 @@ export default function Inspector(props: {
         <p>{batch().count} cell {batch().count === 1 ? 'edit' : 'edits'}</p>
         <button disabled={props.editingCells} onClick={() => batch().open()}>Edit batch</button>
       </section>
+    }</Show>
+    <Show when={!props.editingCells && props.calculation && JSON.stringify([props.calculation.key, reset()])} keyed>{_key =>
+      <CalculatedColumnInspector settings={props.calculation!} cancel={props.calculation?.cancel ?? discard}
+        inputPicker={props.tableInputPicker ? inputPicker() : undefined} />
     }</Show>
     <Show when={!props.editingCells && props.tableOperator && JSON.stringify([props.tableOperator.key, reset()])} keyed>{_key =>
       <Show when={filterCommand()} fallback={
@@ -201,7 +207,7 @@ export default function Inspector(props: {
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? discard : props.cancelGroup}
       inputPicker={props.tableInputPicker ? inputPicker() : undefined} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
-      <Show when={props.node} fallback={<Show when={!props.generate && !props.group && !props.operator && !props.tableOperator && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
+      <Show when={props.node} fallback={<Show when={!props.generate && !props.group && !props.operator && !props.tableOperator && !props.calculation && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
         <p class="eyebrow">NODE</p><h2 class="operator-label"><OperatorIcon operation={node().operation} />{node().label}</h2><p class="muted">{node().operation}</p>
         <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
       </>}</Show>

@@ -7,7 +7,7 @@ export const tableCommandDrafts = {
   'table.select': { kind: 'select', columns: [] },
   'table.filter': { kind: 'filter', column: '', operator: 'eq' as const, value: '' },
   'table.add-column': { kind: 'add-column', id: '', label: '', type: 'text' },
-  'table.calculate-column': { kind: 'calculate-column', id: '', label: '', left: '', right: '', operation: 'add' },
+  'table.calculate-column': { kind: 'calculate-column', id: '', label: '', formula: { version: 1, expression: { kind: 'fixed', type: 'ratio', value: 0 } } },
   'table.rename-column': { kind: 'rename-column', id: '', label: '' },
   'table.remove-column': { kind: 'remove-column', id: '' },
   'table.change-type': { kind: 'change-type', id: '', type: 'text' },
@@ -25,6 +25,7 @@ const labels: Record<string, string> = {
   'group.sum': 'Grouped sum', 'group.sum.table': 'Grouped sum from table',
   'allocate.table': 'Allocate from table', 'table.lookup': 'Table lookup',
   'table.group-by': 'Group by', 'table.edit-cells': 'Edit cells', 'table.range': 'Edit range', 'table.view': 'Table view',
+  'table.calculate-column': 'Calculated column',
   'table.resize': 'Resize Table', 'table.join': 'Join Tables',
 };
 

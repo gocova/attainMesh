@@ -37,6 +37,8 @@ type Props = {
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   openGenerateColumn: () => void;
+  openCalculatedColumn: () => void;
+  openCalculation: (revision: string) => void;
   selectRevision: (table: TableId, revision: string) => void;
   editTable: (table: TableId, action: TableCommand, revisedOutput?: TableRevision) => InputTable;
   openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void;
@@ -45,7 +47,6 @@ type Props = {
 };
 
 export default function TableWorkspace(props: Props) {
-  let editCalculation: (() => void) | undefined;
   let editGroup: (() => void) | undefined;
   let tableSelector: HTMLSelectElement | undefined;
   let previewTrigger: HTMLButtonElement | undefined;
@@ -278,11 +279,8 @@ export default function TableWorkspace(props: Props) {
           <Show when={nodeVisible()}><button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button></Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
-          <Show when={!selectedProgram() && !props.batch.current && (() => {
-            const command = selectedTableNode()?.command;
-            return command?.kind === 'calculate-column' && command.operation !== undefined;
-          })()}>
-            <button onClick={() => openTableEditor(() => editCalculation?.())}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
+          <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'calculate-column'}>
+            <button onClick={() => { const revision = selectedRevision(); if (revision) props.openCalculation(revision); }}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
           </Show>
           <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'group-by'}>
             <button onClick={() => openTableEditor(() => editGroup?.())}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
@@ -384,7 +382,7 @@ export default function TableWorkspace(props: Props) {
             <p class="unavailable-output" role="status">No materialized table output is available for this program node. Select a table node to edit its output.</p>
           </Show>
           <Show when={tableVisible() && props.preview.open && !selectedProgram() && !props.batch.current && materialized()} fallback={
-          <TableEditor openGenerateColumn={props.openGenerateColumn} batch={props.batch} registerEditGroup={open => { editGroup = open; }} registerEditCalculation={open => { editCalculation = open; }}
+          <TableEditor openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} batch={props.batch} registerEditGroup={open => { editGroup = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />
           }>{revision => <TableWorldPreview draft={props.draft!} revision={revision()} settings={props.preview} returnToTable={() => {

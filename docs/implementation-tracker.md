@@ -2,9 +2,22 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_12 · Prompt 03
+
+**Status** — Implemented and independently verified. The isolated preview exceeded 100× on the benchmark fixture. The end-to-end speed and peak-memory targets remain open.
+
+**Source** — [Build the Calculated column Inspector](impl/261230_12/03-inspector.md).
+
+- Unified catalog, grid, and revision handoffs in one Inspector with guided Expression, If / else, and Range switch layouts, formula and slot text, stable-ID binding, and a five-row preview. Apply uses the observed revision and existing workspace branching behavior.
+- Review added guided nested conditionals and ranges, preserved invalid slot drafts across mode changes, blocked Apply for invalid guided fields, and kept authored literal types intact. The production review found no test-only code.
+- Typecheck, the production build, 79 affected Node tests and 37 affected Chrome tests passed. Coverage checks saved values beyond the preview, rejected Apply recovery, historical grid edit handoff, current global refresh, and captured replay.
+- On 100,000 rows, isolated preview latency fell from 13.82 ms to 0.058 ms (238×) and peak Node RSS from 228.22 MiB to 118.86 MiB (1.92×). Both paths returned the same five values.
+
+**Evidence** — [Prompt 03 review and performance measurements](impl/261230_12/03-progress.md).
+
 ## v0.5 · Set 261230_12 · Prompt 02
 
-**Status** — Implemented and independently verified. The 100× end-to-end speed and peak-memory targets remain open. Prompt 03 is pending.
+**Status** — Implemented and independently verified. The 100× end-to-end speed and peak-memory targets remain open. Prompt 03 is implemented in [Prompt 03 progress](impl/261230_12/03-progress.md).
 
 **Source** — [Integrate Calculated column with revisions and replay](impl/261230_12/02-operator-and-replay.md).
 
