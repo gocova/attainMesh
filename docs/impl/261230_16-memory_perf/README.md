@@ -13,7 +13,7 @@ Implement these prompts in order. Each stage can ship independently after correc
 
 Build the allocator as a browser-worker layer over JavaScript `ArrayBuffer` storage. Chrome provides the backing memory. The worker manages aligned offsets, typed-array views, reuse, and budget accounting. Use jemalloc's size-class allocation and Velox's capacity accounting as design references.
 
-Start with the [capacity pool](02-capacity-reuse.md) for runtime requests. Then compare it with a [hybrid JavaScript arena](04-planned-arena.md) that assigns slots to predictable tile intermediates and uses the pool for requests resolved at runtime. Keep escaping results and transferable replies on independently owned backing stores. Evaluate buddy allocation and WebAssembly linear memory as separate experiments tied to a measured bottleneck.
+Start with the [capacity pool](02-capacity-reuse.md). In [Prompt 04](04-planned-arena.md), compare a jemalloc-inspired size-class slab allocator with a planned JavaScript arena and a hybrid that uses planned slots for predictable intermediates. Apply Velox-inspired reservation and budget accounting to all variants. Keep escaping results and transferable replies on independently owned backing stores. The [allocator benchmark protocol](04-allocator-benchmark.md) defines the comparison, including optional WebAssembly linear memory and Fibonacci buddy experiments.
 
 ## Findings that motivate the work
 
