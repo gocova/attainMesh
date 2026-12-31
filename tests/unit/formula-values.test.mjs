@@ -111,19 +111,26 @@ test('preview display follows plain table/formula conventions', () => {
 
 test('preview row resolution keeps stable row identity across reorder and falls back when removed', () => {
   const rows = [{ key: 'a' }, { key: 'b' }, { key: 'c' }];
-  assert.equal(resolvePreviewRow(rows, 'b'), rows[1]);
+  assert.deepEqual(resolvePreviewRow(rows, 'b'), { row: rows[1], index: 1 });
+  assert.deepEqual(resolvePreviewRow(rows, 'b', 1), { row: rows[1], index: 1 });
   const reordered = [rows[2], rows[0], rows[1]];
-  assert.equal(resolvePreviewRow(reordered, 'b'), reordered[2]);
-  assert.equal(resolvePreviewRow([rows[0], rows[2]], 'b'), rows[0]);
-  assert.equal(resolvePreviewRow([], 'b'), undefined);
-  assert.equal(resolvePreviewRow(rows, undefined), rows[0]);
+  assert.deepEqual(resolvePreviewRow(reordered, 'b', 1), { row: rows[1], index: 2 });
+  assert.deepEqual(resolvePreviewRow([rows[0], rows[2]], 'b', 1), { row: rows[0], index: 0 });
+  assert.equal(resolvePreviewRow([], 'b', 1), undefined);
+  assert.deepEqual(resolvePreviewRow(rows, undefined), { row: rows[0], index: 0 });
+});
+
+test('preview picker position avoids reading unrelated rows', () => {
+  const selected = { key: 'selected' };
+  const rows = [{ get key() { assert.fail('A position match should avoid scanning'); } }, selected];
+  assert.deepEqual(resolvePreviewRow(rows, 'selected', 1), { row: selected, index: 1 });
 });
 
 test('preview evaluation stays scoped to one selected row as the input grows', () => {
   const rows = Array.from({ length: 10000 }, (_, index) => ({
     key: `r${index}`, cells: { quota: 2, draw: 0.5, denom: 1, other: 1 },
   }));
-  const selected = resolvePreviewRow(rows, 'r9999');
+  const { row: selected } = resolvePreviewRow(rows, 'r9999');
   assert.equal(selected.key, 'r9999');
   const drawReads = [];
   const result = evaluateFormulaForRow({

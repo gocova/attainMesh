@@ -1,9 +1,8 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const form = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
-const guide = (formLocator: Locator) => formLocator.getByRole('group', { name: 'Formula guide', exact: true });
 const canvas = (page: Page) => page.getByRole('region', { name: 'Formula canvas' });
 const compact = (page: Page) => canvas(page).getByLabel('Compact formula');
 const formulaText = (page: Page) => form(page).getByRole('textbox', { name: 'Formula', exact: true });
@@ -67,6 +66,9 @@ async function drawValues(page: Page, column: number, rows: number) {
     (await cell(grid(page), column, row).textContent())?.trim() ?? ''));
 }
 
+const token = (page: Page, text: string, role: string) =>
+  canvas(page).getByRole('button', { name: `${text} · ${role}`, exact: true });
+
 test('builds a nested generated-column multiplication, folds operands independently, and reopens the canvas', async ({ page }) => {
   await importRoster(page);
   await addVariable(page, 'share', 'percentage', '0.5');
@@ -75,75 +77,52 @@ test('builds a nested generated-column multiplication, folds operands independen
   const draws = await drawValues(page, 6, 3);
   expect(draws.every(value => /^\d/.test(value))).toBe(true);
 
-  const settings = await openCalculated(page, 'Nested');
-  const rootOperation = guide(settings).locator(':scope > .formula-operation');
-  await rootOperation.locator(':scope > label > select').selectOption('multiply');
-  const rootSlots = rootOperation.locator(':scope > .formula-slot');
-  await rootSlots.nth(0).getByLabel('Left column', { exact: true }).selectOption({ label: 'Draw' });
-  await rootSlots.nth(1).getByLabel('Right column', { exact: true }).selectOption({ label: 'Quota' });
+  await openCalculated(page, 'Nested');
+  await token(page, '+', 'Operation').click();
+  await form(page).getByLabel('Operation', { exact: true }).selectOption('multiply');
+  await token(page, '[Quota]', 'Left operand').click();
+  await form(page).getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Draw' });
+  await token(page, '[Bonus]', 'Right operand').click();
+  await form(page).getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota' });
   await expect(formulaText(page)).toHaveValue('[Draw] * [Quota]');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');
 
   // Editing the operator in place keeps both operands and reports the resulting incompatibility.
-  await rootOperation.locator(':scope > label > select').selectOption('divide');
+  await token(page, '*', 'Operation').click();
+  await form(page).getByLabel('Operation', { exact: true }).selectOption('divide');
   await expect(formulaText(page)).toHaveValue('[Draw] / [Quota]');
   await expect(form(page).getByRole('alert', { name: 'Calculation error' })).toContainText('incompatible units or currencies');
-  await rootOperation.locator(':scope > label > select').selectOption('multiply');
+  await form(page).getByLabel('Operation', { exact: true }).selectOption('multiply');
   await expect(formulaText(page)).toHaveValue('[Draw] * [Quota]');
 
-  // Wrap the right operand and choose the project value through the nested picker.
-  await rootSlots.nth(1).getByRole('button', { name: /add operation/i }).click();
-  const rightSlot = rootOperation.locator(':scope > .formula-slot').nth(1);
-  const nested = rightSlot.locator(':scope > .formula-operation');
-  const nestedSlots = nested.locator(':scope > .formula-slot');
-  await nestedSlots.nth(1).getByRole('combobox', { name: 'Right', exact: true }).selectOption('global');
-  await nestedSlots.nth(1).getByLabel('Right global').selectOption({ label: 'share' });
+  // Wrap the right operand from its focused editor and type the nested expression.
+  await token(page, '[Quota]', 'Right operand').click();
+  await form(page).getByLabel('Wrap Right operand in operation', { exact: true }).selectOption('multiply');
+  await expect(formulaText(page)).toHaveValue('[Draw] * ([Quota] * 1)');
+  const rightEditor = form(page).getByRole('textbox', { name: 'Right operand expression', exact: true });
+  await expect(rightEditor).toBeVisible();
+  await rightEditor.fill('[Quota] * {share}');
   await expect(formulaText(page)).toHaveValue('[Draw] * ([Quota] * {share})');
   await expect(compact(page)).toHaveText('[Draw] * ([Quota] * {share})');
-  await expect(settings.getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
+  await expect(form(page).getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
 
-  // A local Apply folds only the left operand, keeps focus there, and leaves the right operand open.
-  const leftSlot = rootOperation.locator(':scope > .formula-slot').nth(0);
-  await leftSlot.getByRole('button', { name: 'Apply Left', exact: true }).click();
-  await expect(leftSlot.getByRole('button', { name: 'Expand expression in Left', exact: true })).toBeVisible();
-  await expect(leftSlot.getByText('[Draw]', { exact: true })).toBeVisible();
-  await expect(leftSlot).toBeFocused();
-  await expect(rightSlot.locator(':scope > .formula-operation')).toHaveCount(1);
-
-  // Folding the right side does not change the left side; reopening one part leaves the other compact.
-  await rightSlot.getByRole('button', { name: 'Collapse expression in Right', exact: true }).click();
-  await expect(rightSlot.getByRole('button', { name: 'Expand expression in Right', exact: true })).toBeVisible();
-  await leftSlot.getByRole('button', { name: 'Expand expression in Left', exact: true }).click();
-  await expect(leftSlot.getByLabel('Left column', { exact: true })).toBeVisible();
-  await expect(rightSlot.getByRole('button', { name: 'Expand expression in Right', exact: true })).toBeVisible();
-  await leftSlot.press('[');
-  const columnPicker = leftSlot.getByRole('listbox', { name: 'Column suggestions' });
-  await expect(columnPicker).toContainText('Draw');
-  await expect(columnPicker).not.toContainText('Quota');
-  await page.keyboard.press('Escape');
-  await expect(columnPicker).toHaveCount(0);
-  await expect(leftSlot.getByRole('textbox', { name: 'Left text' })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(leftSlot).toBeFocused();
-  await expect(formulaText(page)).toHaveValue('[Draw] * ([Quota] * {share})');
-
-  await rightSlot.getByRole('button', { name: 'Expand expression in Right', exact: true }).click();
-  const globalSlot = nestedSlots.nth(1);
-  await globalSlot.press('{');
-  await expect(globalSlot.getByRole('listbox', { name: 'Global suggestions' })).toContainText('share');
-  await page.keyboard.press('Enter');
-  await expect(globalSlot.getByRole('textbox', { name: 'Right text' })).toHaveValue('{share}');
-  await page.keyboard.press('Enter');
-  await expect(globalSlot).toBeFocused();
-  // Enter on a focused slot applies/folds it.
-  await leftSlot.focus();
-  await page.keyboard.press('Enter');
-  await expect(leftSlot.getByRole('button', { name: 'Expand expression in Left', exact: true })).toBeVisible();
-  await expect(settings.getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
+  // Each chevron reveals exactly one level; opening one part leaves the sibling untouched.
+  await expect(canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true })).toBeVisible();
+  await expect(token(page, '([Quota] * {share})', 'Right operand')).toBeVisible();
+  await expect(token(page, '[Quota]', 'Left operand')).toHaveCount(0);
+  await canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true }).click();
+  await expect(token(page, '[Quota]', 'Left operand')).toBeVisible();
+  await expect(token(page, '{share}', 'Right operand')).toBeVisible();
+  await expect(token(page, '[Draw]', 'Left operand')).toBeVisible();
+  await canvas(page).getByRole('button', { name: 'Collapse Right operand expression', exact: true }).click();
+  await expect(canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true })).toBeVisible();
+  await expect(token(page, '[Quota]', 'Left operand')).toHaveCount(0);
+  await canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true }).click();
+  await expect(token(page, '[Quota]', 'Left operand')).toBeVisible();
 
   // Keyboard reference picker: Escape dismisses suggestions; Enter chooses the highlighted option.
   await formulaText(page).fill('[Dr');
-  const suggestions = settings.getByRole('listbox', { name: 'Column suggestions' });
+  const suggestions = form(page).getByRole('listbox', { name: 'Column suggestions' });
   await expect(suggestions).toContainText('Draw');
   await page.keyboard.press('Escape');
   await expect(suggestions).toHaveCount(0);
@@ -155,7 +134,7 @@ test('builds a nested generated-column multiplication, folds operands independen
   await formulaText(page).fill('[Draw] * ([Quota] * {share})');
   await expect(compact(page)).toHaveText('[Draw] * ([Quota] * {share})');
 
-  await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+  await form(page).getByRole('button', { name: 'Apply', exact: true }).click();
   for (let row = 0; row < 3; row++) {
     const quota = (row + 1) * 100;
     const expected = String(Number(draws[row]) * (quota * 0.5));
@@ -167,56 +146,55 @@ test('builds a nested generated-column multiplication, folds operands independen
   const reopened = form(page);
   await expect(reopened.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[Draw] * ([Quota] * {share})');
   await expect(compact(page)).toHaveText('[Draw] * ([Quota] * {share})');
+  await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
   await expect(canvas(page).getByRole('button', { name: 'Copy formula', exact: true })).toBeEnabled();
 
   await formulaText(page).fill('[Draw] * ([Quota] * ({share} + 0.1))');
-  const reopenedRight = guide(reopened).locator(':scope > .formula-operation > .formula-slot').nth(1);
-  await reopenedRight.getByRole('button', { name: 'Collapse expression in Right' }).first().click();
-  await reopenedRight.getByRole('button', { name: 'Expand expression in Right' }).click();
-  const immediate = reopenedRight.locator(':scope > .formula-operation');
-  await expect(immediate.getByLabel('Left column')).toBeVisible();
-  await expect(immediate.getByRole('button', { name: 'Expand expression in Right', exact: true })).toHaveText('{share} + 0.1');
-  await expect(immediate.locator(':scope > .formula-slot > .formula-operation')).toHaveCount(0);
+  await expect(canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true }).click();
+  await expect(token(page, '[Quota]', 'Left operand')).toBeVisible();
+  await expect(token(page, '({share} + 0.1)', 'Right operand')).toBeVisible();
+  await expect(canvas(page).getByRole('button', { name: '{share} · Left operand', exact: true })).toHaveCount(0);
+  await canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true }).click();
+  await expect(token(page, '{share}', 'Left operand')).toBeVisible();
 });
 
 test('copies and pastes the full formula or a selected part, validates paste, and keeps the draft recoverable', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await importRoster(page);
-  const settings = await openCalculated(page, 'Clipboard');
+  await openCalculated(page, 'Clipboard');
   const text = formulaText(page);
 
-  await text.fill('MONEY(5, "USD") + [Quota]');
-  await expect(compact(page)).toHaveText('MONEY(5, "USD") + [Quota]');
-  await expect(canvas(page).getByLabel('Compact formula')).toBeVisible();
+  await text.fill('[Quota] * 2');
+  await expect(compact(page)).toHaveText('[Quota] * 2');
+  await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
   await canvas(page).getByRole('button', { name: 'Copy formula', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Formula copied.' })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('MONEY(5, "USD") + [Quota]');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('[Quota] * 2');
 
-  const rootOperation = guide(settings).locator(':scope > .formula-operation');
-  const rootSlots = rootOperation.locator(':scope > .formula-slot');
-  await rootSlots.nth(1).focus();
+  await token(page, '2', 'Right operand').click();
   await canvas(page).getByRole('button', { name: 'Copy selected part', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Selected part copied.' })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('[Quota]');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('2');
 
-  await page.evaluate(() => navigator.clipboard.writeText('[Quota] * 2'));
+  await page.evaluate(() => navigator.clipboard.writeText('[Quota] * 3'));
   await canvas(page).getByRole('button', { name: 'Paste formula', exact: true }).click();
-  await expect(text).toHaveValue('[Quota] * 2');
-  await expect(compact(page)).toHaveText('[Quota] * 2');
+  await expect(text).toHaveValue('[Quota] * 3');
+  await expect(compact(page)).toHaveText('[Quota] * 3');
 
   // Platform copy and paste shortcuts operate on the focused canvas when a real editor is not focused.
   const shortcut = process.platform === 'darwin' ? 'Meta' : 'Control';
   await page.evaluate(() => navigator.clipboard.writeText('sentinel'));
   await canvas(page).focus();
   await page.keyboard.press(`${shortcut}+C`);
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('[Quota] * 2');
-  await page.evaluate(() => navigator.clipboard.writeText('[Quota] * 3'));
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('[Quota] * 3');
+  await page.evaluate(() => navigator.clipboard.writeText('[Quota] * 2'));
   await canvas(page).focus();
   await page.keyboard.press(`${shortcut}+V`);
-  await expect(text).toHaveValue('[Quota] * 3');
+  await expect(text).toHaveValue('[Quota] * 2');
   await text.fill('[Quota] * 2');
 
-  await rootSlots.nth(0).focus();
+  await token(page, '[Quota]', 'Left operand').click();
   await page.evaluate(() => navigator.clipboard.writeText('MONEY(2, "USD")'));
   await canvas(page).getByRole('button', { name: 'Paste into selected part', exact: true }).click();
   await expect(text).toHaveValue('MONEY(2, "USD") * 2');
@@ -224,7 +202,9 @@ test('copies and pastes the full formula or a selected part, validates paste, an
 
   // A nested leaf stays the clipboard target, even with another slot around it.
   await text.fill('[Quota] * (2 + 3)');
-  const nestedLeft = rootSlots.nth(1).locator(':scope > .formula-operation > .formula-slot').first();
+  await canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true }).click();
+  const nestedLeft = token(page, '2', 'Left operand');
+  await nestedLeft.click();
   await page.evaluate(() => navigator.clipboard.writeText('sentinel'));
   await nestedLeft.press(`${shortcut}+C`);
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('2');
@@ -241,23 +221,21 @@ test('copies and pastes the full formula or a selected part, validates paste, an
 
   // Incompatible paste into a selected slot also leaves the draft untouched.
   await formulaText(page).fill('[Quota] * 2');
-  const rightSlot = guide(settings).locator(':scope > .formula-operation > .formula-slot').nth(1);
-  await rightSlot.focus();
+  await token(page, '2', 'Right operand').click();
   await page.evaluate(() => navigator.clipboard.writeText('[Approved]'));
   await canvas(page).getByRole('button', { name: 'Paste into selected part', exact: true }).click();
   await expect(canvas(page).getByRole('alert')).toContainText(/numeric operands/i);
   await expect(text).toHaveValue('[Quota] * 2');
 
-  const rightValue = rightSlot.getByRole('textbox', { name: 'Right value' });
+  await token(page, '2', 'Right operand').click();
+  const rightValue = form(page).getByLabel('Right operand value', { exact: true });
   await rightValue.fill('-');
-  await rightSlot.getByRole('button', { name: 'Apply Right', exact: true }).click();
-  await expect(rightValue).toHaveValue('-');
-  await expect(rightValue).toBeFocused();
-  await expect(settings.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await expect(rightValue).toHaveAttribute('aria-invalid', 'true');
+  await expect(rightValue).toBeVisible();
+  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await rightValue.fill('2');
-  await rightValue.press('Enter');
-  await expect(rightSlot.getByRole('button', { name: 'Expand expression in Right', exact: true })).toBeVisible();
-  await settings.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+  await form(page).getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(cell(grid(page), 6, 0)).toHaveText('200');
   await grid(page).getByRole('button', { name: 'Actions Clipboard' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
@@ -274,7 +252,7 @@ test('supports nested If / else and reopens a Range switch with fixed and global
 
   let settings = await openCalculated(page, 'Conditional');
   await formulaText(page).fill('[Approved] ? IF([Score] >= 0.7, [Bonus], MONEY(0, "USD")) : MONEY(0, "USD")');
-  await expect(compact(page)).toHaveText('[Approved] ? ([Score] >= 0.7 ? [Bonus] : MONEY(0, "USD")) : MONEY(0, "USD")');
+  await expect(compact(page)).toHaveText('[Approved] ? (([Score] >= 0.7) ? [Bonus] : MONEY(0, "USD")) : MONEY(0, "USD")');
   await expect(settings.getByLabel('Mode')).toHaveValue('conditional');
   await settings.getByRole('button', { name: 'Apply', exact: true }).click();
   // Row 0: Approved=true, Score=0.5 -> 0. Row 1: Approved=false -> 0. Row 2: Approved=true, Score=0.9 -> Bonus 3.
@@ -291,10 +269,11 @@ test('supports nested If / else and reopens a Range switch with fixed and global
   await expect(cell(grid(page), 7, 1)).toHaveText('2');
   await expect(cell(grid(page), 7, 2)).toHaveText('3');
 
-  // Reopening retains stable structured content and independent folding.
+  // Reopening retains stable structured content.
   await grid(page).getByRole('button', { name: 'Actions Band' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
   await expect(canvas(page).getByLabel('Compact formula')).toHaveText('RANGE([Score], 0.2, 1, {limit}, 2, 3)');
+  await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
   await expect(canvas(page).getByRole('button', { name: 'Copy formula', exact: true })).toBeVisible();
 });
 
@@ -314,6 +293,7 @@ test('canonical copy and suggestions preserve escaped column labels', async ({ p
   await expect(settings.getByRole('listbox', { name: 'Column suggestions' })).toContainText('Price [USD]');
   await page.keyboard.press('Enter');
   await expect(formulaText(page)).toHaveValue('[Price \\[USD\\]]');
+  await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
   await canvas(page).getByRole('button', { name: 'Copy formula', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Formula copied.' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('[Price \\[USD\\]]');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
 
 const csv = [
@@ -56,54 +56,69 @@ async function openCalculated(page: Page, name: string) {
   return form;
 }
 
-const preview = (form: ReturnType<Page['getByRole']>) => form.getByRole('region', { name: 'Calculation preview' });
-const guide = (form: ReturnType<Page['getByRole']>) => form.getByRole('group', { name: 'Formula guide', exact: true });
+const preview = (form: Locator) => form.getByRole('region', { name: 'Calculation preview' });
+const guide = (form: Locator) => form.getByRole('group', { name: 'Formula guide', exact: true });
+const canvas = (page: Page) => page.getByRole('region', { name: 'Formula canvas' });
+const token = (scope: Locator, text: string, role: string) =>
+  scope.getByRole('button', { name: `${text} · ${role}`, exact: true });
 
 test('builds the nested quota expression with the guide, edits a slot text, and reopens it', async ({ page }) => {
   const grid = await setup(page);
   const form = await openCalculated(page, 'Adjusted quota');
+  const formula = form.getByRole('textbox', { name: 'Formula', exact: true });
+  const tree = guide(form);
 
-  const rootOperation = guide(form).locator(':scope > .formula-operation');
-  await rootOperation.locator(':scope > label > select').selectOption('multiply');
-  const rootSlots = rootOperation.locator(':scope > .formula-slot');
-  await rootSlots.nth(0).getByLabel('Left column', { exact: true }).selectOption({ label: 'score' });
-  await rootSlots.nth(1).getByLabel('Right column', { exact: true }).selectOption({ label: 'quota' });
-  const leftSlot = rootSlots.nth(0);
-  await leftSlot.getByRole('button', { name: /add operation/i }).click();
-  await expect(leftSlot.locator(':scope > .formula-operation .formula-slot').first().getByLabel('Left column')).toHaveValue(/.+/);
-  const nested = leftSlot.locator(':scope > .formula-operation');
-  const nestedSlots = nested.locator(':scope > .formula-slot');
-  await nested.locator(':scope > label > select').selectOption('divide');
-  await nestedSlots.nth(0).getByRole('combobox', { name: 'Left', exact: true }).selectOption('global');
-  await nestedSlots.nth(0).getByLabel('Left global').selectOption({ label: 'global_ratio' });
-  await nestedSlots.nth(1).getByLabel('Right value').fill('3');
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('{global_ratio} / 3 * [quota]');
+  await token(tree, '+', 'Operation').click();
+  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
+  await token(tree, '[quota]', 'Left operand').click();
+  await form.getByLabel('Left operand column', { exact: true }).selectOption({ label: 'score' });
+  await token(tree, '[bonus]', 'Right operand').click();
+  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'quota' });
+  await expect(formula).toHaveValue('[score] * [quota]');
+
+  // Wrap the left operand from its focused editor and type the nested expression.
+  await token(tree, '[score]', 'Left operand').click();
+  await form.getByLabel('Wrap Left operand in operation', { exact: true }).selectOption('divide');
+  const leftEditor = form.getByRole('textbox', { name: 'Left operand expression', exact: true });
+  await expect(leftEditor).toBeVisible();
+  await leftEditor.fill('{global_ratio} / 3');
+  await expect(formula).toHaveValue('{global_ratio} / 3 * [quota]');
   await expect(preview(form)).toContainText('money (USD)');
   await expect(preview(form).getByRole('listitem')).toHaveText(['10', '20', /^(4|3\.999)/, 'null', /^(6|5\.999)/]);
 
-  await leftSlot.getByRole('button', { name: /collapse expression/i }).click();
-  await expect(leftSlot.locator(':scope > .formula-operation')).toHaveCount(0);
-  await expect(leftSlot.getByRole('button', { name: 'Expand expression in Left', exact: true })).toContainText('{global_ratio} / 3');
-  await leftSlot.getByRole('button', { name: /expand expression/i }).click();
+  // Folding keeps the compact composite row; expanding reveals only its immediate children.
+  await expect(tree.getByRole('button', { name: 'Open Left operand expression', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(token(tree, '({global_ratio} / 3)', 'Left operand')).toContainText('{global_ratio} / 3');
+  await expect(tree.getByRole('button', { name: '[quota] · Right operand', exact: true })).toBeVisible();
+  await expect(tree.getByRole('button', { name: '{global_ratio} · Left operand', exact: true })).toHaveCount(0);
+  await tree.getByRole('button', { name: 'Open Left operand expression', exact: true }).click();
+  await expect(token(tree, '{global_ratio}', 'Left operand')).toBeVisible();
+  await expect(tree.getByRole('button', { name: 'Collapse Left operand expression', exact: true })).toBeVisible();
+  await tree.getByRole('button', { name: 'Collapse Left operand expression', exact: true }).click();
+  await expect(tree.getByRole('button', { name: 'Open Left operand expression', exact: true })).toBeVisible();
 
-  await nestedSlots.nth(1).getByRole('button', { name: /edit as text/i }).click();
-  await nestedSlots.nth(1).getByLabel('Right text').fill('4 +');
+  // An invalid focused text edit stays visible and blocks Apply without losing the last valid tree.
+  await token(tree, '({global_ratio} / 3)', 'Left operand').click();
+  const invalidPart = form.getByRole('textbox', { name: 'Left operand expression', exact: true });
+  await invalidPart.fill('{global_ratio} /');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await form.getByLabel('Mode').selectOption('conditional');
+  await expect(formula).toHaveValue(/approved.*\?/);
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
   await form.getByLabel('Mode').selectOption('expression');
-  await expect(nestedSlots.nth(1).getByLabel('Right text')).toHaveValue('4 +');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
-  await nestedSlots.nth(1).getByLabel('Right text').press('Escape');
-  await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  await nestedSlots.nth(1).getByRole('button', { name: /edit as text/i }).click();
-  await nestedSlots.nth(1).getByLabel('Right text').fill('4');
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('{global_ratio} / 4 * [quota]');
+
+  // Reselecting the part restores the invalid local draft so it can be corrected.
+  await token(tree, '({global_ratio} / 3)', 'Left operand').click();
+  const recoveredPart = form.getByRole('textbox', { name: 'Left operand expression', exact: true });
+  await expect(recoveredPart).toHaveValue('{global_ratio} /');
+  await recoveredPart.fill('{global_ratio} / 4');
+  await expect(formula).toHaveValue('{global_ratio} / 4 * [quota]');
   await expect(preview(form).getByRole('listitem')).toHaveText(['7.5', '15', '3', 'null', '4.5']);
   await form.getByLabel('Mode').selectOption('conditional');
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue(/approved.*\?/);
+  await expect(formula).toHaveValue(/approved.*\?/);
   await form.getByLabel('Mode').selectOption('expression');
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('{global_ratio} / 4 * [quota]');
+  await expect(formula).toHaveValue('{global_ratio} / 4 * [quota]');
 
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('navigation', { name: 'Current path' }).getByRole('button').last()).toHaveAttribute('aria-current', 'step');
@@ -120,13 +135,14 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['7.5', '15', '3', 'null', '4.5']);
   await expect(cell(grid, 9, 1)).toHaveText('15');
 
-  const reopenedLeft = guide(reopened).locator(':scope > .formula-operation > .formula-slot').first();
-  await reopenedLeft.getByLabel('Left layout').selectOption('conditional');
+  // A nested composite can be replaced with a conditional and then a range switch from its focused editor.
+  await token(guide(reopened), '({global_ratio} / 4)', 'Left operand').click();
+  const partEditor = reopened.getByRole('textbox', { name: 'Left operand expression', exact: true });
+  await expect(partEditor).toBeVisible();
+  await partEditor.fill('[approved] ? {global_ratio} / 4 : 0');
   await expect(reopened.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('([approved] ? {global_ratio} / 4 : 0) * [quota]');
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['7.5', '15', '0', 'null', '4.5']);
-  await reopenedLeft.getByLabel('Left layout').selectOption('range');
-  await reopenedLeft.getByLabel('Return 1 value').fill('2');
-  await reopenedLeft.getByLabel('Otherwise value').fill('1');
+  await partEditor.fill('RANGE([approved] ? {global_ratio} / 4 : 0, 0, 2, 1)');
   await expect(reopened.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('RANGE([approved] ? {global_ratio} / 4 : 0, 0, 2, 1) * [quota]');
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['50', '100', '40', 'null', '30']);
   await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -137,17 +153,15 @@ test('creates conditional columns from a Boolean column and a compound Boolean f
   const grid = await setup(page);
   let form = await openCalculated(page, 'Payout');
   await form.getByLabel('Mode').selectOption('conditional');
-  await expect(form.getByLabel('Condition column')).toHaveValue(/.+/);
-  await expect(form.getByLabel('Condition column').locator('option:checked')).toHaveText('approved');
-  const thenSlot = guide(form).getByRole('group', { name: 'Then slot', exact: true });
-  await thenSlot.getByLabel('Then', { exact: true }).selectOption('column');
-  await thenSlot.getByLabel('Then column').selectOption({ label: 'bonus' });
-  const elseSlot = guide(form).getByRole('group', { name: 'Else slot', exact: true });
+  await expect(form.getByRole('button', { name: '[approved] · Condition', exact: true })).toBeVisible();
+  await token(guide(form), '[approved]', 'Condition').click();
+  await expect(form.getByLabel('Condition column', { exact: true }).locator('option:checked')).toHaveText('approved');
   await form.getByRole('textbox', { name: 'Formula', exact: true }).fill('[approved] ? [bonus] : 0');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[approved] ? [bonus] : 0');
-  await elseSlot.getByLabel('Else type').selectOption('money');
-  await expect(elseSlot.getByLabel('Else currency')).toHaveValue('USD');
+  await token(guide(form), '0', 'Else').click();
+  await form.getByLabel('Else type', { exact: true }).selectOption('money');
+  await expect(form.getByLabel('Else currency', { exact: true })).toHaveValue('USD');
   await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[approved] ? [bonus] : MONEY(0, "USD")');
   await expect(preview(form)).toContainText('money (USD)');
   await expect(preview(form).getByRole('listitem')).toHaveText(['10', '20', '0', 'null', '40']);
@@ -191,33 +205,34 @@ test('creates conditional columns from a Boolean column and a compound Boolean f
 test('creates a range switch with fixed and global cutoffs, validates order, and refreshes globals', async ({ page }) => {
   const grid = await setup(page);
   const form = await openCalculated(page, 'Performance payout');
+  await form.getByRole('textbox', { name: 'Formula', exact: true }).fill('[quota]');
   await form.getByLabel('Mode').selectOption('range');
-  const range = guide(form).getByRole('group', { name: 'Range switch expression', exact: true });
-  const compare = range.locator(':scope > .formula-slot').nth(0);
-  await compare.getByLabel('Compare', { exact: true }).selectOption('column');
-  await compare.getByLabel('Compare column').selectOption({ label: 'score' });
-  const row1 = form.getByRole('group', { name: 'Range row 1' });
-  await row1.getByLabel('Cutoff 1 value').fill('20%');
-  await row1.locator('.formula-slot').getByLabel('Return 1', { exact: true }).selectOption('column');
-  await row1.locator('.formula-slot').getByLabel('Return 1 column').selectOption({ label: 'under_perf' });
+  await expect(token(guide(form), '[quota]', 'Compare')).toBeVisible();
+
+  // The focused Compare editor switches the selector and converts the fixed cutoff to a ratio.
+  await token(guide(form), '[quota]', 'Compare').click();
+  await form.getByLabel('Compare column', { exact: true }).selectOption({ label: 'score' });
+  await token(guide(form), '0', 'Cutoff 1').click();
+  await form.getByLabel('Cutoff 1 value', { exact: true }).fill('20%');
+  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('RANGE([score], 0.2, 0, 0)');
+  await expect(guide(form).getByText('≤ 0.2', { exact: true })).toBeVisible();
   await form.getByRole('button', { name: 'Add cutoff' }).click();
-  const row2 = form.getByRole('group', { name: 'Range row 2' });
-  await row2.getByLabel('Cutoff 2 source').selectOption('global');
-  await row2.getByLabel('Cutoff 2 global').selectOption({ label: 'core_limit' });
-  await row2.locator('.formula-slot').getByLabel('Return 2', { exact: true }).selectOption('column');
-  await row2.locator('.formula-slot').getByLabel('Return 2 column').selectOption({ label: 'core' });
-  const otherwise = range.locator(':scope > .formula-slot').last();
-  await otherwise.getByLabel('Otherwise', { exact: true }).selectOption('column');
-  await otherwise.getByLabel('Otherwise column').selectOption({ label: 'over_perf' });
+  await expect(form.getByRole('group', { name: 'Range row 2' })).toBeVisible();
+
+  // Use the full range expression to set column returns and a global cutoff.
+  await form.getByRole('textbox', { name: 'Formula', exact: true }).fill('RANGE([score], 0.2, [under_perf], {core_limit}, [core], [over_perf])');
   await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('RANGE([score], 0.2, [under_perf], {core_limit}, [core], [over_perf])');
-  await expect(row1.getByText('≤ 0.2')).toBeVisible();
-  await expect(row2.getByText('Current 85% · > 0.2 and ≤ 85%')).toBeVisible();
-  await expect(range.getByText('Otherwise > 85%')).toBeVisible();
-  await row1.getByLabel('Cutoff 1 value').fill('-');
-  await expect(row1.getByLabel('Cutoff 1 value')).toHaveAttribute('aria-invalid', 'true');
+  const row1 = form.getByRole('group', { name: 'Range row 1' });
+  const row2 = form.getByRole('group', { name: 'Range row 2' });
+  await expect(row1.getByText('≤ 0.2', { exact: true })).toBeVisible();
+  await expect(row2.getByText('Current 85% · > 0.2 and ≤ 85%', { exact: true })).toBeVisible();
+  await expect(guide(form).getByText('Otherwise > 85%', { exact: true })).toBeVisible();
+  await token(guide(form), '0.2', 'Cutoff 1').click();
+  await form.getByLabel('Cutoff 1 value', { exact: true }).fill('-');
+  await expect(form.getByLabel('Cutoff 1 value', { exact: true })).toHaveAttribute('aria-invalid', 'true');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await expect(preview(form).getByRole('listitem')).toHaveCount(0);
-  await row1.getByLabel('Cutoff 1 value').fill('20%');
+  await form.getByLabel('Cutoff 1 value', { exact: true }).fill('20%');
   await expect(preview(form)).toContainText('ratio');
   await expect(preview(form).getByRole('listitem')).toHaveText(['2', '6', '7', '20', '11']);
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -228,10 +243,12 @@ test('creates a range switch with fixed and global cutoffs, validates order, and
   await grid.getByRole('button', { name: 'Actions Performance payout' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
   const editForm = page.getByRole('form', { name: 'Calculated column settings' });
+  const editTree = guide(editForm);
   const editRow2 = editForm.getByRole('group', { name: 'Range row 2' });
+  await token(editTree, '{core_limit}', 'Cutoff 2').click();
   await editRow2.getByLabel('Cutoff 2 source').selectOption('fixed');
   await editRow2.getByLabel('Cutoff 2 value').fill('0.1');
-  await expect(editRow2.getByText('Range cutoffs must be strictly increasing.')).toBeVisible();
+  await expect(editRow2.getByText('Range cutoffs must be strictly increasing.', { exact: true })).toBeVisible();
   await expect(editForm.getByRole('alert', { name: 'Calculation error' })).toContainText('strictly increasing');
   await expect(editForm.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await editForm.getByRole('button', { name: 'Cancel', exact: true }).click();

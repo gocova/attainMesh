@@ -22,8 +22,17 @@ export function displayFormulaValue(value: Cell | undefined): string {
 }
 
 /** Resolve one row by stable key, falling back to the first available row. */
-export function resolvePreviewRow<T extends { readonly key: string }>(rows: readonly T[], key: string | undefined): T | undefined {
-  return rows.find(row => row.key === key) ?? rows[0];
+/** Resolve by stable key, using the picker position when it still identifies that row. */
+export function resolvePreviewRow<T extends { readonly key: string }>(
+  rows: readonly T[], key: string | undefined, position?: number,
+): { readonly row: T; readonly index: number } | undefined {
+  if (!rows.length) return undefined;
+  if (position !== undefined && key !== undefined && rows[position]?.key === key) {
+    return { row: rows[position], index: position };
+  }
+  const found = key === undefined ? -1 : rows.findIndex(row => row.key === key);
+  const index = Math.max(0, found);
+  return { row: rows[index], index };
 }
 
 /**

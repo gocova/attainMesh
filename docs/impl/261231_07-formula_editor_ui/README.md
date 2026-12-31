@@ -49,6 +49,8 @@ Opening the composite operand reveals exactly its immediate children:
 
 ## Stage status
 
-- **Prompt 01 — Proposed, not started.**
+- **Prompt 01 — Implemented and independently reviewed.** See [verification commands and performance evidence](01-progress.md).
 - **Prompt 02 — Proposed, not started.**
 - **Prompt 03 — Proposed, not started.**
+
+Generator parameter editing remains in the Inspector through `GeneratorEditor` and `GenerateColumnInspector`; it is not moved into the formula canvas.

@@ -43,9 +43,15 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   const preview = form.getByRole('region', { name: 'Calculation preview' });
   await expect(preview).toContainText('money (USD)');
   await expect(preview.getByRole('listitem')).toHaveText(['12', '0', 'null']);
-  await form.getByLabel('Operation').selectOption('subtract'); await expect(preview.getByRole('listitem')).toHaveText(['8', '0', 'null']);
-  await form.getByLabel('Operation').selectOption('multiply'); await form.getByLabel('Right column').selectOption({ label: 'R' }); await expect(preview.getByRole('listitem')).toHaveText(['5', '0', 'null']);
-  await form.getByLabel('Operation').selectOption('divide'); await form.getByLabel('Right column').selectOption({ label: 'B' });
+  await form.getByRole('button', { name: '+ · Operation', exact: true }).click();
+  await form.getByLabel('Operation', { exact: true }).selectOption('subtract'); await expect(preview.getByRole('listitem')).toHaveText(['8', '0', 'null']);
+  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
+  await form.getByRole('button', { name: '[B] · Right operand', exact: true }).click();
+  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'R' }); await expect(preview.getByRole('listitem')).toHaveText(['5', '0', 'null']);
+  await form.getByRole('button', { name: '* · Operation', exact: true }).click();
+  await form.getByLabel('Operation', { exact: true }).selectOption('divide');
+  await form.getByRole('button', { name: '[R] · Right operand', exact: true }).click();
+  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'B' });
   await expect(preview).toContainText('ratio'); await expect(preview).toContainText('division by zero');
   await expect(preview.getByRole('listitem')).toHaveText(['5', 'null', 'null']);
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -72,7 +78,8 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   await page.getByRole('button', { name: 'Edit selected calculation' }).click();
   const editForm = page.getByRole('form', { name: 'Calculated column settings' });
   await expect(editForm.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[A] / [B]');
-  await editForm.getByLabel('Operation').selectOption('add');
+  await editForm.getByRole('button', { name: '/ · Operation', exact: true }).click();
+  await editForm.getByLabel('Operation', { exact: true }).selectOption('add');
   await expect(editForm.getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
   await expect(editForm.getByRole('region', { name: 'Calculation preview' })).toContainText('12');
   await editForm.getByRole('button', { name: 'Apply', exact: true }).click();

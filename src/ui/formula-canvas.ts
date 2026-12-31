@@ -1,4 +1,5 @@
-import type { FormulaExpression } from '../model/formula-types.ts';
+import { formatFormula, formulaOperations, type FormulaContext } from '../core/formula.ts';
+import type { FormulaCutoff, FormulaExpression } from '../model/formula-types.ts';
 
 export type FormulaTokenKind = 'plain' | 'column' | 'global' | 'literal' | 'operation' | 'group';
 export interface FormulaToken {
@@ -82,6 +83,87 @@ export function tokenizeFormula(text: string): FormulaToken[] {
     index++;
   }
   return tokens;
+}
+
+export function isCompositeFormula(expression: FormulaExpression): boolean {
+  return expression.kind === 'unary' || expression.kind === 'binary'
+    || expression.kind === 'conditional' || expression.kind === 'range';
+}
+
+/**
+ * Render a formula for the structured view without dropping grouping.
+ * Composite operands always keep their parentheses, even when precedence would make them optional.
+ */
+export function formatStructuredFormula(expression: FormulaExpression, context: FormulaContext): string {
+  const formatCutoff = (cutoff: FormulaCutoff): string => formatFormula(cutoff, context);
+  const formatOperand = (node: FormulaExpression): string => {
+    const text = format(node);
+    return isCompositeFormula(node) ? `(${text})` : text;
+  };
+  const format = (node: FormulaExpression): string => {
+    if (node.kind === 'unary') {
+      const definition = formulaOperations.unary[node.operation];
+      if ('call' in definition) return `${definition.call}(${formatOperand(node.operand)})`;
+      const operand = format(node.operand);
+      const text = isCompositeFormula(node.operand) ? `(${operand})` : operand;
+      return 'keyword' in definition ? `${definition.keyword} ${text}` : `${definition.symbol}${text}`;
+    }
+    if (node.kind === 'binary') {
+      const definition = formulaOperations.binary[node.operation];
+      if ('call' in definition) {
+        return `${definition.call}(${formatOperand(node.left)}, ${formatOperand(node.right)})`;
+      }
+      const operator = 'symbol' in definition ? definition.symbol : definition.keyword;
+      return `${formatOperand(node.left)} ${operator} ${formatOperand(node.right)}`;
+    }
+    if (node.kind === 'conditional') {
+      return `${formatOperand(node.condition)} ? ${formatOperand(node.then)} : ${formatOperand(node.else)}`;
+    }
+    if (node.kind === 'range') {
+      const parts = [
+        formatOperand(node.selector),
+        ...node.branches.flatMap(branch => [formatCutoff(branch.cutoff), formatOperand(branch.result)]),
+        formatOperand(node.otherwise),
+      ];
+      return `${formulaOperations.range.call}(${parts.join(', ')})`;
+    }
+    return formatFormula(node, context);
+  };
+  return format(expression);
+}
+
+/** Render an expression as an operand of a surrounding structured expression. */
+export function formatStructuredOperand(expression: FormulaExpression, context: FormulaContext): string {
+  const text = formatStructuredFormula(expression, context);
+  return isCompositeFormula(expression) ? `(${text})` : text;
+}
+
+/** Resolve an expression addressed by a stable structural path. */
+export function formulaNodeAtPath(root: FormulaExpression | undefined, path: string): FormulaExpression | undefined {
+  if (!root) return undefined;
+  if (!path) return root;
+  const segments = path.split('/');
+  let current: FormulaExpression = root;
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index];
+    if (current.kind === 'unary' && segment === 'operand') { current = current.operand; continue; }
+    if (current.kind === 'binary' && segment === 'left') { current = current.left; continue; }
+    if (current.kind === 'binary' && segment === 'right') { current = current.right; continue; }
+    if (current.kind === 'conditional' && segment === 'condition') { current = current.condition; continue; }
+    if (current.kind === 'conditional' && segment === 'then') { current = current.then; continue; }
+    if (current.kind === 'conditional' && segment === 'else') { current = current.else; continue; }
+    if (current.kind === 'range' && segment === 'selector') { current = current.selector; continue; }
+    if (current.kind === 'range' && segment === 'otherwise') { current = current.otherwise; continue; }
+    if (current.kind === 'range' && segment === 'branches') {
+      const branchIndex = Number(segments[index + 1]);
+      const branch = current.branches[branchIndex];
+      if (!branch) return undefined;
+      const field = segments[index + 2];
+      if (field === 'result') { current = branch.result; index += 2; continue; }
+    }
+    return undefined;
+  }
+  return current;
 }
 
 export function containsFormulaNode(root: FormulaExpression | undefined, target: FormulaExpression | undefined): boolean {

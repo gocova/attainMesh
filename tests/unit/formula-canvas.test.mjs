@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { containsFormulaNode, replaceFormulaNode, tokenizeFormula } from '../../src/ui/formula-canvas.ts';
+import {
+  containsFormulaNode, formatStructuredFormula, formatStructuredOperand, formulaNodeAtPath,
+  replaceFormulaNode, tokenizeFormula,
+} from '../../src/ui/formula-canvas.ts';
 
 const binary = (operation, left, right) => ({ kind: 'binary', operation, left, right });
 const column = id => ({ kind: 'column', column: id });
@@ -22,6 +25,53 @@ test('formula tokenizer preserves every character and distinguishes references, 
   assert.ok(tokens.some(token => token.kind === 'operation' && token.text === '>='));
   assert.ok(tokens.some(token => token.kind === 'group' && token.text === '('));
   assert.equal(tokenizeFormula('').length, 0);
+});
+
+test('structured formatting keeps explicit grouping around composite operands', () => {
+  const context = {
+    columns: [
+      { id: 'revenue', label: 'Revenue', type: 'money', currency: 'USD' },
+      { id: 'cost', label: 'Cost', type: 'money', currency: 'USD' },
+      { id: 'units', label: 'Units', type: 'ratio' },
+    ],
+    variables: [],
+  };
+  const sum = binary('add', column('revenue'), column('cost'));
+  const divide = binary('divide', sum, column('units'));
+  assert.equal(formatStructuredFormula(divide, context), '([Revenue] + [Cost]) / [Units]');
+  assert.equal(formatStructuredOperand(sum, context), '([Revenue] + [Cost])');
+  assert.equal(formatStructuredOperand(column('units'), context), '[Units]');
+
+  // Optional parentheses stay visible in the structured view.
+  const add = binary('add', column('revenue'), binary('multiply', column('cost'), fixed(2)));
+  assert.equal(formatStructuredFormula(add, context), '[Revenue] + ([Cost] * 2)');
+  const squareRoot = { kind: 'unary', operation: 'sqrt', operand: binary('add', column('units'), fixed(1)) };
+  assert.equal(formatStructuredFormula(squareRoot, context), 'SQRT(([Units] + 1))');
+
+  const conditional = {
+    kind: 'conditional',
+    condition: binary('gt', column('units'), fixed(0)),
+    then: binary('add', column('cost'), fixed(1)),
+    else: fixed(0),
+  };
+  assert.equal(formatStructuredFormula(conditional, context),
+    '([Units] > 0) ? ([Cost] + 1) : 0');
+});
+
+test('formula paths resolve the current node after immutable replacement', () => {
+  const sum = binary('add', column('revenue'), column('cost'));
+  const root = binary('divide', sum, column('units'));
+  assert.equal(formulaNodeAtPath(root, ''), root);
+  assert.equal(formulaNodeAtPath(root, 'left'), sum);
+  assert.equal(formulaNodeAtPath(root, 'left/right'), sum.right);
+  assert.equal(formulaNodeAtPath(root, 'right'), root.right);
+  assert.equal(formulaNodeAtPath(root, 'left/missing'), undefined);
+  const replaced = replaceFormulaNode(root, sum.left, column('fee'));
+  assert.equal(formulaNodeAtPath(replaced, 'left/left').column, 'fee');
+  assert.equal(formulaNodeAtPath(replaced, 'left/right').column, 'cost');
+  const rangeRoot = range(column('score'), [{ cutoff: fixed(0.2), result: fixed(1) }], fixed(2));
+  assert.equal(formulaNodeAtPath(rangeRoot, 'branches/0/result').value, 1);
+  assert.equal(formulaNodeAtPath(rangeRoot, 'otherwise').value, 2);
 });
 
 test('formula tree helpers replace focused nested expressions immutably', () => {

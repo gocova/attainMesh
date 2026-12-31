@@ -11,10 +11,15 @@ import {
 import { arithmeticUnit } from '../core/units.ts';
 import type { FormulaBinary, FormulaConditional, FormulaUnary } from '../model/formula-types.ts';
 import FormulaTextField from './formula-text.tsx';
-import { containsFormulaNode, replaceFormulaNode } from './formula-canvas.ts';
+import {
+  containsFormulaNode, formatStructuredFormula, formatStructuredOperand, formulaNodeAtPath, isCompositeFormula,
+  replaceFormulaNode,
+} from './formula-canvas.ts';
 import { FormulaTokens } from './formula-canvas.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
-import { displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation } from './formula-values.ts';
+import {
+  displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation,
+} from './formula-values.ts';
 
 export interface CalculateColumnSettings {
   readonly key: string;
@@ -44,20 +49,22 @@ interface EditorContext {
   readonly types: WeakMap<FormulaExpression, FormulaType | undefined>;
 }
 type ContextGetter = () => EditorContext;
-interface FormulaSlotSelection {
-  readonly element: HTMLDivElement;
+type CanvasSelection =
+  | { readonly kind: 'value'; readonly path: string; readonly accepts: (type: FormulaType) => boolean }
+  | { readonly kind: 'operation'; readonly path: string }
+  | { readonly kind: 'cutoff'; readonly path: string; readonly index: number };
+interface ValueSlot {
   readonly expression: FormulaExpression;
   readonly accepts: (type: FormulaType) => boolean;
   readonly finishPaste: () => void;
 }
-type SelectSlot = (selection: FormulaSlotSelection) => void;
+type SelectPart = (selection: CanvasSelection) => void;
 type RenderTag = (expression: FormulaExpression, options: {
   readonly label: string;
   readonly composite: boolean;
   readonly expanded: boolean;
   readonly toggle: () => void;
 }) => JSX.Element;
-const invalidFormulaField = ':is([aria-invalid="true"], [data-formula-invalid-cutoff="true"] input, [data-formula-invalid-cutoff="true"] select)';
 type ReportInvalid = (element: HTMLInputElement | HTMLTextAreaElement, invalid: boolean) => void;
 
 interface ModeDraft {
@@ -94,10 +101,6 @@ function rootMode(expression: FormulaExpression): Mode {
   if (expression.kind === 'conditional') return 'conditional';
   if (expression.kind === 'range') return 'range';
   return 'expression';
-}
-
-function isComplexExpression(expression: FormulaExpression): boolean {
-  return expression.kind === 'unary' || expression.kind === 'binary' || expression.kind === 'conditional' || expression.kind === 'range';
 }
 
 function sameType(left: FormulaType, right: FormulaType): boolean {
@@ -304,6 +307,8 @@ function GuidedField(props: {
   kind: 'ratio' | 'money' | 'currency';
   reportInvalid: ReportInvalid;
   onChange: (value: number | string) => void;
+  hideLabel?: boolean;
+  onInvalidChange?: (invalid: boolean) => void;
 }) {
   const [focused, setFocused] = createSignal(false);
   const [raw, setRaw] = createSignal('');
@@ -313,10 +318,12 @@ function GuidedField(props: {
     const removed = input;
     // A tree update can dispose the field during rendering.
     if (removed) queueMicrotask(() => props.reportInvalid(removed, false));
+    props.onInvalidChange?.(false);
   });
 
-  return <div>
-    <label>{props.label}<input ref={input} value={focused() || error() ? raw() : props.value}
+  return <div class="formula-field">
+    <label><span class={props.hideLabel ? 'sr-only' : undefined}>{props.label}</span><input ref={input}
+      aria-label={props.label} value={focused() || error() ? raw() : props.value}
       aria-invalid={error() ? 'true' : undefined} inputmode={props.kind === 'currency' ? 'text' : 'decimal'}
       maxlength={props.kind === 'currency' ? 3 : undefined}
       onFocus={event => { setRaw(event.currentTarget.value); setFocused(true); }}
@@ -332,6 +339,7 @@ function GuidedField(props: {
         setRaw(text);
         setError(message);
         props.reportInvalid(event.currentTarget, !!message);
+        props.onInvalidChange?.(!!message);
         if (value !== undefined) props.onChange(value);
       }} /></label>
     <Show when={error()}>{message => <p class="formula-inline-error" role="status">{message()}</p>}</Show>
@@ -379,11 +387,26 @@ export default function CalculatedColumnInspector(props: {
   let form: HTMLFormElement | undefined;
   let labelInput: HTMLInputElement | undefined;
   let formulaArea: HTMLTextAreaElement | undefined;
-  const [focusedSlot, setFocusedSlot] = createSignal<FormulaSlotSelection>();
+  const [selection, setSelection] = createSignal<CanvasSelection>();
   const [canvasMessage, setCanvasMessage] = createSignal('');
   const [canvasError, setCanvasError] = createSignal('');
+  const [clipboardMenuOpen, setClipboardMenuOpen] = createSignal(false);
+  const [previewSelection, setPreviewSelection] = createSignal<{ key?: RowKey; index?: number }>({
+    key: props.settings.initialPreviewRow,
+  });
+  const [rootExpanded, setRootExpanded] = createSignal(true);
+  const noExpandedPaths: ReadonlySet<string> = new Set();
+  const [expansionByMode, setExpansionByMode] = createSignal<Partial<Record<Mode, ReadonlySet<string>>>>({});
+  const expandedPaths = (guideMode = mode()) => expansionByMode()[guideMode] ?? noExpandedPaths;
+  const setExpandedPaths = (paths: ReadonlySet<string>) =>
+    setExpansionByMode(current => ({ ...current, [mode()]: paths }));
 
   const draft = () => drafts()[mode()]!;
+  const initialGuideKey = {};
+  const rootLeaf = createMemo(() => {
+    const tree = drafts().expression?.tree;
+    return tree && !isCompositeFormula(tree) ? tree : undefined;
+  });
   function prepareDraft(active: ModeDraft) {
     if (!active.tree || active.diagnostics?.length) {
       return { ok: false as const, diagnostics: active.diagnostics ?? [] };
@@ -428,8 +451,12 @@ export default function CalculatedColumnInspector(props: {
     };
   }
 
+  function visibleInvalidField() {
+    return Array.from(invalidByMode().get(mode()) ?? []).find(field => !field.closest('[hidden]'));
+  }
+
   function focusFirstInvalid() {
-    const field = form?.querySelector<HTMLElement>(`.formula-guides > :not([hidden]) ${invalidFormulaField}`);
+    const field = visibleInvalidField();
     if (field) { field.focus(); return; }
     const span = firstDiagnostic()?.span;
     formulaArea?.focus();
@@ -455,6 +482,7 @@ export default function CalculatedColumnInspector(props: {
   }
 
   function updateText(text: string) {
+    setSelection(undefined);
     const bound = bindText(text, context());
     const next = { text, ...bound, lastValidTree: lastValidTree() };
     const requestedMode = bound.tree ? rootMode(bound.tree) : mode();
@@ -465,38 +493,70 @@ export default function CalculatedColumnInspector(props: {
 
   function changeMode(nextMode: Mode) {
     if (nextMode === mode()) return;
+    setSelection(undefined);
     const saved = drafts()[nextMode];
     if (saved) { storeDraft(saved, nextMode); return; }
     const tree = seedModeTree(nextMode, lastValidTree(), context());
     storeDraft({ text: formatFormula(tree, context()), tree }, nextMode);
   }
 
-  function selectedSlot() {
-    const selection = focusedSlot();
-    if (rootExpanded() && selection?.element.isConnected && !selection.element.closest('[hidden]')
-      && containsFormulaNode(draft().tree, selection.expression)) return selection;
+  const selectedValue = createMemo(() => {
+    const current = selection();
+    if (!current || current.kind !== 'value') return undefined;
+    const expression = formulaNodeAtPath(draft().tree, current.path);
+    return expression ? { ...current, expression } : undefined;
+  });
+  const selectedExpression = () => selectedValue()?.expression;
+  const clearSelection = (discard = false) => {
+    const invalid = discard ? undefined : visibleInvalidField();
+    if (invalid) invalid.focus();
+    else setSelection(undefined);
+  };
+  function selectedSlot(): ValueSlot | undefined {
+    const current = selectedValue();
+    if (!current || (!rootExpanded() && current.path !== '')) return undefined;
+    return { expression: current.expression, accepts: current.accepts, finishPaste: () => setSelection(undefined) };
+  }
+  const selectPart: SelectPart = next => {
+    const invalid = visibleInvalidField();
+    if (invalid) { invalid.focus(); return; }
+    setCanvasError('');
+    setCanvasMessage('');
+    setSelection(next);
+  };
+  function togglePath(path: string, close = expandedPaths().has(path)) {
+    const current = expandedPaths();
+    if (!close) {
+      setExpandedPaths(new Set([...current, path]));
+      return;
+    }
+    const prefix = `${path}/`;
+    const active = selection();
+    if (active?.path.startsWith(prefix)) setSelection(undefined);
+    setExpandedPaths(new Set([...current].filter(open => open !== path && !open.startsWith(prefix))));
+  }
+  function toggleRoot() {
+    if (hasInvalidFields()) { focusFirstInvalid(); return; }
+    if (rootExpanded()) {
+      setSelection(undefined);
+      setExpandedPaths(noExpandedPaths);
+    }
+    setRootExpanded(value => !value);
   }
 
-  const selectedExpression = () => selectedSlot()?.expression;
-  const selectSlot: SelectSlot = selection => {
-    if (focusedSlot()?.element !== selection.element) {
-      setCanvasError('');
-      setCanvasMessage('');
-    }
-    setFocusedSlot(selection);
-  };
-  const [previewRowKey, setPreviewRowKey] = createSignal<RowKey | undefined>(props.settings.initialPreviewRow);
-  const [rootExpanded, setRootExpanded] = createSignal(true);
-  const [rootCompactChildren, setRootCompactChildren] = createSignal(false);
-  const previewRow = createMemo(() => resolvePreviewRow(props.settings.input.rows, previewRowKey()));
-  createEffect(() => previewRow()?.key, setPreviewRowKey);
-  const previewRowIndex = createMemo(() => {
-    const row = previewRow();
-    return row ? props.settings.input.rows.indexOf(row) : -1;
+  const previewPosition = createMemo(() => {
+    const { key, index } = previewSelection();
+    return resolvePreviewRow(props.settings.input.rows, key, index);
   });
+  const previewRow = () => previewPosition()?.row;
+  const previewRowIndex = () => previewPosition()?.index ?? -1;
   let previewPicker: HTMLSelectElement | undefined;
-  createEffect(() => previewRowIndex(), index => {
-    if (previewPicker) previewPicker.selectedIndex = index;
+  createEffect(() => previewPosition(), position => {
+    if (previewPicker) previewPicker.selectedIndex = position?.index ?? -1;
+    const current = previewSelection();
+    if (current.key !== position?.row.key || current.index !== position?.index) {
+      setPreviewSelection({ key: position?.row.key, index: position?.index });
+    }
   });
   const rootEvaluation = createMemo<RowEvaluation | { readonly status: 'awaiting' }>(() => {
     const tree = draft().tree, row = previewRow();
@@ -517,7 +577,7 @@ export default function CalculatedColumnInspector(props: {
   });
   const renderTag: RenderTag = (expression, options) => {
     const isRoot = () => expression === draft().tree;
-    const selected = () => isRoot() ? !selectedSlot() : selectedExpression() === expression;
+    const selected = () => selectedExpression() === expression || (isRoot() && !selectedSlot());
     const tag = createMemo(() => {
       const diagnostic = validation().diagnostics.get(expression);
       if (diagnostic) return { state: 'error', display: 'Invalid', detail: diagnostic.message };
@@ -558,7 +618,7 @@ export default function CalculatedColumnInspector(props: {
         <button type="button" class="formula-value-chevron"
           aria-label={`${options.expanded ? 'Collapse' : 'Open'} ${options.label} expression`}
           aria-expanded={options.expanded ? 'true' : 'false'}
-          onClick={options.toggle}>{options.expanded ? '▾' : '◀'}</button>
+          onClick={event => { event.stopPropagation(); options.toggle(); }}>{options.expanded ? '▾' : '◀'}</button>
       </Show>
     </span>;
   };
@@ -575,7 +635,8 @@ export default function CalculatedColumnInspector(props: {
     }
   }
 
-  function pasteValue(text: string, selection?: FormulaSlotSelection) {
+  function pasteValue(text: string, selection?: ValueSlot) {
+    if (selection && visibleInvalidField()) { focusFirstInvalid(); return; }
     setCanvasError('');
     setCanvasMessage('');
     const bound = bindText(text, context());
@@ -599,19 +660,22 @@ export default function CalculatedColumnInspector(props: {
         return;
       }
     }
-    applyGuidedTree(candidate, !selection);
+    if (!selection) setSelection(undefined);
+    applyGuidedTree(candidate, !selection || (selection.expression === current && hasInvalidFields()));
     selection?.finishPaste();
     setCanvasMessage(selection ? 'Pasted into the selected part.' : 'Pasted formula.');
   }
 
   async function pasteFromClipboard(intoPart: boolean) {
-    const selection = intoPart ? selectedSlot() : undefined;
-    if (intoPart && !selection) return;
+    const activeSelection = intoPart ? selectedSlot() : undefined;
+    if (intoPart && !activeSelection) return;
     const startingDraft = draft();
+    const startingPath = selection()?.kind === 'value' ? selection()?.path : undefined;
     try {
       const text = await navigator.clipboard.readText();
-      if (startingDraft !== draft() || (selection && selection.element !== selectedSlot()?.element)) return;
-      pasteValue(text, selection);
+      const current = selection();
+      if (startingDraft !== draft() || (intoPart && (current?.kind !== 'value' || current.path !== startingPath))) return;
+      pasteValue(text, activeSelection);
     } catch (cause) {
       setCanvasMessage('');
       setCanvasError(cause instanceof Error ? cause.message : 'Unable to read or paste clipboard text.');
@@ -624,22 +688,26 @@ export default function CalculatedColumnInspector(props: {
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return;
     event.preventDefault();
-    const slot = target.closest('.formula-slot');
-    const selection = selectedSlot();
-    if (slot && slot !== selection?.element) {
+    const slot = target.closest<HTMLElement>('[data-formula-path]');
+    const activeSelection = selectedSlot();
+    const activePath = selection()?.kind === 'value' ? selection()?.path : undefined;
+    if (slot && slot.dataset.formulaPath !== activePath) {
       setCanvasMessage('');
       setCanvasError('Complete the formula before pasting into this part.');
       return;
     }
-    pasteValue(text, slot ? selection : undefined);
+    pasteValue(text, slot ? activeSelection : undefined);
   }
 
   function canvasCopy(event: ClipboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-    const selection = selectedSlot();
-    const slot = target.closest('.formula-slot');
-    const expression = slot ? (slot === selection?.element ? selection.expression : undefined) : draft().tree;
+    const activeSelection = selectedSlot();
+    const slot = target.closest<HTMLElement>('[data-formula-path]');
+    const activePath = selection()?.kind === 'value' ? selection()?.path : undefined;
+    const expression = slot
+      ? (slot.dataset.formulaPath === activePath ? activeSelection?.expression : undefined)
+      : draft().tree;
     if (!expression || !event.clipboardData) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', formatFormula(expression, context()));
@@ -702,47 +770,68 @@ export default function CalculatedColumnInspector(props: {
     <label>Mode <select aria-label="Mode" value={mode()} onChange={event => changeMode(event.currentTarget.value as Mode)}>
       <For each={modeOptions}>{item => <option value={item.value}>{item.label}</option>}</For>
     </select></label>
-    <div class="formula-preview-row-bar">
-      <Show when={props.settings.input.rows.length} fallback={<p class="muted" role="status">No rows in the input.</p>}>
-        <label>Preview row
-          <select aria-label="Preview row" ref={previewPicker}
-            onChange={event => setPreviewRowKey(event.currentTarget.value as RowKey)}>
-            <For each={props.settings.input.rows}>{(row, index) =>
-              <option value={row.key}>Row {index() + 1}</option>}
-            </For>
-          </select>
-        </label>
-      </Show>
-    </div>
     <section class="formula-canvas" aria-label="Formula canvas" tabindex={-1} onPaste={canvasPaste} onCopy={canvasCopy}>
-      <div class="formula-canvas-toolbar" role="group" aria-label="Formula clipboard">
-        <button type="button" disabled={!draft().tree} onClick={() => void copyText(draft().tree, 'Formula')}>Copy formula</button>
-        <button type="button" disabled={!selectedExpression()} onClick={() => void copyText(selectedExpression(), 'Selected part')}>Copy selected part</button>
-        <button type="button" onClick={() => void pasteFromClipboard(false)}>Paste formula</button>
-        <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
+      <div class="formula-canvas-top">
+        <div class="formula-overflow">
+          <button type="button" class="formula-overflow-button" aria-label="Formula actions"
+            aria-haspopup="true" aria-expanded={clipboardMenuOpen() ? 'true' : 'false'}
+            onClick={() => setClipboardMenuOpen(open => !open)}>⋯</button>
+          <Show when={clipboardMenuOpen()}>
+            <div class="formula-overflow-menu" role="group" aria-label="Formula clipboard">
+              <button type="button" disabled={!draft().tree} onClick={() => void copyText(draft().tree, 'Formula')}>Copy formula</button>
+              <button type="button" disabled={!selectedExpression()} onClick={() => void copyText(selectedExpression(), 'Selected part')}>Copy selected part</button>
+              <button type="button" onClick={() => void pasteFromClipboard(false)}>Paste formula</button>
+              <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
+            </div>
+          </Show>
+        </div>
+        <div class="formula-preview-row-bar">
+          <Show when={props.settings.input.rows.length} fallback={<p class="muted" role="status">No rows in the input.</p>}>
+            <label>Preview row
+              <select aria-label="Preview row" ref={previewPicker}
+                onChange={event => setPreviewSelection({
+                  key: event.currentTarget.value as RowKey, index: event.currentTarget.selectedIndex,
+                })}>
+                <For each={props.settings.input.rows}>{(row, index) =>
+                  <option value={row.key}>Row {index() + 1}</option>}
+                </For>
+              </select>
+            </label>
+          </Show>
+        </div>
       </div>
-      <div class="formula-canvas-display">
-        <Show when={draft().tree} fallback={<>
+      <Show when={!draft().tree}>
+        <div class="formula-canvas-display">
           <code class="formula-display" aria-label="Compact formula">{draft().text}</code>
           <span class="formula-value-tag formula-value-awaiting" data-formula-value="awaiting">Awaiting input</span>
-        </>}>
-          {tree => <>
-            <FormulaTokens text={formatFormula(tree(), context())} label="Compact formula" />
-            {renderTag(tree(), {
-              label: 'Formula', composite: isComplexExpression(tree()), get expanded() { return rootExpanded(); },
-              toggle: () => {
-                if (hasInvalidFields()) { focusFirstInvalid(); return; }
-                setFocusedSlot(undefined);
-                setRootExpanded(value => !value);
-                setRootCompactChildren(true);
-              },
-            })}
-          </>}
-        </Show>
-      </div>
+        </div>
+      </Show>
+      <Show when={draft().tree && isCompositeFormula(draft().tree!)}>
+        <div class="formula-canvas-display">
+          <FormulaTokens text={formatStructuredFormula(draft().tree!, context())} label="Compact formula" />
+          {renderTag(draft().tree!, {
+            label: 'Formula', composite: true, get expanded() { return rootExpanded(); }, toggle: toggleRoot,
+          })}
+        </div>
+      </Show>
+      <Show when={rootLeaf() && (drafts().expression?.guideKey ?? initialGuideKey)} keyed>{_key =>
+        <div class="formula-canvas-display formula-canvas-leaf" hidden={mode() !== 'expression' || !draft().tree}>
+          <FormulaRow node={rootLeaf()!} path="" depth={0} roleLabel="Formula" expectation="any"
+            context={context} selection={selection} selectPart={selectPart} clearSelection={clearSelection}
+            reportInvalid={reportInvalidIn('expression')} renderTag={renderTag}
+            expandedPaths={() => noExpandedPaths} togglePath={togglePath}
+            onChange={next => {
+              if (isCompositeFormula(next)) {
+                clearSelection();
+                setRootExpanded(true);
+              }
+              applyGuidedTree(next);
+            }} />
+        </div>
+      }</Show>
       <Show when={canvasMessage()}><p role="status" class="formula-canvas-message">{canvasMessage()}</p></Show>
       <Show when={canvasError()}><p role="alert" class="formula-canvas-error">{canvasError()}</p></Show>
-      <label>Formula
+      <label class="formula-text-label">Formula
         <FormulaTextField label="Formula" text={draft().text} columns={context().columns} variables={context().variables}
           filterColumn={column => context().visible.includes(column)} invalid={!!firstDiagnostic()?.span}
           rows={3} fieldRef={element => { formulaArea = element; }}
@@ -751,8 +840,7 @@ export default function CalculatedColumnInspector(props: {
       <Show when={errorText()}>
         <p role="alert" aria-label="Calculation error">{errorText()}</p>
       </Show>
-      <Show when={rootExpanded()}>
-        <div class="formula-guides">
+      <div class="formula-guides" hidden={!rootExpanded() || !draft().tree || !isCompositeFormula(draft().tree!)}>
           <For each={modeOptions}>{option => {
             const initialKey = {};
             const authored = createMemo(() => drafts()[option.value]);
@@ -764,14 +852,15 @@ export default function CalculatedColumnInspector(props: {
             return <Show when={authored() && (authored()?.guideKey ?? initialKey)} keyed>{_key =>
               <div role="group" aria-label="Formula guide" hidden={mode() !== option.value}>
                 <Show when={guideTree()} fallback={<p class="muted">Complete the formula text to edit it with the guide.</p>}>{tree =>
-                  <ExpressionGuide node={tree()} context={context} onChange={applyGuidedTree} reportInvalid={reportInvalid}
-                    onSelect={selectSlot} renderTag={renderTag} collapseNested={rootCompactChildren()} />
+                  <FormulaChildren node={tree()} path="" depth={0} context={context} selection={selection}
+                    selectPart={selectPart} clearSelection={clearSelection}
+                    onChange={applyGuidedTree} reportInvalid={reportInvalid}
+                    renderTag={renderTag} expandedPaths={() => expandedPaths(option.value)} togglePath={togglePath} />
                 }</Show>
               </div>
             }</Show>;
           }}</For>
-        </div>
-      </Show>
+      </div>
     </section>
     <section class="formula-preview" aria-label="Calculation preview">
       <h3>Preview</h3>
@@ -796,42 +885,30 @@ export default function CalculatedColumnInspector(props: {
   </form>;
 }
 
-function ExpressionGuide(props: {
-  node: FormulaExpression;
-  depth?: number;
-  context: ContextGetter;
-  onChange: (next: FormulaExpression) => void;
-  reportInvalid: ReportInvalid;
-  onSelect: SelectSlot;
-  renderTag: RenderTag;
-  collapseNested?: boolean;
-}) {
+function childPath(base: string, segment: string | number): string {
+  return base ? `${base}/${segment}` : String(segment);
+}
+
+interface TreeProps {
+  readonly context: ContextGetter;
+  readonly selection: () => CanvasSelection | undefined;
+  readonly selectPart: SelectPart;
+  readonly clearSelection: (discard?: boolean) => void;
+  readonly reportInvalid: ReportInvalid;
+  readonly renderTag: RenderTag;
+  readonly expandedPaths: () => ReadonlySet<string>;
+  readonly togglePath: (path: string, close?: boolean) => void;
+}
+
+interface FormulaChildrenProps extends TreeProps {
+  readonly node: FormulaExpression;
+  readonly path: string;
+  readonly depth: number;
+  readonly onChange: (next: FormulaExpression) => void;
+}
+
+function FormulaChildren(props: FormulaChildrenProps) {
   const node = () => props.node;
-  const depth = props.depth ?? 0;
-  const operations = () => <>
-    <optgroup label="Unary"><For each={unaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For></optgroup>
-    <optgroup label="Binary"><For each={binaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For></optgroup>
-  </>;
-
-  function changeOperation(value: string) {
-    const current = node();
-    if (Object.hasOwn(formulaOperations.unary, value)) {
-      const operation = value as FormulaUnaryOperation;
-      if (current.kind === 'unary') props.onChange({ ...current, operation });
-      else if (current.kind === 'binary') props.onChange({ kind: 'unary', operation, operand: current.left });
-      else props.onChange({ kind: 'unary', operation, operand: current });
-      return;
-    }
-    if (!Object.hasOwn(formulaOperations.binary, value)) return;
-    const operation = value as FormulaBinaryOperation;
-    if (current.kind === 'binary') { props.onChange({ ...current, operation }); return; }
-    if (current.kind === 'unary') {
-      props.onChange({ kind: 'binary', operation, left: current.operand, right: defaultRightForBinary(operation, current.operand, props.context()) });
-      return;
-    }
-    props.onChange({ kind: 'binary', operation, left: current, right: defaultRightForBinary(operation, current, props.context()) });
-  }
-
   const conditional = () => node().kind === 'conditional' ? node() as FormulaConditional : undefined;
   const range = () => node().kind === 'range' ? node() as FormulaRange : undefined;
   const unary = () => node().kind === 'unary' ? node() as FormulaUnary : undefined;
@@ -840,73 +917,481 @@ function ExpressionGuide(props: {
   return <>
     <Show when={conditional()}>{conditional =>
       <div class="formula-conditional" role="group" aria-label="If else guide">
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Condition" kind="condition" node={conditional().condition}
-          expectation="boolean" context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested}
+        <FormulaRow node={conditional().condition} path={childPath(props.path, 'condition')} depth={props.depth}
+          roleLabel="Condition" visibleLabel="Condition" expectation="boolean"
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={condition => props.onChange({ ...conditional(), condition })}
-          reportInvalid={props.reportInvalid} />
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Then" kind="regular" node={conditional().then}
-          expectation={childExpectation(conditional(), 'then', props.context())}
-          context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={thenExpr => props.onChange({ ...conditional(), then: thenExpr })}
-          reportInvalid={props.reportInvalid} />
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Else" kind="regular" node={conditional().else}
-          expectation={childExpectation(conditional(), 'else', props.context())}
-          context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={elseExpr => props.onChange({ ...conditional(), else: elseExpr })}
-          reportInvalid={props.reportInvalid} />
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+        <FormulaRow node={conditional().then} path={childPath(props.path, 'then')} depth={props.depth}
+          roleLabel="Then" visibleLabel="Then" expectation={childExpectation(conditional(), 'then', props.context())}
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={thenExpr => props.onChange({ ...conditional(), then: thenExpr })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+        <FormulaRow node={conditional().else} path={childPath(props.path, 'else')} depth={props.depth}
+          roleLabel="Else" visibleLabel="Else" expectation={childExpectation(conditional(), 'else', props.context())}
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={elseExpr => props.onChange({ ...conditional(), else: elseExpr })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
       </div>
     }</Show>
     <Show when={range()}>{range =>
-      <RangeGuide depth={depth} node={range()} context={props.context} renderTag={props.renderTag} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={props.onChange} reportInvalid={props.reportInvalid} />
+      <RangeChildren range={range()} path={props.path} depth={props.depth} context={props.context}
+        selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+        onChange={props.onChange} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+        expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
     }</Show>
     <Show when={unary()}>{unary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
-        <label><code class="formula-token-operation" aria-hidden="true">{operationText(unary().operation)}</code><select aria-label="Operation" value={unary().operation}
-          onChange={event => changeOperation(event.currentTarget.value)}>
-          {operations()}
-        </select></label>
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Operand" kind="regular" node={unary().operand}
+        <OperatorRow node={unary()} path={childPath(props.path, 'operator')}
+          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          clearSelection={props.clearSelection} onChange={props.onChange} />
+        <FormulaRow node={unary().operand} path={childPath(props.path, 'operand')} depth={props.depth}
+          roleLabel="Operand"
           expectation={unary().operation === 'not' ? 'boolean'
             : unary().operation === 'square' || unary().operation === 'sqrt' ? { type: 'ratio' }
               : inferType(unary(), props.context()) ?? 'numeric'}
-          context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={operand => props.onChange({ ...unary(), operand })}
-          reportInvalid={props.reportInvalid} />
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={operand => props.onChange({ ...unary(), operand })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
       </div>
     }</Show>
     <Show when={binary()}>{binary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Left" kind="regular" node={binary().left}
-          expectation={childExpectation(binary(), 'left', props.context())}
-          context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={left => props.onChange({ ...binary(), left })}
-          reportInvalid={props.reportInvalid} />
-        <label><code class="formula-token-operation" aria-hidden="true">{operationText(binary().operation)}</code><select aria-label="Operation" value={binary().operation}
-          onChange={event => changeOperation(event.currentTarget.value)}>
-          {operations()}
-        </select></label>
-        <SlotEditor renderTag={props.renderTag} depth={depth} label="Right" kind="regular" node={binary().right}
-          expectation={childExpectation(binary(), 'right', props.context())}
-          context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={right => props.onChange({ ...binary(), right })}
-          reportInvalid={props.reportInvalid} />
+        <FormulaRow node={binary().left} path={childPath(props.path, 'left')} depth={props.depth}
+          roleLabel="Left operand" expectation={childExpectation(binary(), 'left', props.context())}
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={left => props.onChange({ ...binary(), left })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+        <OperatorRow node={binary()} path={childPath(props.path, 'operator')}
+          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          clearSelection={props.clearSelection} onChange={props.onChange} />
+        <FormulaRow node={binary().right} path={childPath(props.path, 'right')} depth={props.depth}
+          roleLabel="Right operand" expectation={childExpectation(binary(), 'right', props.context())}
+          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={right => props.onChange({ ...binary(), right })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
       </div>
     }</Show>
-    <Show when={!conditional() && !range() && !unary() && !binary()}>
-      <SlotEditor renderTag={props.renderTag} depth={depth} node={node()} label="Expression" expectation="any" kind="regular"
-        context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={props.onChange} reportInvalid={props.reportInvalid} />
-    </Show>
   </>;
 }
 
-function RangeGuide(props: {
-  node: FormulaRange;
-  depth: number;
-  context: ContextGetter;
-  onChange: (next: FormulaRange) => void;
-  reportInvalid: ReportInvalid;
-  onSelect: SelectSlot;
-  renderTag: RenderTag;
-  forceCollapsed?: boolean;
+interface FormulaRowProps extends TreeProps {
+  readonly node: FormulaExpression;
+  readonly path: string;
+  readonly depth: number;
+  readonly roleLabel: string;
+  readonly visibleLabel?: string;
+  readonly expectation: Expectation;
+  readonly onChange: (next: FormulaExpression) => void;
+}
+
+function FormulaRow(props: FormulaRowProps) {
+  const node = () => props.node;
+  const context = () => props.context();
+  const composite = () => isCompositeFormula(node());
+  const expanded = () => props.expandedPaths().has(props.path);
+  const selected = () => {
+    const current = props.selection();
+    return current?.kind === 'value' && current.path === props.path;
+  };
+  const rowText = createMemo(() => formatStructuredOperand(node(), context()));
+  const [slotDiagnostics, setSlotDiagnostics] = createSignal<readonly FormulaDiagnostic[]>([]);
+  let rowElement: HTMLDivElement | undefined;
+
+  function select() {
+    props.selectPart({ kind: 'value', path: props.path, accepts: type => matchesExpectation(type, props.expectation) });
+  }
+  function toggle() {
+    const invalid = rowElement?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (composite() && expanded() && invalid) { invalid.focus(); return; }
+    props.togglePath(props.path);
+  }
+
+  return <div ref={rowElement} class="formula-row"
+    role="group" aria-label={`${props.roleLabel} slot`}
+    data-formula-path={props.path}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && selected()) {
+        event.preventDefault();
+        event.stopPropagation();
+        props.clearSelection();
+      }
+    }}>
+    <div class="formula-row-line" onClick={event => {
+      if ((event.target as HTMLElement).closest('.formula-value-chevron')) return;
+      select();
+    }}>
+      <Show when={props.visibleLabel}>{label => <span class="formula-row-label">{label()}</span>}</Show>
+      <button type="button" class="formula-token-button"
+        aria-label={`${rowText()} · ${props.roleLabel}`}
+        aria-pressed={selected() ? 'true' : undefined}
+        onClick={event => { event.stopPropagation(); select(); }}>
+        <FormulaTokens text={rowText()} label={props.path === '' ? 'Compact formula' : undefined} />
+      </button>
+      {props.renderTag(node(), {
+        label: props.roleLabel,
+        composite: composite(),
+        get expanded() { return expanded(); },
+        toggle,
+      })}
+    </div>
+    <Show when={composite()}>
+      <CompositeEditor node={node()} path={props.path} roleLabel={props.roleLabel}
+        expectation={props.expectation} selected={selected()} context={props.context}
+        onChange={props.onChange} reportInvalid={props.reportInvalid}
+        clearSelection={props.clearSelection} diagnostics={slotDiagnostics} setDiagnostics={setSlotDiagnostics} />
+    </Show>
+    <Show when={!composite()}>
+      <LeafEditor node={node()} roleLabel={props.roleLabel} expectation={props.expectation}
+        selected={selected()} context={props.context}
+        onChange={props.onChange} reportInvalid={props.reportInvalid} />
+    </Show>
+    <Show when={composite() && expanded()}>
+      <div class={props.depth >= 4 ? 'formula-children formula-children-deep' : 'formula-children'}>
+        <FormulaChildren node={node()} path={props.path} depth={props.depth + 1}
+          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          clearSelection={props.clearSelection} onChange={props.onChange}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+      </div>
+    </Show>
+  </div>;
+}
+
+function OperatorRow(props: {
+  readonly node: FormulaUnary | FormulaBinary;
+  readonly path: string;
+  readonly context: ContextGetter;
+  readonly selection: () => CanvasSelection | undefined;
+  readonly selectPart: SelectPart;
+  readonly clearSelection: (discard?: boolean) => void;
+  readonly onChange: (next: FormulaExpression) => void;
+}) {
+  const selected = () => {
+    const current = props.selection();
+    return current?.kind === 'operation' && current.path === props.path;
+  };
+  const operator = () => operationText(props.node.operation);
+  const operationOptions = () => <>
+    <optgroup label="Unary"><For each={unaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For></optgroup>
+    <optgroup label="Binary"><For each={binaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For></optgroup>
+  </>;
+  function changeOperation(value: string) {
+    const current = props.node;
+    if (Object.hasOwn(formulaOperations.unary, value)) {
+      const operation = value as FormulaUnaryOperation;
+      if (current.kind === 'unary') props.onChange({ ...current, operation });
+      else props.onChange({ kind: 'unary', operation, operand: current.left });
+      return;
+    }
+    if (!Object.hasOwn(formulaOperations.binary, value)) return;
+    const operation = value as FormulaBinaryOperation;
+    if (current.kind === 'binary') { props.onChange({ ...current, operation }); return; }
+    props.onChange({
+      kind: 'binary', operation, left: current.operand,
+      right: defaultRightForBinary(operation, current.operand, props.context()),
+    });
+  }
+  return <div class="formula-row formula-operator-row" role="group" aria-label="Operator slot"
+    onKeyDown={event => {
+      if (event.key === 'Escape' && selected()) {
+        event.preventDefault();
+        event.stopPropagation();
+        props.clearSelection();
+      }
+    }}>
+    <div class="formula-row-line">
+      <button type="button" class="formula-token-button formula-operator-button"
+        aria-label={`${operator()} · Operation`} aria-pressed={selected() ? 'true' : undefined}
+        onClick={() => props.selectPart({ kind: 'operation', path: props.path })}>
+        <code class="formula-token-operation">{operator()}</code>
+      </button>
+    </div>
+    <Show when={selected()}>
+      <div class="formula-inline-editor">
+        <label class="formula-field">
+          <span class="sr-only">Operation</span>
+          <select aria-label="Operation" value={props.node.operation}
+            onChange={event => changeOperation(event.currentTarget.value)}>
+            {operationOptions()}
+          </select>
+        </label>
+      </div>
+    </Show>
+  </div>;
+}
+
+function LeafEditor(props: {
+  readonly node: FormulaExpression;
+  readonly roleLabel: string;
+  readonly expectation: Expectation;
+  readonly selected: boolean;
+  readonly context: ContextGetter;
+  readonly onChange: (next: FormulaExpression) => void;
+  readonly reportInvalid: ReportInvalid;
+}) {
+  const [invalidValue, setInvalidValue] = createSignal(false);
+  const [invalidCurrency, setInvalidCurrency] = createSignal(false);
+  const invalid = () => invalidValue() || invalidCurrency();
+  const context = () => props.context();
+  const visibleColumns = () => context().visible;
+  const compatibleColumns = createMemo(() => visibleColumns().filter(column => matchesExpectation(columnType(column), props.expectation)));
+  const compatibleGlobals = createMemo(() => context().variables.filter(variable => matchesExpectation(variableType(variable), props.expectation)));
+  const columnId = () => props.node.kind === 'column' ? props.node.column : undefined;
+  const globalId = () => props.node.kind === 'global' ? props.node.variable : undefined;
+  const fixed = () => props.node.kind === 'fixed' ? props.node as FormulaFixed : undefined;
+  function fixedChange(patch: Partial<FormulaFixed>) {
+    const current = props.node;
+    if (current.kind !== 'fixed') return;
+    props.onChange({ ...current, ...patch } as FormulaExpression);
+  }
+  function selectedFixedType(type: FormulaType['type']): FormulaType {
+    if (type !== 'money') return { type };
+    const expectation = props.expectation;
+    if (expectation && typeof expectation === 'object' && 'sibling' in expectation && expectation.sibling !== 'ratio') {
+      return { type, currency: expectation.sibling };
+    }
+    const expected = fixedTypeForExpectation(expectation);
+    return expected.type === 'money' ? expected : { type: 'money', currency: 'USD' };
+  }
+  const replacementTypes = () => fixedTypes
+    .map(item => ({ label: item.label, type: selectedFixedType(item.type) }))
+    .filter(item => matchesExpectation(item.type, props.expectation));
+
+  function wrapOperation(value: string) {
+    if (Object.hasOwn(formulaOperations.unary, value)) {
+      props.onChange({ kind: 'unary', operation: value as FormulaUnaryOperation, operand: props.node });
+      return;
+    }
+    if (!Object.hasOwn(formulaOperations.binary, value)) return;
+    const operation = value as FormulaBinaryOperation;
+    props.onChange({
+      kind: 'binary', operation, left: props.node,
+      right: defaultRightForBinary(operation, props.node, context()),
+    });
+  }
+  return <Show when={props.selected || invalid()}>
+    <div class="formula-inline-editor" hidden={!props.selected}>
+      <Show when={props.node.kind === 'column'}>
+        <label class="formula-field">
+          <span class="sr-only">{props.roleLabel} column</span>
+          <select aria-label={`${props.roleLabel} column`} value={columnId() ?? ''}
+            onChange={event => props.onChange({ kind: 'column', column: event.currentTarget.value as ColumnId })}>
+            <option value="">Choose a column</option>
+            <Show when={columnId() !== undefined && !compatibleColumns().some(column => column.id === columnId())}>
+              <option value={columnId() ?? ''}>
+                {visibleColumns().find(column => column.id === columnId())?.label ?? 'Unavailable'} (incompatible)
+              </option>
+            </Show>
+            <For each={compatibleColumns()}>{column => <option value={column.id}>{column.label}</option>}</For>
+          </select>
+        </label>
+      </Show>
+      <Show when={props.node.kind === 'global'}>
+        <label class="formula-field">
+          <span class="sr-only">{props.roleLabel} global</span>
+          <select aria-label={`${props.roleLabel} global`} value={globalId() ?? ''}
+            onChange={event => props.onChange({ kind: 'global', variable: event.currentTarget.value as ProjectVariable['id'] })}>
+            <option value="">Choose a global</option>
+            <Show when={globalId() !== undefined && !compatibleGlobals().some(variable => variable.id === globalId())}>
+              <option value={globalId() ?? ''}>
+                {context().variables.find(variable => variable.id === globalId())?.name ?? 'Unavailable'} (incompatible)
+              </option>
+            </Show>
+            <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
+          </select>
+        </label>
+      </Show>
+      <Show when={fixed()}>{fixed =>
+        <>
+          <label class="formula-field">
+            <span class="sr-only">{props.roleLabel} type</span>
+            <select aria-label={`${props.roleLabel} type`} value={fixed().type}
+              onChange={event => props.onChange(formulaTypeOfFixed(selectedFixedType(event.currentTarget.value as FormulaType['type'])))}>
+              <For each={fixedTypes}>{item => <option value={item.type} disabled={fixed().type !== item.type &&
+                !matchesExpectation(selectedFixedType(item.type), props.expectation)}>{item.label}</option>}</For>
+            </select>
+          </label>
+          <Show when={fixed().type === 'money' || fixed().type === 'ratio'
+            ? fixed() as Extract<FormulaFixed, { type: 'money' | 'ratio' }> : undefined}>{numeric =>
+            <GuidedField label={`${props.roleLabel} value`} value={numericDisplay(numeric().value)}
+              kind={numeric().type} reportInvalid={props.reportInvalid} hideLabel onInvalidChange={setInvalidValue}
+              onChange={value => fixedChange({ value: Number(value) })} />
+          }</Show>
+          <Show when={fixed().type === 'money' && fixed() as Extract<FormulaFixed, { type: 'money' }>}>{money =>
+            <GuidedField label={`${props.roleLabel} currency`} value={money().currency}
+              kind="currency" reportInvalid={props.reportInvalid} hideLabel onInvalidChange={setInvalidCurrency}
+              onChange={currency => fixedChange({ currency: String(currency) })} />
+          }</Show>
+          <Show when={fixed().type === 'boolean'}>
+            <label class="formula-field">
+              <span class="sr-only">{props.roleLabel} value</span>
+              <select aria-label={`${props.roleLabel} value`}
+                value={fixed()?.type === 'boolean' ? String(fixed()?.value) : 'false'}
+                onChange={event => fixedChange({ value: event.currentTarget.value === 'true' })}>
+                <option value="true">TRUE</option><option value="false">FALSE</option>
+              </select>
+            </label>
+          </Show>
+          <Show when={fixed().type === 'text'}>
+            <label class="formula-field">
+              <span class="sr-only">{props.roleLabel} value</span>
+              <input aria-label={`${props.roleLabel} value`}
+                value={fixed()?.type === 'text' ? String(fixed()?.value) : ''}
+                onInput={event => fixedChange({ value: event.currentTarget.value })} />
+            </label>
+          </Show>
+        </>
+      }</Show>
+      <label class="formula-field">
+        <span class="sr-only">Replace {props.roleLabel}</span>
+        <select aria-label={`Replace ${props.roleLabel}`} disabled={invalid()} value=""
+          onChange={event => {
+            const [kind, position] = event.currentTarget.value.split(':');
+            const index = Number(position);
+            event.currentTarget.value = '';
+            if (kind === 'column') props.onChange({ kind, column: compatibleColumns()[index].id });
+            if (kind === 'global') props.onChange({ kind, variable: compatibleGlobals()[index].id });
+            if (kind === 'fixed') props.onChange(formulaTypeOfFixed(replacementTypes()[index].type));
+          }}>
+          <option value="">Replace token…</option>
+          <Show when={props.node.kind !== 'column' && compatibleColumns().length}>
+            <optgroup label="Columns">
+              <For each={compatibleColumns()}>{(column, index) =>
+                <option value={`column:${index()}`}>{column.label}</option>}
+              </For>
+            </optgroup>
+          </Show>
+          <Show when={props.node.kind !== 'global' && compatibleGlobals().length}>
+            <optgroup label="Globals">
+              <For each={compatibleGlobals()}>{(variable, index) =>
+                <option value={`global:${index()}`}>{variable.name}</option>}
+              </For>
+            </optgroup>
+          </Show>
+          <Show when={props.node.kind !== 'fixed' && replacementTypes().length}>
+            <optgroup label="Literals">
+              <For each={replacementTypes()}>{(item, index) =>
+                <option value={`fixed:${index()}`}>{item.label}</option>}
+              </For>
+            </optgroup>
+          </Show>
+        </select>
+      </label>
+      <label class="formula-field formula-wrap">
+        <span class="sr-only">Wrap in operation</span>
+        <select aria-label={`Wrap ${props.roleLabel} in operation`} disabled={invalid()} value=""
+          onChange={event => {
+            const value = event.currentTarget.value;
+            if (!value) return;
+            wrapOperation(value);
+            event.currentTarget.value = '';
+          }}>
+          <option value="">Wrap in operation…</option>
+          <optgroup label="Unary">
+            <For each={unaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For>
+          </optgroup>
+          <optgroup label="Binary">
+            <For each={binaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For>
+          </optgroup>
+        </select>
+      </label>
+    </div>
+  </Show>;
+}
+
+function CompositeEditor(props: {
+  readonly node: FormulaExpression;
+  readonly path: string;
+  readonly roleLabel: string;
+  readonly expectation: Expectation;
+  readonly selected: boolean;
+  readonly context: ContextGetter;
+  readonly onChange: (next: FormulaExpression) => void;
+  readonly reportInvalid: ReportInvalid;
+  readonly clearSelection: (discard?: boolean) => void;
+  readonly diagnostics: () => readonly FormulaDiagnostic[];
+  readonly setDiagnostics: (diagnostics: readonly FormulaDiagnostic[]) => void;
+}) {
+  const [text, setText] = createSignal(formatFormula(props.node, props.context()));
+  let textArea: HTMLTextAreaElement | undefined;
+  let wasSelected = false;
+  let lastPath = props.path;
+  createEffect(() => ({
+    selected: props.selected,
+    path: props.path,
+    diagnostics: props.diagnostics().length,
+  }), state => {
+    if (state.selected && (!wasSelected || lastPath !== state.path) && state.diagnostics === 0) {
+      setText(formatFormula(props.node, props.context()));
+    }
+    wasSelected = state.selected;
+    lastPath = state.path;
+  });
+  onCleanup(() => {
+    const removed = textArea;
+    if (removed) queueMicrotask(() => props.reportInvalid(removed, false));
+    props.setDiagnostics([]);
+  });
+  const mounted = () => props.selected || props.diagnostics().length > 0;
+  function setDiagnostics(diagnostics: readonly FormulaDiagnostic[]) {
+    props.setDiagnostics(diagnostics);
+    if (textArea) props.reportInvalid(textArea, diagnostics.length > 0);
+  }
+  function update(value: string) {
+    setText(value);
+    const bound = bindText(value, props.context());
+    if (!bound.tree) { setDiagnostics(bound.diagnostics ?? []); return; }
+    const result = prepareFormula(bound.tree, props.context(), { spans: bound.spans });
+    if (!result.ok) { setDiagnostics(result.diagnostics); return; }
+    if (!matchesExpectation(result.prepared.type, props.expectation)) {
+      setDiagnostics([{
+        severity: 'error', code: 'formula-type', span: { start: 0, end: value.length },
+        message: 'This formula type is incompatible with the slot.',
+      }]);
+      return;
+    }
+    setDiagnostics([]);
+    props.onChange(bound.tree);
+  }
+  return <Show when={mounted()}>
+    <div class="formula-inline-editor" hidden={!props.selected}>
+      <FormulaTextField label={`${props.roleLabel} expression`} text={text()}
+        columns={props.context().columns} variables={props.context().variables} rows={2}
+        filterColumn={column => props.context().visible.includes(column)}
+        filterGlobal={variable => matchesExpectation(variableType(variable), props.expectation)}
+        invalid={props.diagnostics().length > 0}
+        fieldRef={element => { textArea = element; }}
+        onInput={value => update(value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (props.diagnostics().length === 0) props.clearSelection();
+            else props.reportInvalid(event.currentTarget, true);
+          }
+        }} />
+      <Show when={props.diagnostics().length}>
+        <p class="formula-inline-error">{formatDiagnostic(props.diagnostics()[0])}</p>
+      </Show>
+    </div>
+  </Show>;
+}
+
+function RangeChildren(props: TreeProps & {
+  readonly range: FormulaRange;
+  readonly path: string;
+  readonly depth: number;
+  readonly onChange: (next: FormulaExpression) => void;
 }) {
   const context = () => props.context();
-  const node = () => props.node;
-  const depth = props.depth;
+  const range = () => props.range;
   type Branch = FormulaRange['branches'][number];
   const branchKeys = new WeakMap<Branch, object>();
   function branchKey(branch: Branch) {
@@ -922,7 +1407,7 @@ function RangeGuide(props: {
     branchKeys.set(replacement, branchKey(branch));
     return replacement;
   }
-  const selectorType = createMemo(() => inferType(node().selector, context()));
+  const selectorType = createMemo(() => inferType(range().selector, context()));
   const resolveCutoff = (cutoff: FormulaCutoff): { value?: number; type?: FormulaType; isGlobal: boolean; percentage?: boolean; error?: string } => {
     if (cutoff.kind === 'fixed') {
       return {
@@ -940,12 +1425,12 @@ function RangeGuide(props: {
     return { value: variable.value, type, isGlobal: true, percentage: variable.type === 'percentage' };
   };
   const issues = createMemo(() => {
-    const result: (string | undefined)[] = node().branches.map(() => undefined);
+    const result: (string | undefined)[] = range().branches.map(() => undefined);
     const selector = selectorType();
     if (!selector || (selector.type !== 'ratio' && selector.type !== 'money')) return result;
     let previous: number | undefined;
-    for (let index = 0; index < node().branches.length; index++) {
-      const resolved = resolveCutoff(node().branches[index].cutoff);
+    for (let index = 0; index < range().branches.length; index++) {
+      const resolved = resolveCutoff(range().branches[index].cutoff);
       const type = resolved.type;
       const value = resolved.value;
       if (resolved.error) { result[index] = resolved.error; break; }
@@ -960,62 +1445,64 @@ function RangeGuide(props: {
     return result;
   });
   const firstIssue = () => issues().findIndex(issue => issue !== undefined);
-  const formatCutoff = (cutoff: ReturnType<typeof resolveCutoff>) => cutoff.percentage
+  const formatCutoffValue = (cutoff: ReturnType<typeof resolveCutoff>) => cutoff.percentage
     ? new Intl.NumberFormat('en', { style: 'percent', maximumSignificantDigits: 15 }).format(cutoff.value!)
     : numericDisplay(cutoff.value!);
   const interval = (index: number): string => {
     if (firstIssue() >= 0 && firstIssue() <= index) return '';
-    const current = resolveCutoff(node().branches[index].cutoff);
+    const current = resolveCutoff(range().branches[index].cutoff);
     if (current.value === undefined) return '';
-    const previous = index > 0 ? resolveCutoff(node().branches[index - 1].cutoff) : undefined;
-    const part = `${previous ? `> ${formatCutoff(previous)} and ` : ''}≤ ${formatCutoff(current)}`;
-    return current.isGlobal ? `Current ${formatCutoff(current)} · ${part}` : part;
+    const previous = index > 0 ? resolveCutoff(range().branches[index - 1].cutoff) : undefined;
+    const part = `${previous ? `> ${formatCutoffValue(previous)} and ` : ''}≤ ${formatCutoffValue(current)}`;
+    return current.isGlobal ? `Current ${formatCutoffValue(current)} · ${part}` : part;
   };
   const otherwiseInterval = () => {
-    const last = node().branches.at(-1);
-    return last && firstIssue() < 0 ? `> ${formatCutoff(resolveCutoff(last.cutoff))}` : undefined;
+    const last = range().branches.at(-1);
+    return last && firstIssue() < 0 ? `> ${formatCutoffValue(resolveCutoff(last.cutoff))}` : undefined;
   };
   const compatibleGlobals = () => {
     const selector = selectorType();
-    return context().variables.filter(variable => {
-      const type = variableType(variable);
-      return sameType(type, selector ?? { type: 'ratio' });
-    });
+    return context().variables.filter(variable => sameType(variableType(variable), selector ?? { type: 'ratio' }));
   };
   function defaultCutoff(): FormulaCutoff {
     const selector = selectorType();
     if (selector?.type === 'money') return { kind: 'fixed', type: 'money', currency: selector.currency, value: 0 };
     return { kind: 'fixed', type: 'ratio', value: 0 };
   }
-  function updateBranch(index: number, patch: Partial<FormulaRange['branches'][number]>) {
-    props.onChange({ ...node(), branches: node().branches.map((branch, i) => i === index ? replaceBranch(branch, patch) : branch) });
+  function updateBranch(index: number, patch: Partial<Branch>) {
+    props.onChange({
+      ...range(),
+      branches: range().branches.map((branch, i) => i === index ? replaceBranch(branch, patch) : branch),
+    });
   }
   function cutoffSource(index: number, source: 'fixed' | 'global') {
-    if (source === 'fixed') {
-      updateBranch(index, { cutoff: defaultCutoff() });
-      return;
-    }
+    if (source === 'fixed') { updateBranch(index, { cutoff: defaultCutoff() }); return; }
     const variable = compatibleGlobals()[0];
     if (variable) updateBranch(index, { cutoff: { kind: 'global', variable: variable.id } });
   }
   function addCutoff() {
-    const branches = node().branches;
+    const branches = range().branches;
     let cutoff = defaultCutoff();
     const previous = branches.length ? resolveCutoff(branches[branches.length - 1].cutoff) : undefined;
     if (previous?.value !== undefined && previous.type) {
       if (previous.type.type === 'money') cutoff = { kind: 'fixed', type: 'money', currency: previous.type.currency, value: previous.value + 1 };
       else cutoff = { kind: 'fixed', type: 'ratio', value: previous.value + 1 };
     }
-    const resultType = inferType(node().otherwise, context()) ?? { type: 'ratio' as const };
+    const resultType = inferType(range().otherwise, context()) ?? { type: 'ratio' as const };
     const result = formulaTypeOfFixed(resultType);
-    props.onChange({ ...node(), branches: [...branches, { cutoff, result }] });
+    props.onChange({ ...range(), branches: [...branches, { cutoff, result }] });
   }
   function removeCutoff(index: number) {
-    props.onChange({ ...node(), branches: node().branches.filter((_, i) => i !== index) });
+    props.clearSelection(true);
+    const branches = range().branches;
+    for (let removed = index; removed < branches.length; removed++) {
+      props.togglePath(childPath(props.path, `branches/${removed}`), true);
+    }
+    props.onChange({ ...range(), branches: branches.filter((_, i) => i !== index) });
   }
   function changeSelector(selector: FormulaExpression) {
     const nextType = inferType(selector, context()) ?? selectorType();
-    const branches = node().branches.map(branch => {
+    const branches = range().branches.map(branch => {
       if (branch.cutoff.kind !== 'fixed') return branch;
       if (nextType?.type === 'ratio' && branch.cutoff.type === 'money') {
         return replaceBranch(branch, { cutoff: { kind: 'fixed' as const, type: 'ratio' as const, value: branch.cutoff.value } });
@@ -1028,381 +1515,105 @@ function RangeGuide(props: {
       }
       return branch;
     });
-    props.onChange({ ...node(), selector, branches });
+    props.onChange({ ...range(), selector, branches });
   }
 
   return <div class="formula-range" role="group" aria-label="Range switch expression">
-    <SlotEditor renderTag={props.renderTag} depth={depth} label="Compare" kind="regular" node={node().selector} expectation="numeric"
-      context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={changeSelector} reportInvalid={props.reportInvalid} />
+    <FormulaRow node={range().selector} path={childPath(props.path, 'selector')} depth={props.depth}
+      roleLabel="Compare" visibleLabel="Compare" expectation="numeric"
+      context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      onChange={changeSelector} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+      expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
     <div class="range-rows">
       <div class="range-row-headings" aria-hidden="true"><span>Up to, inclusive</span><span>Return</span></div>
-      <For each={node().branches} keyed={branchKey}>{(branch, index) => {
+      <For each={range().branches} keyed={branchKey}>{(branch, index) => {
         const number = () => index() + 1;
         const cutoff = () => branch().cutoff;
         const fixedCutoff = () => cutoff().kind === 'fixed' ? cutoff() as Extract<FormulaCutoff, { kind: 'fixed' }> : undefined;
         const globalCutoff = () => cutoff().kind === 'global' ? cutoff() as Extract<FormulaCutoff, { kind: 'global' }> : undefined;
-        return <div class="range-row" role="group" aria-label={`Range row ${number()}`}
-          data-formula-invalid-cutoff={firstIssue() === index() ? 'true' : undefined}>
-          <div class="range-cutoff">
-            <label>Cutoff {number()} source<select aria-label={`Cutoff ${number()} source`} value={cutoff().kind}
-              onChange={event => cutoffSource(index(), event.currentTarget.value as 'fixed' | 'global')}>
-              <option value="fixed">Fixed</option>
-              <option value="global" disabled={!compatibleGlobals().length}>Global</option>
-            </select></label>
-            <Show when={fixedCutoff()} fallback={
-              <label>Cutoff {number()} global<select aria-label={`Cutoff ${number()} global`}
-                value={globalCutoff()?.variable ?? ''}
-                onChange={event => updateBranch(index(), { cutoff: { kind: 'global', variable: event.currentTarget.value as ProjectVariable['id'] } })}>
-                <option value="">Select a global</option>
-                <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
-              </select></label>
-            }>{fixed => <>
-              <GuidedField label={`Cutoff ${number()} value`} value={numericDisplay(fixed().value)}
-                kind={fixed().type} reportInvalid={props.reportInvalid}
-                onChange={value => updateBranch(index(), { cutoff: { ...fixed(), value: Number(value) } })} />
-              <Show when={fixed().type === 'money' && fixed() as Extract<FormulaCutoff, { kind: 'fixed'; type: 'money' }>}>{money =>
-                <GuidedField label={`Cutoff ${number()} currency`} value={money().currency}
-                  kind="currency" reportInvalid={props.reportInvalid}
-                  onChange={currency => updateBranch(index(), { cutoff: { ...money(), currency: String(currency) } })} />
-              }</Show>
-            </>}</Show>
+        const cutoffPath = () => childPath(props.path, `branches/${index()}/cutoff`);
+        const cutoffSelected = () => {
+          const current = props.selection();
+          return current?.kind === 'cutoff' && current.path === props.path && current.index === index();
+        };
+        const cutoffText = () => formatFormula(cutoff(), context());
+        return <div class="range-row" role="group" aria-label={`Range row ${number()}`}>
+          <div class="formula-row formula-cutoff-row" role="group" aria-label={`Cutoff ${number()} slot`}
+            data-formula-path={cutoffPath()}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && cutoffSelected()) {
+                event.preventDefault();
+                event.stopPropagation();
+                props.clearSelection();
+              }
+            }}>
+            <div class="formula-row-line" onClick={() => props.selectPart({ kind: 'cutoff', path: props.path, index: index() })}>
+              <span class="formula-row-label">Cutoff {number()}</span>
+              <button type="button" class="formula-token-button"
+                aria-label={`${cutoffText()} · Cutoff ${number()}`}
+                aria-pressed={cutoffSelected() ? 'true' : undefined}
+                onClick={event => { event.stopPropagation(); props.selectPart({ kind: 'cutoff', path: props.path, index: index() }); }}>
+                <FormulaTokens text={cutoffText()} />
+              </button>
+            </div>
+            <Show when={firstIssue() === index()}>
+              <p class="formula-inline-error">{issues()[index()]}</p>
+            </Show>
+            <Show when={interval(index())}>
+              {text => <p class="range-interval">{text()}</p>}
+            </Show>
+            <div class="formula-inline-editor" hidden={!cutoffSelected()}>
+              <div class="range-cutoff">
+                <label class="formula-field">
+                  <span>Source</span>
+                  <select aria-label={`Cutoff ${number()} source`} value={cutoff().kind}
+                    onChange={event => cutoffSource(index(), event.currentTarget.value as 'fixed' | 'global')}>
+                    <option value="fixed">Fixed</option>
+                    <option value="global" disabled={!compatibleGlobals().length}>Global</option>
+                  </select>
+                </label>
+                <Show when={fixedCutoff()} fallback={
+                  <label class="formula-field">
+                    <span>Global</span>
+                    <select aria-label={`Cutoff ${number()} global`} value={globalCutoff()?.variable ?? ''}
+                      onChange={event => updateBranch(index(), { cutoff: { kind: 'global', variable: event.currentTarget.value as ProjectVariable['id'] } })}>
+                      <option value="">Select a global</option>
+                      <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
+                    </select>
+                  </label>
+                }>{fixed => <>
+                  <GuidedField label={`Cutoff ${number()} value`} value={numericDisplay(fixed().value)}
+                    kind={fixed().type} reportInvalid={props.reportInvalid}
+                    onChange={value => updateBranch(index(), { cutoff: { ...fixed(), value: Number(value) } })} />
+                  <Show when={fixed().type === 'money' && fixed() as Extract<FormulaCutoff, { kind: 'fixed'; type: 'money' }>}>{money =>
+                    <GuidedField label={`Cutoff ${number()} currency`} value={money().currency}
+                      kind="currency" reportInvalid={props.reportInvalid}
+                      onChange={currency => updateBranch(index(), { cutoff: { ...money(), currency: String(currency) } })} />
+                  }</Show>
+                </>}</Show>
+                <button type="button" class="range-remove" aria-label={`Remove cutoff ${number()}`}
+                  onClick={() => removeCutoff(index())}>Remove</button>
+              </div>
+            </div>
           </div>
-          <SlotEditor renderTag={props.renderTag} depth={depth} label={`Return ${number()}`} kind="regular"
-            node={branch().result} expectation={childExpectation(node(), 'return', context())}
-            context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={result => updateBranch(index(), { result })}
-            reportInvalid={props.reportInvalid} />
-          <Show when={firstIssue() === index()}><p class="formula-inline-error">{issues()[index()]}</p></Show>
-          <Show when={interval(index())}><p class="range-interval">{interval(index())}</p></Show>
-          <button type="button" class="range-remove" aria-label={`Remove cutoff ${number()}`} onClick={() => removeCutoff(index())}>Remove</button>
+          <FormulaRow node={branch().result} path={childPath(props.path, `branches/${index()}/result`)} depth={props.depth}
+            roleLabel={`Return ${number()}`} visibleLabel={`Return ${number()}`}
+            expectation={childExpectation(range(), 'return', context())}
+            context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+            onChange={result => updateBranch(index(), { result })}
+            reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+            expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
         </div>;
       }}</For>
     </div>
-    <button type="button" disabled={node().branches.length >= formulaLimits.rangeBranches} onClick={addCutoff}>Add cutoff</button>
-    <Show when={otherwiseInterval()}>{interval => <p class="range-interval">Otherwise {interval()}</p>}</Show>
-    <SlotEditor renderTag={props.renderTag} depth={depth} label="Otherwise" kind="regular" node={node().otherwise}
-      expectation={childExpectation(node(), 'otherwise', context())}
-      context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={otherwise => props.onChange({ ...node(), otherwise })}
-      reportInvalid={props.reportInvalid} />
-  </div>;
-}
-
-function SlotEditor(props: {
-  node: FormulaExpression;
-  label: string;
-  expectation: Expectation;
-  kind: 'regular' | 'condition';
-  depth: number;
-  context: ContextGetter;
-  onChange: (next: FormulaExpression) => void;
-  reportInvalid: ReportInvalid;
-  onSelect: SelectSlot;
-  renderTag: RenderTag;
-  forceCollapsed?: boolean;
-}) {
-  const isComplex = () => isComplexExpression(props.node);
-  const [expanded, setExpanded] = createSignal(!isComplex() || (!props.forceCollapsed && props.depth < 3));
-  const [compactChildren, setCompactChildren] = createSignal(false);
-  const [editingText, setEditingText] = createSignal(false);
-  const [slotText, setSlotText] = createSignal('');
-  const [slotDiagnostics, setSlotDiagnostics] = createSignal<readonly FormulaDiagnostic[]>([]);
-  let slot: HTMLDivElement | undefined;
-  const context = () => props.context();
-  const sourceKind = () => {
-    const current = props.node;
-    if (current.kind === 'column' || current.kind === 'fixed' || current.kind === 'global') return current.kind;
-    return 'expression';
-  };
-  const sourceOptions = () => {
-    return [{ value: 'column', label: 'Column' }, { value: 'fixed', label: 'Fixed' }, { value: 'global', label: 'Global' }, { value: 'expression', label: 'Expression' }];
-  };
-  const visibleColumns = () => context().visible;
-  const compatibleColumns = createMemo(() => visibleColumns().filter(column => matchesExpectation(columnType(column), props.expectation)));
-  const compatibleGlobals = createMemo(() => context().variables.filter(variable => matchesExpectation(variableType(variable), props.expectation)));
-  const columnId = () => props.node.kind === 'column' ? props.node.column : undefined;
-  const globalId = () => props.node.kind === 'global' ? props.node.variable : undefined;
-  const summary = () => formatFormula(props.node, context());
-  function changeSource(source: string) {
-    const current = props.node;
-    if (source === sourceKind()) return;
-    if (source === 'column') {
-      const column = compatibleColumns()[0];
-      if (!column) return;
-      props.onChange({ kind: 'column', column: column.id });
-      return;
-    }
-    if (source === 'fixed') {
-      const currentType = inferType(current, context());
-      const type = currentType && matchesExpectation(currentType, props.expectation)
-        ? currentType : fixedTypeForExpectation(props.expectation);
-      props.onChange(formulaTypeOfFixed(type));
-      return;
-    }
-    if (source === 'global') {
-      const variable = compatibleGlobals()[0];
-      if (!variable) return;
-      props.onChange({ kind: 'global', variable: variable.id });
-      return;
-    }
-    props.onChange(wrapAsExpression(current, context()));
-  }
-  function columnChange(columnId: string) {
-    props.onChange({ kind: 'column', column: columnId as ColumnId });
-  }
-  function globalChange(variableId: string) {
-    props.onChange({ kind: 'global', variable: variableId as ProjectVariable['id'] });
-  }
-  function fixedChange(patch: Partial<FormulaFixed>) {
-    const current = props.node;
-    if (current.kind !== 'fixed') return;
-    props.onChange({ ...current, ...patch } as FormulaExpression);
-  }
-  function selectedFixedType(type: FormulaType['type']): FormulaType {
-    if (type !== 'money') return { type };
-    const expectation = props.expectation;
-    if (expectation && typeof expectation === 'object' && 'sibling' in expectation && expectation.sibling !== 'ratio') {
-      return { type, currency: expectation.sibling };
-    }
-    const expected = fixedTypeForExpectation(expectation);
-    return expected.type === 'money' ? expected : { type: 'money', currency: 'USD' };
-  }
-  const [applyIssue, setApplyIssue] = createSignal('');
-  function expandSlot() {
-    setCompactChildren(true);
-    setExpanded(true);
-    queueMicrotask(() => slot?.querySelector('select')?.focus());
-  }
-  function foldSlot() {
-    closeTextEditor();
-    setApplyIssue('');
-    setExpanded(false);
-    queueMicrotask(() => {
-      slot?.focus();
-      rememberPart();
-    });
-  }
-  function applySlot() {
-    const invalid = slot?.querySelector<HTMLElement>(invalidFormulaField);
-    if (invalid) { invalid.focus(); return; }
-    const type = inferType(props.node, context());
-    if (!type || !matchesExpectation(type, props.expectation)) {
-      setApplyIssue('Complete this part with a compatible formula before applying it.');
-      return;
-    }
-    foldSlot();
-  }
-  function collapseSlot() {
-    const invalid = slot?.querySelector<HTMLElement>(invalidFormulaField);
-    if (invalid) invalid.focus();
-    else foldSlot();
-  }
-  function slotKeyDown(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
-    const target = event.target as HTMLElement;
-    if (event.isComposing || target.closest('.formula-slot') !== event.currentTarget) return;
-    if (event.defaultPrevented) {
-      if (event.key === 'Enter') queueMicrotask(rememberPart);
-      return;
-    }
-    if (event.key === 'Enter' && expanded() && (target === slot || target instanceof HTMLInputElement)) {
-      event.preventDefault();
-      applySlot();
-    } else if (event.key === 'Escape' && expanded() && !(target instanceof HTMLSelectElement)) {
-      if (slot?.querySelector(invalidFormulaField)) return;
-      event.preventDefault();
-      foldSlot();
-    } else if (target === slot && ((event.key === '[' && compatibleColumns().length)
-      || (event.key === '{' && compatibleGlobals().length))) {
-      event.preventDefault();
-      setExpanded(true);
-      openTextEditor(event.key);
-    }
-  }
-  let textArea: HTMLTextAreaElement | undefined;
-  function setTextDiagnostics(diagnostics: readonly FormulaDiagnostic[]) {
-    setSlotDiagnostics(diagnostics);
-    if (textArea) props.reportInvalid(textArea, diagnostics.length > 0);
-  }
-  function closeTextEditor() {
-    setTextDiagnostics([]);
-    setEditingText(false);
-    textArea = undefined;
-  }
-  onCleanup(() => {
-    const removed = textArea;
-    if (removed) queueMicrotask(() => props.reportInvalid(removed, false));
-  });
-
-  function openTextEditor(reference?: '[' | '{') {
-    if (!reference && editingText()) { closeTextEditor(); return; }
-    if (reference) {
-      setSlotText(reference);
-      setTextDiagnostics([{ severity: 'error', code: 'formula-syntax', message: 'Choose a reference.' }]);
-    } else setSlotText(formatFormula(props.node, context()));
-    setEditingText(true);
-    queueMicrotask(() => {
-      if (textArea) props.reportInvalid(textArea, slotDiagnostics().length > 0);
-      textArea?.focus();
-    });
-  }
-  function updateSlotText(text: string) {
-    setSlotText(text);
-    const bound = bindText(text, context());
-    if (!bound.tree) { setTextDiagnostics(bound.diagnostics ?? []); return; }
-    const result = prepareFormula(bound.tree, context(), { spans: bound.spans });
-    if (!result.ok) { setTextDiagnostics(result.diagnostics); return; }
-    if (!matchesExpectation(result.prepared.type, props.expectation)) {
-      setTextDiagnostics([{
-        severity: 'error', code: 'formula-type', span: { start: 0, end: text.length },
-        message: 'This formula type is incompatible with the slot.',
-      }]);
-      return;
-    }
-    setTextDiagnostics([]);
-    props.onChange(bound.tree);
-  }
-
-  const columnFilter = (column: Column) => context().visible.includes(column) && matchesExpectation(columnType(column), props.expectation);
-  const globalFilter = (variable: ProjectVariable) => matchesExpectation(variableType(variable), props.expectation);
-  function rememberPart() {
-    if (!slot?.isConnected) return;
-    props.onSelect({ element: slot, expression: props.node,
-      accepts: type => matchesExpectation(type, props.expectation), finishPaste: foldSlot });
-  }
-  function selectPart(event: Event) {
-    const target = event.target as HTMLElement;
-    // A chevron is a visibility control, independent of operand selection.
-    if (target.closest('.formula-value-wrap')) return;
-    if (target.closest('.formula-slot') === slot) rememberPart();
-  }
-  function refreshPart(event: Event) {
-    if ((event.target as HTMLElement).closest('.formula-slot') === slot) queueMicrotask(rememberPart);
-  }
-
-  return <div ref={slot} role="group" aria-label={`${props.label} slot`} tabindex={0}
-    class={props.depth >= 3 ? 'formula-slot formula-slot-deep' : 'formula-slot'}
-    onFocusIn={selectPart} onInput={refreshPart} onChange={refreshPart} onKeyDown={slotKeyDown}>
-    <Show when={expanded()} fallback={
-      <div class="formula-slot-compact-row">
-        <button type="button" class="formula-compact" aria-label={`Expand expression in ${props.label}`} aria-expanded="false"
-          onClick={expandSlot}>
-          <FormulaTokens text={summary()} />
-        </button>
-        {props.renderTag(props.node, { label: props.label, composite: isComplex(), expanded: false, toggle: expandSlot })}
-      </div>
-    }>
-      <div class="formula-slot-header">
-        <label>{props.label}
-          <select aria-label={props.label} value={sourceKind()} onChange={event => changeSource(event.currentTarget.value)}>
-            <For each={sourceOptions()}>{option =>
-              <option value={option.value} disabled={option.value !== sourceKind() &&
-                ((option.value === 'column' && !compatibleColumns().length) || (option.value === 'global' && !compatibleGlobals().length))}>{option.label}</option>
-            }</For>
-          </select>
-        </label>
-        <Show when={isComplex()}>
-          <button type="button" class="formula-expand" aria-label={`Collapse expression in ${props.label}`}
-            aria-expanded="true" onClick={() => {
-              if (!slot?.querySelector(invalidFormulaField)) foldSlot();
-            }}>Collapse</button>
-          <span class="formula-summary" title={summary()}>{summary()}</span>
-        </Show>
-        <button type="button" class="formula-text-toggle" onClick={() => openTextEditor()}>Edit as text</button>
-        {props.renderTag(props.node, { label: props.label, composite: isComplex(), expanded: true, toggle: collapseSlot })}
-      </div>
-      <Show when={editingText()}>
-        <div class="formula-slot-text">
-          <FormulaTextField label={`${props.label} text`} text={slotText()} columns={context().columns} variables={context().variables}
-            rows={2} filterColumn={columnFilter} filterGlobal={globalFilter}
-            invalid={!!slotDiagnostics().length} fieldRef={element => { textArea = element; }}
-            onInput={text => updateSlotText(text)}
-            onKeyDown={event => {
-              if (event.key === 'Enter') { event.preventDefault(); applySlot(); }
-              else if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                closeTextEditor();
-                queueMicrotask(() => slot?.focus());
-              }
-            }} />
-          <Show when={slotDiagnostics().length}>
-            <p class="formula-inline-error">{formatDiagnostic(slotDiagnostics()[0])}</p>
-          </Show>
-        </div>
-      </Show>
-      <Show when={!editingText()}>
-        <Show when={props.node.kind === 'column'}>
-          <label>{props.label} column<select aria-label={`${props.label} column`} value={columnId() ?? ''}
-            onChange={event => columnChange(event.currentTarget.value)}>
-            <option value="">Choose a column</option>
-            <Show when={columnId() !== undefined && !compatibleColumns().some(column => column.id === columnId())}>
-              <option value={columnId() ?? ''}>
-                {visibleColumns().find(column => column.id === columnId())?.label ?? 'Unavailable'} (incompatible)
-              </option>
-            </Show>
-            <For each={compatibleColumns()}>{column => <option value={column.id}>{column.label}</option>}</For>
-          </select></label>
-        </Show>
-        <Show when={props.node.kind === 'global'}>
-          <label>{props.label} global<select aria-label={`${props.label} global`} value={globalId() ?? ''}
-            onChange={event => globalChange(event.currentTarget.value)}>
-            <option value="">Choose a global</option>
-            <Show when={globalId() !== undefined && !compatibleGlobals().some(variable => variable.id === globalId())}>
-              <option value={globalId() ?? ''}>
-                {context().variables.find(variable => variable.id === globalId())?.name ?? 'Unavailable'} (incompatible)
-              </option>
-            </Show>
-            <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
-          </select></label>
-        </Show>
-        <Show when={props.node.kind === 'fixed'}>
-          <Show when={props.node.kind === 'fixed' ? props.node : undefined}>{fixed => <>
-            <Show when={props.kind !== 'condition'}>
-              <label>{props.label} type<select value={fixed().type} onChange={event =>
-                props.onChange(formulaTypeOfFixed(selectedFixedType(event.currentTarget.value as FormulaType['type'])))}>
-                <For each={fixedTypes}>{item => <option value={item.type} disabled={fixed().type !== item.type &&
-                  !matchesExpectation(selectedFixedType(item.type), props.expectation)}>{item.label}</option>}</For>
-              </select></label>
-            </Show>
-            <Show when={fixed().type === 'money' || fixed().type === 'ratio' ? fixed() as Extract<FormulaFixed, { type: 'money' | 'ratio' }> : undefined}>{numeric =>
-              <GuidedField label={`${props.label} value`} value={numericDisplay(numeric().value)}
-                kind={numeric().type} reportInvalid={props.reportInvalid} onChange={value => fixedChange({ value: Number(value) })} />
-            }</Show>
-            <Show when={fixed().type === 'money' && fixed() as Extract<FormulaFixed, { type: 'money' }>}>{money =>
-              <GuidedField label={`${props.label} currency`} value={money().currency}
-                kind="currency" reportInvalid={props.reportInvalid} onChange={currency => fixedChange({ currency: String(currency) })} />
-            }</Show>
-          </>}</Show>
-          <Show when={props.node.kind === 'fixed' && props.node.type === 'boolean'}>
-            <label>{props.label} value<select aria-label={`${props.label} value`}
-              value={props.node.kind === 'fixed' && props.node.type === 'boolean' ? String(props.node.value) : 'false'}
-              onChange={event => fixedChange({ value: event.currentTarget.value === 'true' })}>
-              <option value="true">TRUE</option><option value="false">FALSE</option>
-            </select></label>
-          </Show>
-          <Show when={props.node.kind === 'fixed' && props.node.type === 'text'}>
-            <label>{props.label} value<input aria-label={`${props.label} value`}
-              value={props.node.kind === 'fixed' && props.node.type === 'text' ? props.node.value : ''}
-              onInput={event => fixedChange({ value: event.currentTarget.value })} /></label>
-          </Show>
-        </Show>
-        <Show when={isComplex()}>
-          <label>{props.label} layout<select value={rootMode(props.node)} onChange={event =>
-            props.onChange(seedModeTree(event.currentTarget.value as Mode, props.node, context()))}>
-            <For each={modeOptions}>{item => <option value={item.value}>{item.label}</option>}</For>
-          </select></label>
-          <span class="formula-group-delimiter" aria-hidden="true">(</span>
-          <ExpressionGuide depth={props.depth + 1} node={props.node} context={props.context}
-            onChange={props.onChange} reportInvalid={props.reportInvalid}
-            onSelect={props.onSelect} renderTag={props.renderTag} collapseNested={compactChildren()} />
-          <span class="formula-group-delimiter" aria-hidden="true">)</span>
-        </Show>
-        <Show when={!isComplex()}>
-          <button type="button" class="formula-add-operation" onClick={() => props.onChange(wrapAsExpression(props.node, context()))}>Add operation</button>
-        </Show>
-      </Show>
-      <Show when={applyIssue()}>{message => <p role="status" class="formula-inline-error">{message()}</p>}</Show>
-      <div class="formula-slot-actions">
-        <button type="button" class="formula-slot-apply" aria-label={`Apply ${props.label}`} onClick={applySlot}>Apply</button>
-      </div>
-    </Show>
+    <button type="button" class="range-add" disabled={range().branches.length >= formulaLimits.rangeBranches}
+      onClick={addCutoff}>Add cutoff</button>
+    <Show when={otherwiseInterval()}>{intervalText => <p class="range-interval">Otherwise {intervalText()}</p>}</Show>
+    <FormulaRow node={range().otherwise} path={childPath(props.path, 'otherwise')} depth={props.depth}
+      roleLabel="Otherwise" visibleLabel="Otherwise" expectation={childExpectation(range(), 'otherwise', context())}
+      context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      onChange={otherwise => props.onChange({ ...range(), otherwise })}
+      reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+      expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
   </div>;
 }

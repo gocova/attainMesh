@@ -66,12 +66,14 @@ test('generated draws are formula inputs in the picker, live preview and regular
   const formula = form.getByRole('textbox', { name: 'Formula', exact: true });
 
   // The guided picker offers the generated column when the sibling operand shape permits it.
-  const rootOperation = form.getByRole('group', { name: 'Formula guide', exact: true }).locator(':scope > .formula-operation');
-  await rootOperation.locator(':scope > label > select').selectOption('multiply');
-  const rootSlots = rootOperation.locator(':scope > .formula-slot');
-  await expect(rootSlots.nth(0).getByLabel('Left column', { exact: true })).toContainText('Draw');
-  await rootSlots.nth(0).getByLabel('Left column', { exact: true }).selectOption({ label: 'Draw' });
-  await rootSlots.nth(1).getByLabel('Right column', { exact: true }).selectOption({ label: 'Quota' });
+  await form.getByRole('button', { name: '+ · Operation', exact: true }).click();
+  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
+  await form.getByRole('button', { name: '[Quota] · Left operand', exact: true }).click();
+  const leftColumn = form.getByLabel('Left operand column', { exact: true });
+  await expect(leftColumn).toContainText('Draw');
+  await leftColumn.selectOption({ label: 'Draw' });
+  await form.getByRole('button', { name: '[Quota 2] · Right operand', exact: true }).click();
+  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota' });
   await expect(formula).toHaveValue('[Draw] * [Quota]');
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
 

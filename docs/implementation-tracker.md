@@ -2,6 +2,16 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_07 · Prompt 01
+
+**Status** — Implemented and independently reviewed in the working tree. Prompts 02 and 03 remain proposed.
+
+**Source** — [Build the compact token canvas](impl/261231_07-formula_editor_ui/01-compact-token-canvas.md).
+
+- The Calculated column Inspector uses compact symbolic token rows with explicit grouping, one-level expansion, a right-aligned value rail, and the preview row picker at the top. A single focused editor supports typed edits, compatible token replacement, and operation wrapping. Clipboard actions live in the Formula actions menu.
+- Review restored standalone token editing, preserved invalid local drafts across mode changes and folding, and cleared stale expansion after removing Range cutoffs. Typecheck, production build, 11 affected Node tests, 25 affected Chromium tests including captured replay, and the diff check passed. The production diff has no test-only hooks.
+- For 5,000 picker lookups on 100,000 rows, the validated position reduced median lookup time from 1,412.55 ms to 0.205 ms and eliminated the incoming per-row map. Simulation Fixture A retained its 147.0× peak charged-backing reduction at 9,042 B. Its 14.27 ms warm median leaves the 100× simulation elapsed gate open. [Review, commands, and performance evidence](impl/261231_07-formula_editor_ui/01-progress.md)
+
 ## v0.5 · Set 261231_03 · Prompt 04
 
 **Status** — Implemented and independently reviewed. A-primary passed the 100× peak charged-backing gate. The 100× elapsed gate remains open.
