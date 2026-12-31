@@ -1,0 +1,53 @@
+# Formula contract
+
+## Authored data and editor modes
+
+Keep the legacy payload with `left`, `right`, and `operation` readable. New or changed calculations use a versioned formula payload alongside the existing output ID and label. Decode a legacy calculation into the equivalent binary tree using its column IDs. Keep semantic equality across formats so opening an old calculation and applying an equivalent draft leaves the revision alone. Reject mixed and unknown payload versions at the typed boundary.
+
+Store one discriminated expression tree per formula. Derive the Inspector mode from the root. A conditional root opens If / else, a range root opens Range switch, and other roots open Expression. The currently selected tab and incomplete inputs belong to the draft. Persist the formula tree with stable column and project variable IDs.
+
+| Node | Contents |
+| --- | --- |
+| Fixed | Typed finite number, money amount and currency, Boolean, or text |
+| Column | Column ID from the input table revision |
+| Global | Project variable ID |
+| Unary | Operation and one child |
+| Binary | Operation and two children |
+| Conditional | Condition, then expression, and else expression |
+| Range | Selector expression, ordered cutoff/result pairs, and required Otherwise expression |
+
+Represent a cutoff as a fixed or global leaf in its own narrower type. Conditions in the Inspector offer Boolean column and Boolean expression. A direct global or Boolean literal can still participate in a larger Boolean expression, for example `NOT {disabled}`. Typed formulas may also express a Boolean global or literal as the condition. The guide opens such a condition as an Expression.
+
+Expose a common way to enumerate column and global IDs, compare canonical trees, and validate the serialized shape. Gather dependencies from every branch, including branches that are skipped on a given row. Compile against the input schema and the settings for the current operation before entering the row loop. Keep source spans and raw text in the editor for diagnostics.
+
+## Operation and type rules
+
+Use the existing table types `ratio`, `money`, `boolean`, and `text`. Map Number and Percentage globals to ratio, using stored fractional percentages. Boolean and Text globals keep their types. Infer the output type and money currency and show them in the Inspector. Branch results must share a type and, for money, a currency. Give an incompatibility diagnostic on the operand or result that needs correction.
+
+| Operations | Type rule |
+| --- | --- |
+| Unary minus | Ratio or money. Preserve the input type and currency. |
+| `ABS`, `SQUARE`, `SQRT` | ABS preserves ratio or money. SQUARE and SQRT accept ratio and return ratio. |
+| `NOT` | Boolean input and output. |
+| `+`, `-`, `*`, `/` | Reuse `arithmeticUnit` for numeric inputs. |
+| `POW(base, exponent)`, `ROOT(value, degree)` | Both operands and the result are ratio. ROOT requires a positive integer degree. Negative radicands are valid for odd degrees. |
+| `>`, `<`, `>=`, `<=` | Numeric values with the same unit or currency. Return Boolean. |
+| `==`, `<>`, `!=` | Compare matching types and currencies with exact equality. Normalize both inequality spellings to the same operation and format it as `<>`. Return Boolean. |
+| `AND`, `OR` | Boolean operands and result. Evaluate left to right. Skip the right side when false already decides AND or true already decides OR. |
+
+IF requires a Boolean condition and evaluates only the chosen result. A null condition yields null. Numeric, Boolean, and text operations propagate missing values when they need that operand. A missing left operand of AND or OR yields null. A missing required right operand yields null.
+
+Range requires a numeric selector and at least one cutoff/result pair. Cutoffs must be finite, have the selector's unit, and be strictly increasing in authored order. Resolve them once per settings context before processing rows. Validate missing values, types, currencies, duplicates, and ordering even when the input table is empty. For a non-null selector, use the first cutoff equal to or above the selector. Evaluate only that result, or Otherwise if the selector exceeds every cutoff. A null selector yields null. An invalid cutoff is a formula/configuration error.
+
+Report numeric domain errors, division by zero, and non-finite computed results as null with a warning for that output. A missing operand alone produces null without a warning. Attribute warnings to the output column and count affected rows once per warning code. Preserve the existing division-by-zero behavior and diagnostic code for legacy commands. The evaluator must not warn about a skipped branch.
+
+## Typed formula syntax
+
+- Column names use `[name]`. Global names use `{name}`. Match exact display names against the selected input revision and current settings. Support escaped delimiters and backslashes. If a name is ambiguous, require selection through autocomplete. The formatter and autocomplete can use `COLUMN_ID("…")` or `GLOBAL_ID("…")` to round-trip a specific reference in that case. These forms resolve against the same context and are subject to the same validation.
+- Literals include finite decimal or scientific notation, optional percentage suffix, `TRUE`, `FALSE`, double-quoted strings with JSON escapes, and money literals such as `MONEY(0, "USD")`. MONEY takes a signed numeric literal and an explicit valid currency. A raw number has ratio type. Treat function and Boolean keyword casing as interchangeable. Display names retain their original case.
+- Precedence from tightest to loosest is grouped expressions and calls, prefix minus and NOT, multiplication and division, addition and subtraction, relational comparisons, equality comparisons, AND, OR, and conditional. Arithmetic and binary Boolean operations associate left. A relational/equality expression that chains comparisons requires explicit grouping. Conditional associates right.
+- Support `condition ? then : else` and `IF(condition, then, else)`, with the same tree for both. The canonical formatter uses `? :`. Use named calls for SQUARE, SQRT, ABS, POW, and ROOT. A negative prefix is distinct from subtraction. Normalize signed cutoff literals to fixed leaves.
+- Range text uses `RANGE(selector, cutoff1, result1, …, otherwise)`. Require at least four arguments and complete cutoff/result pairs. Resolve each cutoff only as a fixed value or global reference.
+- Report errors with source spans for malformed syntax, unknown names or functions, wrong arity, invalid cutoff forms, and type errors. Bound formula text and tree depth, node count, and range length consistently at authoring and deserialization boundaries. Include tests at and beyond the chosen limits. Evaluate only supported nodes with ordinary code. Use no dynamic JavaScript evaluation.
+
+Canonical text must parse to the same bound tree in the same context, including nesting, unary minus, and renamed references. Keep the user's current text and cursor during editing. Canonical formatting is for display after a guided edit, reopening, or an explicit formatting action.
