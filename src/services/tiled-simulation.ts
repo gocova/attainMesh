@@ -2,6 +2,7 @@ import { readColumnValue } from '../core/columnar.ts';
 import { createUnifiedBatchExecutor, createUnifiedBatchResources, outputColumns, planUnified, schemaForTable,
   type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
 import type { InputTable, NodeId, RowKey } from '../model/project.ts';
+import type { BatchBufferStats } from '../core/batch-buffers.ts';
 import { simulationLimits, type ReplayValue } from './simulation-protocol.ts';
 
 const maxTileRows = 128;
@@ -14,6 +15,29 @@ const rowLocal = new Set([
 
 function summaryColumn(output: UnifiedValue) {
   return output.kind === 'column' ? output.column : [...outputColumns(output)].at(-1);
+}
+
+function mergeStats(shape: BatchBufferStats, live: BatchBufferStats): BatchBufferStats {
+  const merge = (a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>) => {
+    const result: Record<string, number> = { ...a };
+    for (const [key, value] of Object.entries(b)) result[key] = (result[key] ?? 0) + value;
+    return result;
+  };
+  return {
+    ...live,
+    ...Object.fromEntries(([
+      'backingAllocations', 'backingBytes', 'typedArrayViews', 'reuses', 'allocationFailures',
+      'discards', 'discardedBytes', 'borrowedAllocations', 'rowIndexRequests', 'rowIndexBytes',
+      'cumulativeRequestedBytes', 'cumulativeRoundingWasteBytes', 'cumulativeLeaseWasteBytes', 'alignmentWasteBytes',
+    ] as const).map(key => [key, shape[key] + live[key]])),
+    peakBytes: Math.max(shape.peakBytes, live.peakBytes),
+    peakLiveBytes: Math.max(shape.peakLiveBytes, live.peakLiveBytes),
+    requestsByLength: merge(shape.requestsByLength, live.requestsByLength),
+    missesByLength: merge(shape.missesByLength, live.missesByLength),
+    reusesByLength: merge(shape.reusesByLength, live.reusesByLength),
+    allocationsByKind: merge(shape.allocationsByKind, live.allocationsByKind),
+    discardReasons: merge(shape.discardReasons, live.discardReasons),
+  };
 }
 
 export function summarizeOutput(node: NodeId, output: UnifiedValue, world: number): ReplayValue {
@@ -51,10 +75,11 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
   const summaries = new Map<NodeId, ReplayValue>();
   const pending = new Map<NodeId, { indices?: ReadonlyMap<string, number>; values: (number | null)[] }>();
   const originalWorlds = worlds.splice(0);
-  let shapePeak: number;
+  let shapeStats: BatchBufferStats;
   try {
     // An empty world axis resolves full row geometry without sampling. Invariant reductions and joins still run on full tables.
-    const shape = createUnifiedBatchExecutor(plan, sources, simulationLimits).execute((id, output) => {
+    const shapeExecutor = createUnifiedBatchExecutor(plan, sources, simulationLimits);
+    const shape = shapeExecutor.execute((id, output) => {
       if (boundaries.has(id) && output.kind === 'table') tables.set(id, output.table);
       if (!wanted.has(id)) return;
       const summary = summarizeOutput(id, output, 0);
@@ -68,7 +93,7 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
       pending.set(id, { indices, values });
     });
     if (shape.diagnostics.some(item => item.severity === 'error')) return;
-    shapePeak = shape.peakBytes;
+    shapeStats = shapeExecutor.stats();
   } finally {
     worlds.push(...originalWorlds);
   }
@@ -91,7 +116,8 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
     partitions.set(table, chunks.map(rows => ({ ...table, rows })));
   }
 
-  const resources = createUnifiedBatchResources(simulationLimits);
+  // Neighboring tiles can have different heights at the same world width.
+  const resources = createUnifiedBatchResources(simulationLimits, 'size-class');
   const tiles: ReturnType<typeof createUnifiedBatchExecutor>[] = [];
   for (let index = 0; index < tileCount; index++) {
     const tileSources = new Map<string, UnifiedValue>();
@@ -108,6 +134,7 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
   return {
     summaries,
     clearIdle: () => resources.buffers.clearIdle(),
+    stats: () => mergeStats(shapeStats, resources.buffers.stats()),
     execute(finalWorld?: number) {
       for (const tile of tiles) {
         const result = tile.execute(finalWorld === undefined ? undefined : (id, output) => {
@@ -127,7 +154,7 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
         const failure = result.diagnostics.find(item => item.severity === 'error');
         if (failure) throw new Error(failure.message);
       }
-      return Math.max(shapePeak, resources.buffers.peakBytes);
+      return Math.max(shapeStats.peakBytes, resources.buffers.peakBytes);
     },
   };
 }

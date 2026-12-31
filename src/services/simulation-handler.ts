@@ -159,7 +159,6 @@ export function createSimulationHandler(options: SimulationHandlerOptions = {}):
           const count = Math.min(manifest.batchSize, manifest.count - offset);
           if (offset) {
             // The plan refers to this axis; completed batches retain only world-independent outputs and copied summaries.
-            if (count !== keys.length) (tiled ?? executor)?.clearIdle();
             keys.length = count;
             for (let index = 0; index < count; index++) keys[index] = `world:${offset + index}`;
           }

@@ -53,6 +53,10 @@ test('operator toolbar covers the registry and configures an executable graph', 
       await expect(page.getByRole('form', { name: 'Generate column settings' })).toBeVisible();
       continue;
     }
+    if (operator.operation === 'table.calculate-column') {
+      await expect(page.getByRole('form', { name: 'Calculated column settings' })).toBeVisible();
+      continue;
+    }
     const settings = operator.operation.startsWith('table.') &&
       !['table.source', 'table.lookup', 'table.view', 'table.column'].includes(operator.operation)
       ? page.getByRole('region', { name: 'Table operator settings' }) : inspector;

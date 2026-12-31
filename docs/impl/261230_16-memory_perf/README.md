@@ -12,9 +12,10 @@ Implement these prompts in order. Each stage can ship independently after correc
 ## Stage status
 
 - **Prompt 01 — Implemented and independently reviewed.** Fixed-draw projection passed the 100× backing-buffer gate. Elapsed time passed the 100× threshold in some isolated runs and fell short in others. The full worker handler fell short of both 100× gates, and the whole-browser elapsed and footprint gates remain unmeasured. See the [Prompt 01 progress ledger](01-progress.md) for scope, first and repeat timings, and verification.
-- **Prompts 02–04 — Pending.** Do not start the next prompt without its own plan/ledger.
+- **Prompt 02 — Implemented and independently reviewed.** Tiled fixture S cumulative scratch backing fell from 230,984,154 B to 293,328 B (787.5×), meeting the stage's 100× allocation gate. Peak charged backing fell about 2×. The 100× elapsed and peak-memory gates remain open. See the [Prompt 02 progress ledger](02-progress.md).
+- **Prompts 03–04 — Pending.** Do not start the next prompt without its own plan/ledger.
 
-Generator parameter editing remains in the Inspector through the existing `GeneratorEditor` and `GenerateColumnInspector`; that authoring recommendation is recorded in the Prompt 01 ledger.
+Generator parameter editing remains in the Inspector through the existing `GeneratorEditor` and `GenerateColumnInspector`; that authoring recommendation is recorded in the Prompt 01 and Prompt 02 ledgers.
 
 ## Allocator scope
 
@@ -24,7 +25,7 @@ Start with the [capacity pool](02-capacity-reuse.md). In [Prompt 04](04-planned-
 
 ## Findings that motivate the work
 
-The earlier 10,000-row run used 1,537 worlds in batches of 128. The reviewed Prompt 02 build (`ecaafb0`) completed the journey in 3.070 s at a sampled Chrome peak of 567.3 MiB. The incoming Prompt 02 implementation took 3.152 s and peaked at 637.3 MiB. These historical figures describe the measured workload. Use the frozen baseline below for this pack's ratios.
+The earlier 261230_12 benchmark used 10,000 rows and 1,537 worlds in batches of 128. Its reviewed build (`ecaafb0`) completed the journey in 3.070 s at a sampled Chrome peak of 567.3 MiB. The incoming build took 3.152 s and peaked at 637.3 MiB. Use the frozen baselines below for this pack's ratios.
 
 - Generated draws dominated the reviewed worker profile. The sampler and generation loop accounted for about 80% of sampled active CPU, including per-cell work for a fixed draw. The reviewed worker completed the run in 446.3 ms.
 - Both builds allocated about 110.3 MiB of typed-array backing cumulatively, with a tracked pool peak of about 286 KiB. Sampled worker backing storage peaked near 49 MiB in the incoming build and 1.5 MiB after review. Track allocation churn and sampled worker storage separately.

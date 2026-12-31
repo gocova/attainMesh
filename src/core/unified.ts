@@ -1,5 +1,5 @@
 import { allocateColumnBuffers, columnPhysicalLength, type ColumnSchema, type CoreDiagnostic } from './columnar.ts';
-import { BatchBuffers } from './batch-buffers.ts';
+import { BatchBuffers, type BatchBufferSizing } from './batch-buffers.ts';
 import {
   error, matchesFixedTable, outputColumns, schemaForTable, sameSchema, TableBatchCache,
   type DynamicUnifiedNode, type ExecutionCache, type ExtensionOperatorDefinition, type OperatorRegistry,
@@ -93,6 +93,7 @@ export function planUnified(nodes: readonly RuntimeNodeInput[], registry: Operat
 }
 
 type ExecutionLimits = { readonly columnBytes: number; readonly tableRows: number };
+/** Output storage is borrowed for the duration of the observer callback. */
 type OutputObserver = (node: NodeId, value: UnifiedValue, invariant: boolean) => void;
 interface BatchState {
   readonly buffers: BatchBuffers;
@@ -105,9 +106,9 @@ interface BatchState {
   first: boolean;
 }
 
-export function createUnifiedBatchResources(limits: ExecutionLimits) {
+export function createUnifiedBatchResources(limits: ExecutionLimits, sizing?: BatchBufferSizing) {
   const cache: ExecutionCache = { relationships: new Map(), tables: new TableBatchCache() };
-  return { buffers: new BatchBuffers(limits.columnBytes), cache };
+  return { buffers: new BatchBuffers(limits.columnBytes, sizing), cache };
 }
 
 /** A plan and its sources belong to one run. Only the shared world axis changes between batches. */
@@ -131,10 +132,11 @@ export function createUnifiedBatchExecutor(plan: UnifiedPlan<DynamicUnifiedNode>
   };
   return {
     clearIdle: () => batch.buffers.clearIdle(),
+    stats: () => batch.buffers.stats(),
     execute(observe?: OutputObserver) {
-      const { diagnostics } = runUnified(plan, sources, limits, resources.cache, batch, observe);
-      batch.first = false;
-      return { diagnostics, peakBytes: batch.buffers.peakBytes };
+      const execution = runUnified(plan, sources, limits, resources.cache, batch, observe);
+      if (!execution.diagnostics.some(diagnostic => diagnostic.severity === 'error')) batch.first = false;
+      return { diagnostics: execution.diagnostics, peakBytes: batch.buffers.peakBytes };
     },
   };
 }
@@ -152,6 +154,7 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
   const remaining = batch && new Map(batch.consumers);
   const warnings: CoreDiagnostic[] = [];
   const charged = !batch && limits ? new WeakSet<ArrayBufferLike>() : undefined;
+  const pendingLeases: ArrayBufferLike[] = [];
   let columnBytes = 0;
   function reserveBytes(bytes: number) {
     if (!limits) return;
@@ -164,7 +167,11 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
     charged.add(buffer);
   }
   const allocateValues: typeof allocateColumnBuffers = batch
-    ? (schema, layout, stride) => batch.buffers.allocate(schema, layout, stride)
+    ? (schema, layout, stride) => {
+      const buffers = batch.buffers.allocate(schema, layout, stride);
+      pendingLeases.push(buffers.values.buffer, buffers.validity.buffer);
+      return buffers;
+    }
     : charged ? (schema, layout, stride) => {
       const length = columnPhysicalLength(schema, layout, stride);
       reserveBytes(length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT));
@@ -174,7 +181,11 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
       return pair;
     } : allocateColumnBuffers;
   const allocateIndices = (length: number) => {
-    if (batch) return batch.buffers.rowIndices(length);
+    if (batch) {
+      const indices = batch.buffers.rowIndices(length);
+      pendingLeases.push(indices.buffer);
+      return indices;
+    }
     reserveBytes(length * Uint32Array.BYTES_PER_ELEMENT);
     const indices = new Uint32Array(length);
     charged?.add(indices.buffer);
@@ -256,9 +267,10 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
         ? matchesFixedTable(expected, result)
         : sameSchema(expected, runtimeSchema(result, cache?.tables));
       if (!matches) throw new Error('Output schema differs from inference.');
+      batch?.buffers.retain(outputColumns(result), pendingLeases);
       outputs.set(node.id, result);
       if (batch && remaining) {
-        batch.buffers.retain(outputColumns(result));
+        pendingLeases.length = 0;
         if (invariant && batch.shared.has(node.id)) batch.invariant.set(node.id, result);
         observe?.(node.id, result, invariant);
         for (const id of node.inputs) {
@@ -271,6 +283,15 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
     }
     return { outputs, diagnostics: [...plan.diagnostics, ...warnings] };
   } catch (cause) {
+    if (batch) {
+      if (pendingLeases.length) batch.buffers.abandon(pendingLeases);
+      for (const id of outputs.keys()) release(id);
+      // Only the first successful batch can establish the executor's invariant outputs.
+      if (batch.first) {
+        for (const value of batch.invariant.values()) batch.buffers.release(outputColumns(value));
+        batch.invariant.clear();
+      }
+    }
     return {
       outputs: new Map(),
       diagnostics: [...plan.diagnostics, error(current ?? { id: (plan.nodes[0]?.id ?? '') as NodeId }, 'execution-failed', cause instanceof Error ? cause.message : 'Execution failed.')],

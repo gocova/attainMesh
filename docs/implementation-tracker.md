@@ -2,9 +2,22 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_16 · Prompt 02
+
+**Status** — Implemented and independently reviewed.
+
+**Source** — [Reuse buffer capacity across tiles](impl/261230_16-memory_perf/02-capacity-reuse.md).
+
+- Reused values, validity, and row-index backing across tiles and batch widths. Tiled runs use size classes. Untiled runs keep exact fresh backing, and both paths can reuse larger idle buffers for the tail. The pool zeroes reused ranges and accounts for live, idle, and borrowed backing.
+- The review fixed buffer-budget rejection caused by unused capacity and made failed output retention release only its own leases. Prior invariants survive an execution failure. The original browser peak-memory assertions pass unchanged.
+- Generator parameter editing stays in the Inspector. Typecheck, production build, 168 affected Node tests, and 21 affected Chromium tests passed. The review reproduced a stale Calculated column locator on the stage baseline and corrected the form assertion in the operator simulation test. The production diff contains no test-only hooks.
+- On tiled fixture S, cumulative scratch backing fell from 230,984,154 B to 293,328 B (787.5×) against both frozen baselines, passing the 100× allocation gate. Peak charged backing fell from 583,623 B to 293,319 B. Handler time stayed within 1.4% of both baselines on that case, and all 24 candidate processes matched the frozen replay oracle. The 100× elapsed and peak-memory gates remain open. Whole-browser elapsed and Chrome footprint for fixture S remain unmeasured.
+
+**Evidence** — [Prompt 02 progress, browser/replay evidence, and allocation attribution](impl/261230_16-memory_perf/02-progress.md).
+
 ## v0.5 · Set 261230_16 · Prompt 01
 
-**Status** — Implemented and independently reviewed. Prompt 02 is pending.
+**Status** — Implemented and independently reviewed.
 
 **Source** — [Broadcast fixed draws](impl/261230_16-memory_perf/01-broadcast-fixed-draws.md).
 
