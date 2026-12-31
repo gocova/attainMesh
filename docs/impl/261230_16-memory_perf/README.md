@@ -13,9 +13,10 @@ Implement these prompts in order. Each stage can ship independently after correc
 
 - **Prompt 01 — Implemented and independently reviewed.** Fixed-draw projection passed the 100× backing-buffer gate. Elapsed time passed the 100× threshold in some isolated runs and fell short in others. The full worker handler fell short of both 100× gates, and the whole-browser elapsed and footprint gates remain unmeasured. See the [Prompt 01 progress ledger](01-progress.md) for scope, first and repeat timings, and verification.
 - **Prompt 02 — Implemented and independently reviewed.** Tiled fixture S cumulative scratch backing fell from 230,984,154 B to 293,328 B (787.5×), meeting the stage's 100× allocation gate. Peak charged backing fell about 2×. The 100× elapsed and peak-memory gates remain open. See the [Prompt 02 progress ledger](02-progress.md).
-- **Prompts 03–04 — Pending.** Do not start the next prompt without its own plan/ledger.
+- **Prompt 03 — Implemented and independently reviewed.** Fixture P primary draw backing fell from 90,000 to 900 B (100×). Warm handler time fell from 8.03 to 0.32 ms (25.4×), and the 100× elapsed gate remains open. The review resolved the measured cold control regression and verified captured replay after draft edits. The 230-row cumulative browser journey and sampled footprint missed their 100× gates. See the [Prompt 03 progress ledger](03-progress.md).
+- **Prompt 04 — Pending.** Do not start the next prompt without its own plan/ledger.
 
-Generator parameter editing remains in the Inspector through the existing `GeneratorEditor` and `GenerateColumnInspector`; that authoring recommendation is recorded in the Prompt 01 and Prompt 02 ledgers.
+Generator parameter editing remains in the Inspector through the existing `GeneratorEditor` and `GenerateColumnInspector`; that authoring recommendation is recorded in the Prompt 01, Prompt 02, and Prompt 03 ledgers.
 
 ## Allocator scope
 

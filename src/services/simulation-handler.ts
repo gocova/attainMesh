@@ -38,24 +38,29 @@ function tablePage(context: TablePreviewContext, output: TableOutput, totalRows:
   };
   const page = { context, table: visibleTable, totalRows };
   const encoder = new TextEncoder();
-  let bytes = encoder.encode(JSON.stringify(page)).length;
   const tooLarge = () => new Error('This preview page exceeds the payload limit. Select fewer columns or shorten large text cells.');
-  if (bytes > tablePreviewLimits.bytes) throw tooLarge();
+  let minimumBytes = encoder.encode(JSON.stringify(page)).length;
+  if (minimumBytes > tablePreviewLimits.bytes) throw tooLarge();
+  const columnKeyBytes = columns.reduce((total, column) => total + column.id.length + 3, 0);
   for (let index = start; index < Math.min(table.rows.length, start + tablePreviewLimits.rows); index++) {
     const source = table.rows[index];
+    minimumBytes += source.key.length + columnKeyBytes;
+    if (minimumBytes > tablePreviewLimits.bytes) throw tooLarge();
     const cells = Object.create(null) as Record<ColumnId, Cell>;
-    bytes += encoder.encode(JSON.stringify({ key: source.key, cells: {} })).length + Number(index > start);
-    for (const [columnIndex, column] of columns.entries()) {
+    for (const column of columns) {
       const buffer = output.worldColumns?.get(column.id);
       const cell = buffer ? readColumnValue(buffer, 0, index) : visibleCell(source, column.id) ?? null;
-      if (typeof cell === 'string' && cell.length > tablePreviewLimits.bytes - bytes) throw tooLarge();
-      bytes += encoder.encode(JSON.stringify(column.id)).length + encoder.encode(JSON.stringify(cell)).length + 1 + Number(columnIndex > 0);
-      if (bytes > tablePreviewLimits.bytes) throw tooLarge();
+      // Each UTF-16 code unit takes at least one byte when encoded as JSON UTF-8.
+      // Stop large pages before serializing their combined text.
+      if (typeof cell === 'string') {
+        minimumBytes += cell.length;
+        if (minimumBytes > tablePreviewLimits.bytes) throw tooLarge();
+      }
       cells[column.id] = cell;
     }
-    if (bytes > tablePreviewLimits.bytes) throw tooLarge();
     visibleTable.rows.push({ key: source.key, cells });
   }
+  if (encoder.encode(JSON.stringify(page)).length > tablePreviewLimits.bytes) throw tooLarge();
   return page;
 }
 

@@ -2,6 +2,20 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_16 · Prompt 03
+
+**Status** — Implemented and independently reviewed. Prompt 04 is pending.
+
+**Source** — [Make world previews formula-aware](impl/261230_16-memory_perf/03-formula-aware-preview.md).
+
+- Prepared previews retain one final invariant table per active target. Captured formulas, sort and filter order, and full-table warnings are reused across pages and worlds. Generator kernels sample only the selected rows. Checked replay still reports off-page failures.
+- The review restored early aggregate byte-limit rejection and kept the exact serialized UTF-8 check. Repeated row-bound values share the finite-draw proof, bringing the formula-before control back to baseline cold timing within observed variation.
+- Fixture P primary draw backing fell from 90,000 to 900 B (100×). Warm handler time fell from 8.0344 to 0.3163 ms (25.4×) on the primary fixture and from 17.4153 to 0.2744 ms (63.5×) with a formula-dependent sort/filter. The warm elapsed gate remains open and total retained session memory has no demonstrated reduction.
+- The 230-row cumulative browser journey took 1,623 → 1,625 ms and sampled peak Chrome footprint was 499 → 495 MB versus `aef1523`. Both browser gates missed.
+- All 20 candidate processes matched the frozen baseline's timed page replies. The review passed 30 affected Node tests, 17 affected Chromium tests, typecheck, production build, and the whitespace check. Tests exercise off-page diagnostics, page-limit recovery, and captured replay after a global edit and a formula revision. Production code has no test-only hooks.
+
+**Evidence** — [Prompt 03 progress and benchmark results](impl/261230_16-memory_perf/03-progress.md).
+
 ## v0.5 · Set 261230_16 · Prompt 02
 
 **Status** — Implemented and independently reviewed.

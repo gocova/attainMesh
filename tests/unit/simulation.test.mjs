@@ -164,6 +164,23 @@ test('table preview handler validates the target tuple and bounds serialized pag
   assert.equal(oversized.retained, true);
   assert.deepEqual(send({ world: 1 }, { requestId: 2 }).value, { ...first.value, context: { ...context, world: 1 } });
   assert.deepEqual(send({}, { requestId: 3 }), { ...first, requestId: 3 });
+
+  // The exact UTF-8 JSON limit includes escaped text and the rest of the page envelope.
+  const boundary = structuredClone(manifest);
+  const baselineBytes = new TextEncoder().encode(JSON.stringify(first.value)).length;
+  const cells = boundary.snapshot.sources[0][1].rows[0].cells;
+  cells['source-id'] = '"' + 'a'.repeat(tablePreviewLimits.bytes - baselineBytes - 1);
+  const atLimit = send({}, { manifest: boundary });
+  assert.equal(atLimit.kind, 'table-preview');
+  assert.equal(new TextEncoder().encode(JSON.stringify(atLimit.value)).length, tablePreviewLimits.bytes);
+  cells['source-id'] += 'a';
+  assert.match(send({}, { manifest: boundary }).message, /payload limit/);
+
+  // Individually small cells can also exceed the aggregate page budget.
+  for (const [index, row] of boundary.snapshot.sources[0][1].rows.slice(0, 4).entries()) {
+    row.cells['source-id'] = String(index) + 'a'.repeat(tablePreviewLimits.bytes / 4);
+  }
+  assert.match(send({}, { manifest: boundary }).message, /payload limit/);
 });
 
 test('page-local draws exactly match full replay after sorting and filtering', () => {
