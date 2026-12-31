@@ -1,4 +1,4 @@
-import { allocateColumnBuffers, type ColumnSchema, type ColumnView } from './columnar.ts';
+import { allocateColumnBuffers, columnPhysicalLength, type ColumnLayout, type ColumnSchema, type ColumnView } from './columnar.ts';
 
 type ColumnBuffers = ReturnType<typeof allocateColumnBuffers>;
 type BufferUse = { references: number; pair?: ColumnBuffers };
@@ -24,8 +24,8 @@ export class BatchBuffers {
     while (this.free.length) this.discard(this.free.pop()!);
   }
 
-  allocate(schema: ColumnSchema): ColumnBuffers {
-    const length = (schema.entity?.keys.length ?? 1) * (schema.world?.keys.length ?? 1);
+  allocate(schema: ColumnSchema, layout: ColumnLayout = 'dense', stride = schema.entity?.keys.length ?? 1): ColumnBuffers {
+    const length = columnPhysicalLength(schema, layout, stride);
     const index = this.free.findIndex(pair => pair.values.length === length);
     if (index !== -1) {
       const [pair] = this.free.splice(index, 1);
@@ -34,7 +34,7 @@ export class BatchBuffers {
       return pair;
     }
     this.reserve(length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT));
-    const pair = allocateColumnBuffers(schema);
+    const pair = allocateColumnBuffers(schema, layout, stride);
     this.uses.set(pair.values.buffer, { references: 0, pair });
     this.uses.set(pair.validity.buffer, { references: 0, pair });
     return pair;

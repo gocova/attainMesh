@@ -4,7 +4,7 @@ import { concatTables } from '../../src/model/table-concat.ts';
 import { commitTableCommand, getTableRevision, seedTableGraph, captureProjectExecution, planProjectExecution, tableExecutionSources, updateTableJoin } from '../../src/model/table-graph.ts';
 import { exportCsv } from '../../src/model/table.ts';
 import { executeUnified, planUnified, schemaForTable } from '../../src/core/unified.ts';
-import { columnOffset } from '../../src/core/columnar.ts';
+import { columnOffset, readColumnValue } from '../../src/core/columnar.ts';
 
 const a = { id: 'a', label: 'A', columns: [{ id: 'name', label: 'Name', type: 'text' }, { id: 'value', label: 'Value', type: 'ratio' }], rows: [
   { key: 'same', cells: { name: 'Z', value: 2 } }, { key: 'a2', cells: { name: 'A', value: null } },
@@ -184,5 +184,6 @@ test('updating a join refreshes its downstream concat with a pinned generated in
   const plan = planProjectExecution(snapshot, { seed: 'test', worlds: { id: 'worlds', keys: ['world:0'] } }, current.nodeId);
   const result = executeUnified(plan.plan, tableExecutionSources(plan));
   assert.deepEqual(result.diagnostics, []);
-  assert.deepEqual([...result.outputs.get(current.nodeId).worldColumns.get('draw').values], [4, 4]);
+  const draw = result.outputs.get(current.nodeId).worldColumns.get('draw');
+  assert.deepEqual(draw.schema.entity.keys.map((_, row) => readColumnValue(draw, 0, row)), [4, 4]);
 });

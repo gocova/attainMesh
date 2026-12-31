@@ -4,6 +4,8 @@ import { arithmeticUnit } from './units.ts';
 import type { Axis, ColumnSchema } from '../model/value-schema.ts';
 export type { Axis, ColumnSchema } from '../model/value-schema.ts';
 
+export type ColumnLayout = 'dense' | 'constant' | 'row';
+
 interface ColumnBuffers {
   readonly values: Float64Array;
   /** One byte per value. 1 is valid and 0 is null. */
@@ -16,6 +18,8 @@ export interface ColumnView extends ColumnBuffers {
   readonly rows?: { readonly indices: Uint32Array; readonly stride: number };
   /** Published arrays are borrowed for reading, regardless of their origin. */
   readonly ownership: 'inherited' | 'produced';
+  /** Physical storage shape. Omitted views are dense. */
+  readonly layout?: ColumnLayout;
 }
 
 export interface CoreDiagnostic extends Diagnostic { readonly node: NodeId }
@@ -64,11 +68,25 @@ function sameAxis(a?: Axis, b?: Axis): boolean {
 }
 
 const width = (schema: ColumnSchema) => schema.entity?.keys.length ?? 1;
-const size = (schema: ColumnSchema) => width(schema) * (schema.world?.keys.length ?? 1);
 const storageWidth = (column: ColumnView) => column.rows?.stride ?? width(column.schema);
+export const columnLayout = (column: Pick<ColumnView, 'layout'>): ColumnLayout => column.layout ?? 'dense';
+export function columnPhysicalLength(schema: ColumnSchema, layout: ColumnLayout = 'dense', stride = width(schema)): number {
+  const worlds = schema.world?.keys.length ?? 1;
+  if (layout === 'dense') return stride * worlds;
+  // An empty filtered view can still borrow a nonempty physical row layout.
+  if (stride === 0 || worlds === 0) return 0;
+  return layout === 'constant' ? 1 : stride;
+}
 export function columnOffset(column: ColumnView, world: number, entity: number): number {
+  const layout = columnLayout(column);
+  if (layout === 'constant') return 0;
   const row = column.schema.entity ? entity : 0;
-  return (column.schema.world ? world * storageWidth(column) : 0) + (column.rows?.indices[row] ?? row);
+  const mapped = column.rows?.indices[row] ?? row;
+  return layout === 'row' ? mapped : (column.schema.world ? world * storageWidth(column) : 0) + mapped;
+}
+export function readColumnValue(column: ColumnView, world: number, entity: number): number | null {
+  const offset = columnOffset(column, world, entity);
+  return column.validity[offset] === 1 ? column.values[offset] : null;
 }
 const numeric = { type: 'number', storage: 'float64' } as const;
 const hasSourceName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0;
@@ -173,12 +191,13 @@ function arithmetic(kind: 'add' | 'subtract' | 'multiply' | 'divide' | 'max' | '
       const aWorldStride = a.schema.world ? storageWidth(a) : 0;
       const bWorldStride = b.schema.world ? storageWidth(b) : 0;
       const aRows = a.rows?.indices, bRows = b.rows?.indices;
-      const aEntityStride = a.schema.entity ? 1 : 0;
-      const bEntityStride = b.schema.entity ? 1 : 0;
+      const aLayout = columnLayout(a), bLayout = columnLayout(b);
       for (let w = 0; w < worlds; w++) {
         for (let e = 0; e < entities; e++) {
-          const ai = w * aWorldStride + (aRows ? aRows[e] : e * aEntityStride);
-          const bi = w * bWorldStride + (bRows ? bRows[e] : e * bEntityStride);
+          const aRow = a.schema.entity ? (aRows ? aRows[e] : e) : 0;
+          const bRow = b.schema.entity ? (bRows ? bRows[e] : e) : 0;
+          const ai = aLayout === 'constant' ? 0 : aLayout === 'row' ? aRow : w * aWorldStride + aRow;
+          const bi = bLayout === 'constant' ? 0 : bLayout === 'row' ? bRow : w * bWorldStride + bRow;
           if (a.validity[ai] !== 1 || b.validity[bi] !== 1) continue;
           if (kind === 'divide' && b.values[bi] === 0) continue;
           let value: number;
@@ -308,7 +327,11 @@ export function sameColumnSchema(a: ColumnSchema, b: ColumnSchema): boolean {
 }
 
 function checkBufferShape(input: ColumnView): void {
-  const length = storageWidth(input) * (input.schema.world?.keys.length ?? 1);
+  const layout = columnLayout(input);
+  if (layout !== 'dense' && layout !== 'constant' && layout !== 'row') {
+    throw new Error('Unknown column storage layout.');
+  }
+  const length = columnPhysicalLength(input.schema, layout, storageWidth(input));
   if (!(input.values instanceof Float64Array) || !(input.validity instanceof Uint8Array) ||
       input.values.length !== length || input.validity.length !== length) {
     throw new Error('Buffer length or type does not match the column schema.');
@@ -321,24 +344,37 @@ function checkBufferShape(input: ColumnView): void {
   }
 }
 
+function checkBufferValue(input: ColumnView, index: number): void {
+  const valid = input.validity[index];
+  if ((valid !== 0 && valid !== 1) || (valid === 0 && !input.schema.nullable) ||
+      (valid === 1 && !Number.isFinite(input.values[index]))) {
+    throw new Error(`Invalid validity or non-finite value at column offset ${index}.`);
+  }
+}
+
 function checkBufferValues(input: ColumnView): void {
   const entities = width(input.schema);
   const worlds = input.schema.world?.keys.length ?? 1;
+  const layout = columnLayout(input);
+  if (layout === 'constant') {
+    if (entities && worlds) checkBufferValue(input, 0);
+    return;
+  }
   const stride = storageWidth(input), indices = input.rows?.indices;
+  if (layout === 'row') {
+    if (!worlds) return;
+    for (let entity = 0; entity < entities; entity++) checkBufferValue(input, indices ? indices[entity] : entity);
+    return;
+  }
   for (let world = 0; world < worlds; world++) {
     for (let entity = 0; entity < entities; entity++) {
-      const i = world * stride + (indices ? indices[entity] : entity);
-      const valid = input.validity[i];
-      if ((valid !== 0 && valid !== 1) || (valid === 0 && !input.schema.nullable) ||
-          (valid === 1 && !Number.isFinite(input.values[i]))) {
-        throw new Error(`Invalid validity or non-finite value at column offset ${i}.`);
-      }
+      checkBufferValue(input, world * stride + (indices ? indices[entity] : entity));
     }
   }
 }
 
-export function allocateColumnBuffers(schema: ColumnSchema): ColumnBuffers {
-  const length = size(schema);
+export function allocateColumnBuffers(schema: ColumnSchema, layout: ColumnLayout = 'dense', stride = width(schema)): ColumnBuffers {
+  const length = columnPhysicalLength(schema, layout, stride);
   return { values: new Float64Array(length), validity: new Uint8Array(length) };
 }
 
@@ -390,6 +426,7 @@ export function worldView(column: ColumnView, worldId: string): ColumnView {
   const axis = column.schema.world;
   if (!axis) return column;
   const schema = selectWorld(column.schema, worldId);
+  if (columnLayout(column) !== 'dense') return { ...column, schema, ownership: 'inherited' };
   const stride = storageWidth(column);
   const start = axis.keys.indexOf(worldId) * stride;
   const end = start + stride;

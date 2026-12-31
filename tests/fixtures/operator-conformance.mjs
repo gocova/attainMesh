@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { columnOffset } from '../../src/core/columnar.ts';
+import { columnLayout, columnOffset } from '../../src/core/columnar.ts';
 import { schemaForTable } from '../../src/core/unified.ts';
 import { resolveGenerator } from '../../src/model/generator.ts';
 
@@ -28,10 +28,24 @@ function expectedColumn(schema, values, validity) {
 }
 function assertColumnOutput(output, expected, ownership = 'produced') {
   assert.equal(output.kind, 'column');
-  assert.deepEqual(output.column.schema, expected.schema);
-  assert.deepEqual(Array.from(output.column.values), Array.from(expected.values));
-  assert.deepEqual(Array.from(output.column.validity), Array.from(expected.validity));
-  if (ownership) assert.equal(output.column.ownership, ownership);
+  const { column } = output;
+  assert.deepEqual(column.schema, expected.schema);
+  if (ownership) assert.equal(column.ownership, ownership);
+  if (columnLayout(column) === 'dense' && !column.rows) {
+    assert.deepEqual(Array.from(column.values), Array.from(expected.values));
+    assert.deepEqual(Array.from(column.validity), Array.from(expected.validity));
+    return;
+  }
+  const entities = expected.schema.entity?.keys.length ?? 1;
+  const worlds = expected.schema.world?.keys.length ?? 1;
+  for (let world = 0; world < worlds; world++) {
+    for (let entity = 0; entity < entities; entity++) {
+      const logical = world * entities + entity;
+      const offset = columnOffset(column, world, entity);
+      assert.equal(column.values[offset], expected.values[logical]);
+      assert.equal(column.validity[offset], expected.validity[logical]);
+    }
+  }
 }
 function columnValues(output) {
   return Array.from(output.column.values);

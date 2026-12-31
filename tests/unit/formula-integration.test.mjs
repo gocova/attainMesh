@@ -11,6 +11,7 @@ import {
 import { createWorkspace } from '../../src/application/workspace.ts';
 import { createSampleDraft } from '../../src/services/fixture.ts';
 import { createUnifiedBatchExecutor, executeUnified, planUnified, schemaForTable } from '../../src/core/unified.ts';
+import { columnOffset, readColumnValue } from '../../src/core/columnar.ts';
 import { formatFormula, formulaVersion } from '../../src/core/formula.ts';
 import { makeManifest, makeTablePreviewManifest } from '../../src/services/simulation-manifest.ts';
 import { createSimulationHandler } from '../../src/services/simulation-handler.ts';
@@ -281,8 +282,8 @@ test('malformed persisted columns, scope errors, and world-varying inputs fail b
   assert.deepEqual(generatedReplay.diagnostics, []);
   const draw = generatedReplay.outputs.get(generatedLineage.outputNode).worldColumns.get('draw');
   assert.equal(draw.schema.entity.keys.length, 3);
-  assert.deepEqual([...draw.values], [2, 2, 2]);
-  assert.deepEqual([...draw.validity], [1, 1, 1]);
+  assert.deepEqual(draw.schema.entity.keys.map((_, row) => readColumnValue(draw, 0, row)), [2, 2, 2]);
+  assert.deepEqual(draw.schema.entity.keys.map((_, row) => draw.validity[columnOffset(draw, 0, row)]), [1, 1, 1]);
 });
 
 test('edits, sparse rows, insertion, and lazy branches recompute formulas and keep warning counts current', () => {

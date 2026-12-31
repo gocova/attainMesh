@@ -1,4 +1,4 @@
-import { allocateColumnBuffers, type ColumnSchema, type CoreDiagnostic } from './columnar.ts';
+import { allocateColumnBuffers, columnPhysicalLength, type ColumnSchema, type CoreDiagnostic } from './columnar.ts';
 import { BatchBuffers } from './batch-buffers.ts';
 import {
   error, matchesFixedTable, outputColumns, schemaForTable, sameSchema, TableBatchCache,
@@ -151,26 +151,35 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
   const dynamic = batch?.dynamic ?? new Set<NodeId>();
   const remaining = batch && new Map(batch.consumers);
   const warnings: CoreDiagnostic[] = [];
+  const charged = !batch && limits ? new WeakSet<ArrayBufferLike>() : undefined;
   let columnBytes = 0;
   function reserveBytes(bytes: number) {
     if (!limits) return;
     columnBytes += bytes;
     if (columnBytes > limits.columnBytes) throw new Error('Batch exceeds the column buffer budget. Reduce batch size.');
   }
-  function reserve(schema: ColumnSchema) {
-    const length = (schema.entity?.keys.length ?? 1) * (schema.world?.keys.length ?? 1);
-    reserveBytes(length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT));
+  function chargeBuffer(buffer: ArrayBufferLike) {
+    if (!charged || charged.has(buffer)) return;
+    reserveBytes(buffer.byteLength);
+    charged.add(buffer);
   }
-  const allocate: typeof allocateColumnBuffers = schema => {
-    reserve(schema);
-    return allocateColumnBuffers(schema);
-  };
-  const allocateRowIndices = (length: number) => {
+  const allocateValues: typeof allocateColumnBuffers = batch
+    ? (schema, layout, stride) => batch.buffers.allocate(schema, layout, stride)
+    : charged ? (schema, layout, stride) => {
+      const length = columnPhysicalLength(schema, layout, stride);
+      reserveBytes(length * (Float64Array.BYTES_PER_ELEMENT + Uint8Array.BYTES_PER_ELEMENT));
+      const pair = allocateColumnBuffers(schema, layout, stride);
+      charged.add(pair.values.buffer);
+      charged.add(pair.validity.buffer);
+      return pair;
+    } : allocateColumnBuffers;
+  const allocateIndices = (length: number) => {
+    if (batch) return batch.buffers.rowIndices(length);
     reserveBytes(length * Uint32Array.BYTES_PER_ELEMENT);
-    return new Uint32Array(length);
+    const indices = new Uint32Array(length);
+    charged?.add(indices.buffer);
+    return indices;
   };
-  const allocateBatchColumn: typeof allocateColumnBuffers = schema => batch ? batch.buffers.allocate(schema) : allocateColumnBuffers(schema);
-  const allocateBatchIndices = (length: number) => batch ? batch.buffers.rowIndices(length) : new Uint32Array(length);
   const release = (id: NodeId) => {
     const output = outputs.get(id);
     if (batch && output && !batch.invariant.has(id)) batch.buffers.release(outputColumns(output));
@@ -221,17 +230,22 @@ function runUnified(plan: UnifiedPlan<DynamicUnifiedNode>, sources: ReadonlyMap<
       }
       if (!expected) throw new Error('Runtime output schema is unresolved.');
       if (expected.kind === 'table' && expected.dynamicRows) dynamic.add(node.id);
-      if (!batch && expected.kind === 'column' && !(operator.capabilities.borrowsWorldColumn && expected.column.world)) reserve(expected.column);
       if (limits && operator.capabilities.tableRowLimit) {
         const predicted = operator.capabilities.tableRowLimit(node, inputValues);
         if (predicted !== undefined && predicted > limits.tableRows) {
           throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
         }
       }
-      const allocateValues = batch ? allocateBatchColumn : expected.kind === 'column' ? allocateColumnBuffers : allocate;
-      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocateValues,
-        batch ? allocateBatchIndices : allocateRowIndices);
+      const result = operator.execute(node, inputValues, expected, prepared.get(node.id), cache, allocateValues, allocateIndices);
       prepared.delete(node.id);
+      // Sources and extensions can return buffers that bypass the allocation callbacks.
+      if (charged) {
+        for (const column of outputColumns(result)) {
+          chargeBuffer(column.values.buffer);
+          chargeBuffer(column.validity.buffer);
+          if (column.rows) chargeBuffer(column.rows.indices.buffer);
+        }
+      }
       if (limits && result.kind === 'table' && result.table.rows.length > limits.tableRows) {
         throw new Error(`Simulation tables are limited to ${limits.tableRows} rows.`);
       }

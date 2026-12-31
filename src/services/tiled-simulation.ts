@@ -1,4 +1,4 @@
-import { columnOffset } from '../core/columnar.ts';
+import { readColumnValue } from '../core/columnar.ts';
 import { createUnifiedBatchExecutor, createUnifiedBatchResources, outputColumns, planUnified, schemaForTable,
   type UnifiedNode, type UnifiedPlan, type UnifiedValue } from '../core/unified.ts';
 import type { InputTable, NodeId, RowKey } from '../model/project.ts';
@@ -21,10 +21,8 @@ export function summarizeOutput(node: NodeId, output: UnifiedValue, world: numbe
   if (!column && output.kind === 'table') return { node, kind: 'table', rows: output.table.rows.length };
   if (!column) throw new Error('Missing numeric output.');
   const rows = column.schema.entity?.keys.length ?? 1;
-  const values = Array.from({ length: Math.min(rows, simulationLimits.previewRows) }, (_, row) => {
-    const offset = columnOffset(column, world, row);
-    return column.validity[offset] ? column.values[offset] : null;
-  });
+  const values = Array.from({ length: Math.min(rows, simulationLimits.previewRows) }, (_, row) =>
+    readColumnValue(column, world, row));
   return { node, kind: 'column', rows, values };
 }
 
@@ -117,15 +115,13 @@ export function prepareTiledSimulation(plan: UnifiedPlan, sources: ReadonlyMap<s
           const column = target && summaryColumn(output);
           if (!target || !column) return;
           if (!target.indices) {
-            const offset = columnOffset(column, finalWorld, 0);
-            target.values[0] = column.validity[offset] ? column.values[offset] : null;
+            target.values[0] = readColumnValue(column, finalWorld, 0);
             return;
           }
           column.schema.entity?.keys.forEach((key, row) => {
             const index = target.indices!.get(key);
             if (index === undefined) return;
-            const offset = columnOffset(column, finalWorld, row);
-            target.values[index] = column.validity[offset] ? column.values[offset] : null;
+            target.values[index] = readColumnValue(column, finalWorld, row);
           });
         });
         const failure = result.diagnostics.find(item => item.severity === 'error');

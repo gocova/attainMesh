@@ -17,6 +17,7 @@ function snapshotColumn(column) {
     schema: structuredClone(column.schema),
     values: Array.from(column.values),
     validity: Array.from(column.validity),
+    ...(column.layout ? { layout: column.layout } : {}),
     ownership: column.ownership,
     ...(column.rows ? { rows: { indices: Array.from(column.rows.indices), stride: column.rows.stride } } : {}),
   };

@@ -98,8 +98,6 @@ type HandlerNode<K extends string, Params> = NodeIdentity<K> & { readonly params
 export interface OperatorCapabilities<Node extends DynamicUnifiedNode = DynamicUnifiedNode> {
   /** Accepts an input table whose schema carries a world axis. */
   readonly acceptsWorldTable?: boolean;
-  /** Returns a world-varying column by borrowing the table's existing world column buffer. */
-  readonly borrowsWorldColumn?: boolean;
   /** Predicts output table rows for the simulation limit before execution. */
   readonly tableRowLimit?: (node: Node, inputs: readonly UnifiedValue[]) => number | undefined;
   /** Reports operator-owned warnings from the realized output table. */

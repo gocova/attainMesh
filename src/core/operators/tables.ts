@@ -131,7 +131,7 @@ function inferProjection(node: import('../operator-contract.ts').RuntimeNode<'ta
 
 const projectionDefinition: OperatorDefinition<'table.column'> = defineOperator({
   id: 'table.column',
-  capabilities: { acceptsWorldTable: true, borrowsWorldColumn: true },
+  capabilities: { acceptsWorldTable: true },
   parseParams: parseProjectionParams,
   infer: inferProjection,
   validate(node, inputs) {

@@ -27,6 +27,23 @@ test('table revisions and numeric operators infer and execute in one dependency 
   assert.equal(table.rows[0].cells.quota, 500);
 });
 
+test('unified execution charges source backing once across publications and before allocating an output', () => {
+  const input = graph().find(node => node.id === 'ratio');
+  const alias = { id: 'alias', operator: 'publish', inputs: ['ratio'] };
+  const plan = planUnified([input, alias, { id: 'product', operator: 'multiply', inputs: ['ratio', 'alias'] }]);
+  const run = columnBytes => executeUnified(plan, sources(), { tableRows: 2, columnBytes });
+  for (const [bytes, node] of [[17, 'ratio'], [35, 'product']]) {
+    const result = run(bytes);
+    assert.equal(result.outputs.size, 0);
+    assert.equal(result.diagnostics.at(-1).node, node);
+    assert.match(result.diagnostics.at(-1).message, /buffer budget/);
+  }
+  const result = run(36);
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(result.outputs.get('alias').column.values, ratio.column.values);
+  assert.deepEqual([...result.outputs.get('product').column.values], [0.25, 4]);
+});
+
 test('unified planner blocks bad dependencies, projections, cycles and invalid commands', () => {
   const bad = graph(); bad[1] = { ...bad[1], params: { column: 'source-id' } };
   assert.ok(planUnified(bad).diagnostics.some(d => d.code === 'invalid-projection'));
@@ -160,6 +177,7 @@ test('an extension parses once and receives its normalized parameters until exec
   }
   assert.equal(parses, 1);
   assert.equal(node.params, 12);
+  assert.match(executeUnified(plan, new Map(), { tableRows: 0, columnBytes: 8 }).diagnostics[0].message, /buffer budget/);
   assert.equal(planUnified([{ ...node, params: '12' }], registry).diagnostics[0].code, 'invalid-example-constant');
 });
 

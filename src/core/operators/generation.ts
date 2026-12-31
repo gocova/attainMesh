@@ -1,5 +1,5 @@
 import { compileDistribution, validateDistribution } from '../generators.ts';
-import { allocateColumnBuffers, columnOffset, validAxis, type ColumnSchema } from '../columnar.ts';
+import { allocateColumnBuffers, readColumnValue, validAxis, type ColumnSchema } from '../columnar.ts';
 import { prepareGeneratedColumn, requireBindingValue, withParameters, type GenerateColumn } from '../../model/generated-column.ts';
 import { compileGeneratorSource } from '../../model/generator.ts';
 import { describeTableCommand, preserveTableWarnings } from '../../model/table.ts';
@@ -62,15 +62,32 @@ const generatorDrawDefinition: OperatorDefinition<'generator.draw'> = defineOper
     const input = inputs[0];
     if (input?.kind !== 'table' || schema.kind !== 'column') throw new Error('Expected generator source table and numeric output.');
     const config = node.params.generator;
-    const draws = config.worlds.keys.length === 0 ? [] : tableWork(cache, node, [input.table], () => {
+    const worlds = config.worlds.keys;
+    const resolved = config.resolved;
+    const fixedAsset = resolved.asset.distribution.kind === 'fixed' ? resolved.asset.distribution : undefined;
+    if (fixedAsset && [...resolved.bySource.values()].every(distribution => distribution.kind === 'fixed')) {
+      const layout = resolved.bySource.size ? 'row' : 'constant';
+      const { values, validity } = allocate(schema.column, layout);
+      if (values.length && layout === 'constant') values[0] = fixedAsset.parameters.value;
+      else if (values.length) {
+        input.table.rows.forEach((row, index) => {
+          const distribution = resolved.bySource.get(row.key) ?? fixedAsset;
+          if (distribution.kind !== 'fixed') throw new Error('Expected a fixed source override.');
+          values[index] = distribution.parameters.value;
+        });
+      }
+      validity.fill(1);
+      return { kind: 'column', column: { schema: schema.column, values, validity, ownership: 'produced', layout } };
+    }
+    const { values, validity } = allocate(schema.column);
+    const draws = worlds.length === 0 ? [] : tableWork(cache, node, [input.table], () => {
       if (cache?.tables?.reserveSamplers(input.table.rows.length)) {
         return input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
       }
       return undefined;
     }) ?? input.table.rows.map(row => compileGeneratorSource(config.resolved, config.seed, row.key));
-    const { values, validity } = allocate(schema.column);
     let offset = 0;
-    for (const world of config.worlds.keys) {
+    for (const world of worlds) {
       for (const draw of draws) values[offset++] = draw(world, 0);
     }
     validity.fill(1);
@@ -117,14 +134,15 @@ const generateColumnDefinition: OperatorDefinition<'table.generate-column'> = de
   execute(node, inputs, schema, _prepared, cache, allocate = allocateColumnBuffers) {
     const input = inputs[0], recipe = node.params.command, scope = node.params.generation;
     if (input?.kind !== 'table' || schema.kind !== 'table') throw new Error('Invalid generated column.');
-    const { base, bindings, table, samplers } = tableWork(cache, node, [input.table], () => {
+    const { base, bindings, table, samplers, fixed } = tableWork(cache, node, [input.table], () => {
       const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
       const usesWorldColumn = bindings.some(binding => input.table.columns.some(column => column.id === binding.column && column.worldVarying));
-      const retainSamplers = !usesWorldColumn && cache?.tables?.reserveSamplers(input.table.rows.length);
+      const fixed = base.kind === 'fixed' && !usesWorldColumn;
+      const retainSamplers = !fixed && !usesWorldColumn && cache?.tables?.reserveSamplers(input.table.rows.length);
       const table = { ...input.table, columns: schema.columns };
       preserveTableWarnings(input.table, table);
       return {
-        base, bindings, table,
+        base, bindings, table, fixed,
         samplers: retainSamplers ? new Array<ReturnType<typeof compileDistribution> | undefined>(input.table.rows.length) : undefined,
       };
     });
@@ -133,19 +151,43 @@ const generateColumnDefinition: OperatorDefinition<'table.generate-column'> = de
       type: 'number', storage: 'float64', unit: 'ratio', nullable: false,
       entity: { id: schema.tableId, keys: schema.rows }, world: scope.worlds,
     };
-    const { values, validity } = allocate(columnSchema);
+    const worlds = scope.worlds.keys;
     const varies = bindings.some(binding => input.worldColumns?.has(binding.column));
+    if (fixed && base.kind === 'fixed' && !varies) {
+      // Validation limits a fixed recipe to the single numeric value parameter.
+      const binding = bindings[0];
+      const layout = binding ? 'row' : 'constant';
+      const { values, validity } = allocate(columnSchema, layout);
+      if (values.length && !binding) values[0] = base.parameters.value;
+      else if (values.length && binding) {
+        const world = worlds[0];
+        input.table.rows.forEach((row, index) => {
+          try {
+            const value = requireBindingValue(row.cells[binding.column], binding.type, binding.key);
+            if (typeof value !== 'number') throw new Error('Use finite numeric parameters and a boolean zero clamp.');
+            values[index] = value;
+          } catch (cause) {
+            const message = cause instanceof Error ? cause.message : 'Generator sampling failed.';
+            throw new Error(`${recipe.label}, row ${row.key}, world ${world}: ${message} (input parameters: ${binding.key})`);
+          }
+        });
+      }
+      validity.fill(1);
+      const worldColumns = new Map(input.worldColumns);
+      worldColumns.set(recipe.id, { schema: columnSchema, values, validity, ownership: 'produced', layout });
+      return { kind: 'table', table, worldColumns };
+    }
+    const { values, validity } = allocate(columnSchema);
     input.table.rows.forEach((row, index) => {
       let sampler = samplers?.[index];
-      for (const [worldIndex, world] of scope.worlds.keys.entries()) {
+      for (const [worldIndex, world] of worlds.entries()) {
         const offset = worldIndex * rowCount + index;
         try {
           if (!sampler || varies) {
             const parameters = new Map<string, Cell>();
             for (const binding of bindings) {
               const column = input.worldColumns?.get(binding.column);
-              const from = column ? columnOffset(column, worldIndex, index) : 0;
-              const value = column ? (column.validity[from] ? column.values[from] : null) : row.cells[binding.column];
+              const value = column ? readColumnValue(column, worldIndex, index) : row.cells[binding.column];
               parameters.set(binding.key, requireBindingValue(value, binding.type, binding.key));
             }
             sampler = compileDistribution(bindings.length ? withParameters(base, parameters) : base,

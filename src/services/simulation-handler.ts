@@ -1,5 +1,5 @@
 import { createUnifiedBatchExecutor, executeUnified } from '../core/unified.ts';
-import { columnOffset } from '../core/columnar.ts';
+import { readColumnValue } from '../core/columnar.ts';
 import { keyEncodingVersion, streamVersion } from '../core/generators.ts';
 import { visibleCell, visibleColumns } from '../model/table.ts';
 import type { Cell, ColumnId, NodeId } from '../model/project.ts';
@@ -47,8 +47,7 @@ function tablePage(context: TablePreviewContext, output: TableOutput, totalRows:
     bytes += encoder.encode(JSON.stringify({ key: source.key, cells: {} })).length + Number(index > start);
     for (const [columnIndex, column] of columns.entries()) {
       const buffer = output.worldColumns?.get(column.id);
-      const offset = buffer ? columnOffset(buffer, 0, index) : 0;
-      const cell = buffer ? (buffer.validity[offset] ? buffer.values[offset] : null) : visibleCell(source, column.id) ?? null;
+      const cell = buffer ? readColumnValue(buffer, 0, index) : visibleCell(source, column.id) ?? null;
       if (typeof cell === 'string' && cell.length > tablePreviewLimits.bytes - bytes) throw tooLarge();
       bytes += encoder.encode(JSON.stringify(column.id)).length + encoder.encode(JSON.stringify(cell)).length + 1 + Number(columnIndex > 0);
       if (bytes > tablePreviewLimits.bytes) throw tooLarge();

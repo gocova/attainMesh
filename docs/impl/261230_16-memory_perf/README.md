@@ -9,6 +9,13 @@ Implement these prompts in order. Each stage can ship independently after correc
 | [03 · Make world previews formula-aware](03-formula-aware-preview.md) | Reuse a prepared row layout across world changes and evaluate eligible draws on the requested page | Warm preview worker time and peak backing bytes for the same formula-after-generation lineage |
 | [04 · Plan a scratch arena](04-planned-arena.md) | Prototype lifetime-based storage and measure eligible fusion as a separate change | Worker kernel time and backing memory on the declared fusion and streaming fixture |
 
+## Stage status
+
+- **Prompt 01 — Implemented and independently reviewed.** Fixed-draw projection passed the 100× backing-buffer gate. Elapsed time passed the 100× threshold in some isolated runs and fell short in others. The full worker handler fell short of both 100× gates, and the whole-browser elapsed and footprint gates remain unmeasured. See the [Prompt 01 progress ledger](01-progress.md) for scope, first and repeat timings, and verification.
+- **Prompts 02–04 — Pending.** Do not start the next prompt without its own plan/ledger.
+
+Generator parameter editing remains in the Inspector through the existing `GeneratorEditor` and `GenerateColumnInspector`; that authoring recommendation is recorded in the Prompt 01 ledger.
+
 ## Allocator scope
 
 Build the allocator as a browser-worker layer over JavaScript `ArrayBuffer` storage. Chrome provides the backing memory. The worker manages aligned offsets, typed-array views, reuse, and budget accounting. Use jemalloc's size-class allocation and Velox's capacity accounting as design references.

@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_16 · Prompt 01
+
+**Status** — Implemented and independently reviewed. Prompt 02 is pending.
+
+**Source** — [Broadcast fixed draws](impl/261230_16-memory_perf/01-broadcast-fixed-draws.md).
+
+- Fixed `generator.draw` and `table.generate-column` use compact constant or per-row backing. Projection, summaries and previews read compact buffers directly. Arithmetic and relational operators that require dense output allocate their own result. World-varying bindings and stochastic draws use the generic path. Generator parameter editing stays in the Inspector.
+- The review fixed validation of empty filtered views and accounting for source and extension buffers. Shared backing stores count once. Test-only production helpers were removed, and the tests now compare seeded values, exact diagnostics, duplicate row mappings and captured replay after edits.
+- Typecheck, production build, 132 affected Node tests and 16 affected Chromium tests passed. All 30 benchmark comparisons matched the frozen `aef1523` replay oracle.
+- Static projection backing fell to 9 B at both fixture sizes, and row-bound backing fell 1,537×. Static projection exceeded 100× on repeat at both sizes. The first isolated call reached 107× at 2,000 rows and 94× at 10,000 rows. First-call F handler speedup was 3.9–4.8×, with about 2× lower peak column buffers. Whole-browser elapsed time and Chrome footprint remain unmeasured. The dense producer checkpoint was recorded post hoc by the incoming implementation.
+
+**Evidence** — [Prompt 01 progress, browser/replay evidence, and benchmarks](impl/261230_16-memory_perf/01-progress.md).
+
 ## v0.5 · Set 261230_12 · Prompt 03
 
 **Status** — Implemented and independently verified. The isolated preview exceeded 100× on the benchmark fixture. The end-to-end speed and peak-memory targets remain open.
