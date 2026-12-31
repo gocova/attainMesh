@@ -2,6 +2,16 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_03 · Prompt 04
+
+**Status** — Implemented and independently reviewed. A-primary passed the 100× peak charged-backing gate. The 100× elapsed gate remains open.
+
+**Source** — [Preview the selected expression](impl/261231_03-draw_and_formula_improvements/04-expression-preview.md).
+
+- The Calculated column Inspector previews one row by stable key, starting with the selected grid row when available. Visible expressions show values, lazy skips, loading states and diagnostics. Composite chevrons share the canvas fold state. Focused subtrees can report their own values and warnings independently.
+- The review corrected stale draw tags, currency diagnostics, invalid drafts lost on folding, and trace work on the ordinary evaluation path. Typecheck, production build, 80 affected Node tests, 35 affected Chromium tests and the diff check passed. The production review found no test-only code. Bundle sizing was skipped.
+- A-primary retained 9,042 B of peak charged backing, a 147.0× reduction against the cumulative baseline, with a 14.41 ms warm-handler median. All Fixture A runs matched the frozen summary and captured replay oracle. [Prompt 04 review, verification and performance evidence](impl/261231_03-draw_and_formula_improvements/04-progress.md)
+
 ## v0.5 · Set 261231_03 · Prompt 03
 
 **Status** — Implemented and independently reviewed. The Fixture A peak charged-backing gate remains met. The 100× elapsed gate remains open.

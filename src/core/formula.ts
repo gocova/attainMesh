@@ -913,12 +913,15 @@ export interface FormulaPrepareOptions {
   readonly outputColumn?: ColumnId;
   readonly spans?: ReadonlyMap<object, SourceSpan>;
   readonly numericWorldOutput?: boolean;
+  readonly trace?: boolean;
+  readonly onDiagnostic?: (node: FormulaExpression | FormulaCutoff, diagnostic: FormulaDiagnostic) => void;
 }
 export type FormulaPrepareResult =
   | { readonly ok: true; readonly prepared: PreparedFormula }
   | { readonly ok: false; readonly diagnostics: readonly FormulaDiagnostic[] };
 
 const preparedNodes = new WeakMap<PreparedFormula, EvalNode>();
+const evalSources = new WeakMap<EvalNode, FormulaExpression>();
 
 function sameFormulaType(left: FormulaType, right: FormulaType): boolean {
   return left.type === right.type && (left.type !== 'money' || (right.type === 'money' && left.currency === right.currency));
@@ -958,14 +961,16 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
     node ? options.spans?.get(node as object) : undefined;
   const add = (code: FormulaDiagnosticCode, message: string, node?: FormulaExpression | FormulaCutoff) => {
     const span = spanOf(node);
-    diagnostics.push({ severity: 'error', code, message, ...(span ? { span } : {}) });
+    const diagnostic: FormulaDiagnostic = { severity: 'error', code, message, ...(span ? { span } : {}) };
+    diagnostics.push(diagnostic);
+    if (node) options.onDiagnostic?.(node, diagnostic);
   };
   const failNode = <T>(code: FormulaDiagnosticCode, message: string, node?: FormulaExpression | FormulaCutoff): T | undefined => {
     add(code, message, node);
     return undefined;
   };
 
-  const compile = (node: FormulaExpression): EvalNode | undefined => {
+  const compileInner = (node: FormulaExpression): EvalNode | undefined => {
     if (node.kind === 'fixed') {
       const type = fixedType(node);
       return { kind: 'fixed', type, value: node.value };
@@ -1085,6 +1090,12 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
     return { kind: 'range', type: otherwise.type, selector, cutoffs, results, otherwise };
   };
 
+  const compile = options.trace ? (node: FormulaExpression): EvalNode | undefined => {
+    const result = compileInner(node);
+    if (result) evalSources.set(result, node);
+    return result;
+  } : compileInner;
+
   const compiled = compile(expression);
   if (!compiled || diagnostics.length) return { ok: false, diagnostics };
   if (formatFormula(expression, context).length > formulaLimits.textLength) {
@@ -1107,104 +1118,191 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
   return { ok: true, prepared };
 }
 
-function readColumn(read: FormulaColumnReader, column: ColumnId, type: FormulaType, warnings?: FormulaWarningCollector, row?: string | number): Cell | null {
+function evaluateColumn(node: Extract<EvalNode, { kind: 'column' }>, read: FormulaColumnReader,
+  warnings?: FormulaWarningCollector, row?: string | number, trace?: EvaluationTraceState): Cell {
+  const { column, type } = node;
   const value = read(column);
   if (value === undefined || value === null) return null;
   if (type.type === 'boolean') return typeof value === 'boolean' ? value : null;
   if (type.type === 'text') return typeof value === 'string' ? value : null;
   if (typeof value !== 'number') return null;
-  if (!Number.isFinite(value)) { warnings?.warn('non-finite', row); return null; }
+  if (!Number.isFinite(value)) { warnAt(node, 'non-finite', warnings, row, trace); return null; }
   return value;
 }
 
-function evaluateNode(node: EvalNode, read: FormulaColumnReader, warnings?: FormulaWarningCollector, row?: string | number): Cell {
-  if (node.kind === 'fixed' || node.kind === 'global') return node.value;
-  if (node.kind === 'column') return readColumn(read, node.column, node.type, warnings, row);
+interface EvaluationTraceState {
+  readonly values: Map<EvalNode, Cell>;
+  readonly warningCodes: Map<EvalNode, FormulaWarningCode>;
+  readonly skipped: Set<EvalNode>;
+}
+
+function warnAt(node: EvalNode, code: FormulaWarningCode, warnings?: FormulaWarningCollector,
+  row?: string | number, trace?: EvaluationTraceState) {
+  warnings?.warn(code, row);
+  trace?.warningCodes.set(node, code);
+}
+
+function childNodes(node: EvalNode): EvalNode[] {
+  if (node.kind === 'unary') return [node.operand];
+  if (node.kind === 'binary') return [node.left, node.right];
+  if (node.kind === 'conditional') return [node.condition, node.then, node.else];
+  if (node.kind === 'range') return [node.selector, ...node.results, node.otherwise];
+  return [];
+}
+
+function markSkipped(node: EvalNode, trace?: EvaluationTraceState) {
+  if (!trace) return;
+  trace.skipped.add(node);
+  for (const child of childNodes(node)) markSkipped(child, trace);
+}
+
+function recordNode(node: EvalNode, value: Cell, trace?: EvaluationTraceState): Cell {
+  if (trace) trace.values.set(node, value);
+  return value;
+}
+
+function evaluateNode(node: EvalNode, read: FormulaColumnReader, warnings?: FormulaWarningCollector, row?: string | number,
+  trace?: EvaluationTraceState): Cell {
+  if (node.kind === 'fixed' || node.kind === 'global') return recordNode(node, node.value, trace);
+  if (node.kind === 'column') return recordNode(node, evaluateColumn(node, read, warnings, row, trace), trace);
   if (node.kind === 'unary') {
-    const operand = evaluateNode(node.operand, read, warnings, row);
-    if (operand == null) return null;
-    if (node.operation === 'not') return typeof operand === 'boolean' ? !operand : null;
-    const value = Number(operand);
-    if (node.operation === 'negate') return -value === 0 ? 0 : -value;
-    if (node.operation === 'abs') return Math.abs(value);
-    if (node.operation === 'square') {
-      const result = value * value;
-      if (!Number.isFinite(result)) { warnings?.warn('non-finite', row); return null; }
-      return result;
+    const operand = evaluateNode(node.operand, read, warnings, row, trace);
+    let result: Cell;
+    if (operand == null) result = null;
+    else if (node.operation === 'not') result = typeof operand === 'boolean' ? !operand : null;
+    else {
+      const value = Number(operand);
+      if (node.operation === 'negate') result = -value === 0 ? 0 : -value;
+      else if (node.operation === 'abs') result = Math.abs(value);
+      else if (node.operation === 'square') {
+        const squared = value * value;
+        if (!Number.isFinite(squared)) { warnAt(node, 'non-finite', warnings, row, trace); result = null; }
+        else result = squared;
+      } else if (value < 0) { warnAt(node, 'numeric-domain', warnings, row, trace); result = null; }
+      else result = Math.sqrt(value);
     }
-    if (value < 0) { warnings?.warn('numeric-domain', row); return null; }
-    return Math.sqrt(value);
+    return recordNode(node, result, trace);
   }
   if (node.kind === 'binary') {
     const op = node.operation;
     if (op === 'and' || op === 'or') {
-      const left = evaluateNode(node.left, read, warnings, row);
-      if (left == null) return null;
-      if (typeof left !== 'boolean') return null;
-      if (op === 'and' && !left) return false;
-      if (op === 'or' && left) return true;
-      const right = evaluateNode(node.right, read, warnings, row);
-      if (right == null) return null;
-      return typeof right === 'boolean' ? right : null;
+      const left = evaluateNode(node.left, read, warnings, row, trace);
+      if (left == null || typeof left !== 'boolean'
+        || (op === 'and' && !left) || (op === 'or' && left)) {
+        markSkipped(node.right, trace);
+        const result: Cell = left == null || typeof left !== 'boolean' ? null : left;
+        return recordNode(node, result, trace);
+      }
+      const right = evaluateNode(node.right, read, warnings, row, trace);
+      return recordNode(node, right == null ? null : typeof right === 'boolean' ? right : null, trace);
     }
-    const left = evaluateNode(node.left, read, warnings, row);
-    if (left == null) return null;
-    const right = evaluateNode(node.right, read, warnings, row);
-    if (right == null) return null;
+    const left = evaluateNode(node.left, read, warnings, row, trace);
+    if (left == null) {
+      markSkipped(node.right, trace);
+      return recordNode(node, null, trace);
+    }
+    const right = evaluateNode(node.right, read, warnings, row, trace);
+    if (right == null) return recordNode(node, null, trace);
     if (op === 'add' || op === 'subtract' || op === 'multiply' || op === 'divide' || op === 'power' || op === 'root') {
-      if (typeof left !== 'number' || typeof right !== 'number') return null;
+      if (typeof left !== 'number' || typeof right !== 'number') return recordNode(node, null, trace);
       if (op === 'divide') {
-        if (right === 0) { warnings?.warn('division-by-zero', row); return null; }
+        if (right === 0) { warnAt(node, 'division-by-zero', warnings, row, trace); return recordNode(node, null, trace); }
         const result = left / right;
-        if (!Number.isFinite(result)) { warnings?.warn('non-finite', row); return null; }
-        return result;
+        if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
+        return recordNode(node, result, trace);
       }
       if (op === 'add' || op === 'subtract' || op === 'multiply') {
         const result = op === 'add' ? left + right : op === 'subtract' ? left - right : left * right;
-        if (!Number.isFinite(result)) { warnings?.warn('non-finite', row); return null; }
-        return result;
+        if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
+        return recordNode(node, result, trace);
       }
       if (op === 'power') {
         const result = left ** right;
-        if (Number.isNaN(result)) { warnings?.warn('numeric-domain', row); return null; }
-        if (!Number.isFinite(result)) { warnings?.warn('non-finite', row); return null; }
-        return result;
+        if (Number.isNaN(result)) { warnAt(node, 'numeric-domain', warnings, row, trace); return recordNode(node, null, trace); }
+        if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
+        return recordNode(node, result, trace);
       }
-      if (!Number.isInteger(right) || right <= 0) { warnings?.warn('numeric-domain', row); return null; }
-      if (left < 0 && right % 2 === 0) { warnings?.warn('numeric-domain', row); return null; }
+      if (!Number.isInteger(right) || right <= 0) { warnAt(node, 'numeric-domain', warnings, row, trace); return recordNode(node, null, trace); }
+      if (left < 0 && right % 2 === 0) { warnAt(node, 'numeric-domain', warnings, row, trace); return recordNode(node, null, trace); }
       const result = left < 0 ? -Math.pow(-left, 1 / right) : Math.pow(left, 1 / right);
-      if (!Number.isFinite(result)) { warnings?.warn('non-finite', row); return null; }
-      return result;
+      if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
+      return recordNode(node, result, trace);
     }
     if (op === 'gt' || op === 'lt' || op === 'gte' || op === 'lte') {
-      if (typeof left !== 'number' || typeof right !== 'number') return null;
-      if (op === 'gt') return left > right;
-      if (op === 'lt') return left < right;
-      if (op === 'gte') return left >= right;
-      return left <= right;
+      if (typeof left !== 'number' || typeof right !== 'number') return recordNode(node, null, trace);
+      const result = op === 'gt' ? left > right : op === 'lt' ? left < right : op === 'gte' ? left >= right : left <= right;
+      return recordNode(node, result, trace);
     }
-    if (op === 'eq') return left === right;
-    return left !== right;
+    return recordNode(node, op === 'eq' ? left === right : left !== right, trace);
   }
   if (node.kind === 'conditional') {
-    const condition = evaluateNode(node.condition, read, warnings, row);
-    if (condition == null) return null;
-    if (typeof condition !== 'boolean') return null;
-    return evaluateNode(condition ? node.then : node.else, read, warnings, row);
+    const condition = evaluateNode(node.condition, read, warnings, row, trace);
+    if (condition == null || typeof condition !== 'boolean') {
+      markSkipped(node.then, trace);
+      markSkipped(node.else, trace);
+      return recordNode(node, null, trace);
+    }
+    markSkipped(condition ? node.else : node.then, trace);
+    return recordNode(node, evaluateNode(condition ? node.then : node.else, read, warnings, row, trace), trace);
   }
-  const selector = evaluateNode(node.selector, read, warnings, row);
-  if (selector == null) return null;
-  if (typeof selector !== 'number') return null;
+  const selector = evaluateNode(node.selector, read, warnings, row, trace);
+  if (selector == null || typeof selector !== 'number') {
+    if (trace) for (const result of node.results) markSkipped(result, trace);
+    markSkipped(node.otherwise, trace);
+    return recordNode(node, null, trace);
+  }
   for (let index = 0; index < node.cutoffs.length; index++) {
-    if (selector <= node.cutoffs[index]) return evaluateNode(node.results[index], read, warnings, row);
+    if (selector <= node.cutoffs[index]) {
+      if (trace) {
+        for (let other = 0; other < node.results.length; other++) {
+          if (other !== index) markSkipped(node.results[other], trace);
+        }
+      }
+      markSkipped(node.otherwise, trace);
+      return recordNode(node, evaluateNode(node.results[index], read, warnings, row, trace), trace);
+    }
   }
-  return evaluateNode(node.otherwise, read, warnings, row);
+  if (trace) for (const result of node.results) markSkipped(result, trace);
+  return recordNode(node, evaluateNode(node.otherwise, read, warnings, row, trace), trace);
 }
 
 export function evaluateFormula(prepared: PreparedFormula, read: FormulaColumnReader, options?: FormulaEvaluationOptions): Cell {
   const node = preparedNodes.get(prepared);
   if (!node) throw new Error('Formula must be prepared before evaluation.');
   return evaluateNode(node, read, options?.warnings, options?.row);
+}
+
+export interface FormulaEvaluationTrace {
+  readonly value: Cell;
+  readonly values: ReadonlyMap<FormulaExpression, Cell>;
+  readonly skipped: ReadonlySet<FormulaExpression>;
+  readonly warningCodes: ReadonlyMap<FormulaExpression, FormulaWarningCode>;
+  readonly warnings: readonly FormulaWarning[];
+}
+
+/** Evaluate a formula prepared with tracing enabled, including lazy/skipped children. */
+export function evaluateFormulaTrace(prepared: PreparedFormula, read: FormulaColumnReader, options?: FormulaEvaluationOptions): FormulaEvaluationTrace {
+  const node = preparedNodes.get(prepared);
+  if (!node || !evalSources.has(node)) throw new Error('Formula must be prepared with tracing enabled.');
+  const trace: EvaluationTraceState = { values: new Map(), skipped: new Set(), warningCodes: new Map() };
+  const warnings = options?.warnings ?? createFormulaWarningCollector(prepared.outputColumn);
+  const value = evaluateNode(node, read, warnings, options?.row, trace);
+  const values = new Map<FormulaExpression, Cell>();
+  for (const [evalNode, result] of trace.values) {
+    const source = evalSources.get(evalNode);
+    if (source) values.set(source, result);
+  }
+  const skipped = new Set<FormulaExpression>();
+  for (const evalNode of trace.skipped) {
+    const source = evalSources.get(evalNode);
+    if (source && !values.has(source)) skipped.add(source);
+  }
+  const warningCodes = new Map<FormulaExpression, FormulaWarningCode>();
+  for (const [evalNode, code] of trace.warningCodes) {
+    const expression = evalSources.get(evalNode);
+    if (expression) warningCodes.set(expression, code);
+  }
+  return { value, values, skipped, warningCodes, warnings: warnings.warnings() };
 }
 
 export interface FormulaCompileResult {

@@ -327,3 +327,23 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .formula-slot-apply { padding: 3px 7px; font-size: 12px; }
 .formula-slot-header, .formula-slot > label, .formula-slot-text { min-width: 0; }
 .formula-slot-header :is(select, button), .formula-canvas-toolbar button { min-width: 0; }
+
+/* Selected-expression value tags and preview row picker */
+.formula-preview-row-bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; min-width: 0; }
+.formula-preview-row-bar > label { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; min-width: 0; }
+.formula-preview-row-bar select { max-width: 220px; min-width: 0; }
+.formula-canvas-display { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.formula-canvas-display > .formula-display { flex: 1 1 auto; min-width: 0; }
+.formula-value-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; flex: 0 0 auto; max-width: 46%; min-width: 0; }
+.formula-value-tag { display: inline-block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 5px; border-radius: 4px; border: 1px solid #cbd8dd; background: #f4f8f9; color: #294555; font-size: 11px; font-variant-numeric: tabular-nums; }
+.formula-value-wrap[data-selected="true"] .formula-value-tag { border-color: #126d72; background: #e1f4f1; font-weight: 650; }
+.formula-value-skipped { color: #6e828c; font-style: italic; background: #f4f4f4; }
+.formula-value-loading { color: #785020; background: #fff5db; }
+.formula-value-empty, .formula-value-awaiting { color: #6e828c; font-style: italic; }
+.formula-value-error { color: #8b2b35; background: #fde9e9; border-color: #bd5960; }
+.formula-value-warning { color: #785020; font-size: 11px; }
+.formula-value-chevron { padding: 0 4px; font-size: 11px; line-height: 1.1; }
+.formula-slot-compact-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.formula-slot-compact-row .formula-compact { flex: 1 1 auto; min-width: 0; }
+.formula-slot-header > .formula-value-wrap { margin-left: auto; }
+.formula-part-error { flex-basis: 100%; order: 1; margin: 0; color: #8b2b35; font-size: 11px; overflow-wrap: anywhere; }

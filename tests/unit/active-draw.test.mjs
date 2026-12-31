@@ -110,7 +110,8 @@ test('history, sort and formula revisions share a draw by row key', async () => 
   await service.request(f.draft(), calculated);
   assert.deepEqual(valuesOf(service, 'drawA'), [values[1], values[0]]);
   assert.deepEqual(valuesOf(service, 'scaled'), [2.4, 1.6]);
-  assert.equal(service.value('drawA', 'A'), values[0]);
+  assert.equal(service.value('drawA', 'A', 1), values[0]);
+  assert.equal(service.value('drawA', 'A', 0), values[0], 'a stale position must fall back to the row key');
   assert.equal(service.value('scaled', 'A'), undefined);
 });
 

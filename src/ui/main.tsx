@@ -3,7 +3,7 @@ import { createActiveDrawService, type ActiveDrawState } from '../application/ac
 import type { GenerateSettings } from './generated-column-inspector.tsx';
 import { render } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, lazy, onCleanup, Show } from 'solid-js';
-import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, Edge, GeneratorId, InputTable, Node, NodeId, Program, ProjectId, RowKey, TableId } from '../model/project.ts';
 import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } from '../services/fixture.ts';
 import { defaultDistribution } from '../core/generators.ts';
 import { generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
@@ -40,6 +40,7 @@ function App() {
   const tableSelection = () => workspaceState().selection.revisions;
   const pathTips = () => workspaceState().selection.tips;
   const [layout, setLayout] = createSignal<WorkspaceLayout>('both');
+  const [gridPreviewRow, setGridPreviewRow] = createSignal<{ revision: string; row: RowKey }>();
   const [quick, setQuick] = createSignal(true);
   const [variablesOpen, setVariablesOpen] = createSignal(false);
   const [selected, setSelected] = createSignal<NodeId>();
@@ -112,6 +113,7 @@ function App() {
     const projectId = state.draft?.project.id;
     if (projectId !== observedProjectId) {
       observedProjectId = projectId;
+      setGridPreviewRow(undefined);
       resetTablePreview();
     }
     setWorkspaceState(state);
@@ -452,22 +454,24 @@ function App() {
     const current = draft(), table = activeTable(), pending = pendingOperator();
     if (!current || !table || generatorInspection()) return;
     const graph = current.project.tableGraph;
+    const selectedRow = gridPreviewRow();
     const template = pending && tableCommandDraft(pending.operation);
     if (pending && template?.kind === 'calculate-column') {
       const chosen = draftInput();
       if (!chosen) return;
+      const displayed = chosen === simulationInput();
+      const drawState = () => {
+        if (displayed) return activeDrawForSelection();
+        const state = calculationDrawState();
+        if (state.context?.draft === current && state.context.revision === chosen) return state;
+      };
       return {
         key: `${pending.id}:${chosen.id}`, id: pending.id as unknown as ColumnId, input: chosen.table,
         inputLabel: revisionLabel(chosen.id, chosen.table.label), variables: current.project.variables ?? [],
-        activeDraw: (columnId, rowKey) => {
-          if (chosen === simulationInput()) {
-            return activeDrawForSelection()?.table && activeDrawService.value(columnId, rowKey);
-          }
-          const state = calculationDrawState();
-          if (state.context?.draft === current && state.context.revision === chosen && state.table) {
-            return calculationDrawService.value(columnId, rowKey);
-          }
-        },
+        initialPreviewRow: selectedRow?.revision === chosen.id ? selectedRow.row : undefined,
+        activeDraw: (columnId, rowKey, index) => drawState()?.table
+          && (displayed ? activeDrawService : calculationDrawService).value(columnId, rowKey, index),
+        activeDrawStatus: drawState()?.status ?? 'loading',
         cancel: cancelOperator,
         save: command => {
           applyEdit(chosen.tableId, command, { nodeId: pending.id, inputRevision: chosen.id, observed: chosen });
@@ -484,7 +488,9 @@ function App() {
     return {
       key: revision.id, id: node.command.id, input: input.table, inputLabel: revisionLabel(input.id, input.table.label),
       variables: current.project.variables ?? [], command: node.command,
-      activeDraw: (columnId, rowKey) => activeDrawForSelection()?.table && activeDrawService.value(columnId, rowKey),
+      initialPreviewRow: selectedRow?.revision === revision.id ? selectedRow.row : undefined,
+      activeDraw: (columnId, rowKey, index) => activeDrawForSelection()?.table && activeDrawService.value(columnId, rowKey, index),
+      activeDrawStatus: activeDrawForSelection()?.status ?? 'loading',
       save: replacement => {
         applyEdit(table, replacement, { replacing: revision.id, label: node.label, observed: revision });
       },
@@ -908,6 +914,7 @@ function App() {
             layout={layout()} setLayout={setLayout}
             selectRevision={(table, revision) => afterBatch(() => selectRevisionUI(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter}
             openGenerateColumn={() => afterBatch(() => createOperator('table.generate-column'))}
+            selectPreviewRow={(revision, row) => setGridPreviewRow(row === undefined ? undefined : { revision, row })}
             openCalculatedColumn={() => afterBatch(() => createOperator('table.calculate-column'))}
             openCalculation={revision => { const table = activeTable(); if (table) afterBatch(() => selectRevisionUI(table, revision)); }}
             batch={{ current: cellBatch(), start: startBatch, stage: stageCells, apply: applyBatch, cancel: cancelBatch,

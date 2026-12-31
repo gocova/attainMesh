@@ -1,7 +1,7 @@
 import TableWorldPreview, { type TablePreviewSettings } from './table-world-preview.tsx';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ActiveDrawState } from '../application/active-draw.ts';
-import type { ColumnId, Draft, InputTable, NodeId, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
 import { visibleColumns, type TableCommand } from '../model/table.ts';
 import { getTableRevision, revisionLabels, type TableRevision } from '../model/table-history.ts';
 import { operatorDetails } from './operator-catalog.ts';
@@ -40,6 +40,7 @@ type Props = {
   tableSelection: Readonly<Partial<Record<TableId, string>>>;
   pathTips: Readonly<Partial<Record<TableId, string>>>;
   openGenerateColumn: () => void;
+  selectPreviewRow: (revision: string, row: RowKey | undefined) => void;
   openCalculatedColumn: () => void;
   openCalculation: (revision: string) => void;
   selectRevision: (table: TableId, revision: string) => void;
@@ -388,7 +389,7 @@ export default function TableWorkspace(props: Props) {
             <div class="prompt-actions"><p role="alert">{error()}</p><button type="button" onClick={props.retryDraw}>Retry draw</button></div>
           }</Show>
           <Show when={tableVisible() && props.preview.open && !selectedProgram() && !props.batch.current && materialized()} fallback={
-          <TableEditor openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} batch={props.batch} registerEditGroup={open => { editGroup = open; }}
+          <TableEditor selectPreviewRow={props.selectPreviewRow} openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} batch={props.batch} registerEditGroup={open => { editGroup = open; }}
             openColumnFilter={props.openColumnFilter} activeTable={selectedProgram() ? undefined : props.activeTable} draft={props.draft}
             displayTable={props.activeDraw?.table}
             revision={materialized()} editTable={props.editTable} outputUnavailable={!!selectedProgram()} />

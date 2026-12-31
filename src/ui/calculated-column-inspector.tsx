@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import type { Cell, Column, ColumnId, InputTable, ProjectVariable, RowKey } from '../model/project.ts';
 import { decodeCalculateColumnPayload, visibleColumns, type CalculateColumnCommand } from '../model/table.ts';
@@ -14,6 +14,7 @@ import FormulaTextField from './formula-text.tsx';
 import { containsFormulaNode, replaceFormulaNode } from './formula-canvas.ts';
 import { FormulaTokens } from './formula-canvas.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
+import { displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation } from './formula-values.ts';
 
 export interface CalculateColumnSettings {
   readonly key: string;
@@ -22,7 +23,9 @@ export interface CalculateColumnSettings {
   readonly inputLabel: string;
   readonly variables: readonly ProjectVariable[];
   readonly command?: CalculateColumnCommand;
-  readonly activeDraw?: (columnId: ColumnId, rowKey: RowKey) => Cell | undefined;
+  readonly initialPreviewRow?: RowKey;
+  readonly activeDraw?: (columnId: ColumnId, rowKey: RowKey, rowIndex?: number) => Cell | undefined;
+  readonly activeDrawStatus?: 'idle' | 'loading' | 'ready' | 'error';
   readonly save: (command: CalculateColumnCommand) => void;
   readonly cancel?: () => void;
 }
@@ -48,6 +51,12 @@ interface FormulaSlotSelection {
   readonly finishPaste: () => void;
 }
 type SelectSlot = (selection: FormulaSlotSelection) => void;
+type RenderTag = (expression: FormulaExpression, options: {
+  readonly label: string;
+  readonly composite: boolean;
+  readonly expanded: boolean;
+  readonly toggle: () => void;
+}) => JSX.Element;
 const invalidFormulaField = ':is([aria-invalid="true"], [data-formula-invalid-cutoff="true"] input, [data-formula-invalid-cutoff="true"] select)';
 type ReportInvalid = (element: HTMLInputElement | HTMLTextAreaElement, invalid: boolean) => void;
 
@@ -383,7 +392,18 @@ export default function CalculatedColumnInspector(props: {
       outputColumn: props.settings.id, spans: active.spans, numericWorldOutput: true,
     });
   }
-  const result = createMemo(() => prepareDraft(draft()));
+  const validation = createMemo(() => {
+    const active = draft();
+    const diagnostics = new Map<FormulaExpression, FormulaDiagnostic>();
+    const result = active.tree && !active.diagnostics?.length
+      ? prepareFormula(active.tree, context(), {
+        outputColumn: props.settings.id, spans: active.spans, numericWorldOutput: true, trace: true,
+        onDiagnostic: (node, diagnostic) => diagnostics.set(node, diagnostic),
+      })
+      : { ok: false as const, diagnostics: active.diagnostics ?? [] };
+    return { result, diagnostics };
+  });
+  const result = () => validation().result;
   const firstDiagnostic = () => {
     const current = result();
     return current.ok ? undefined : current.diagnostics[0];
@@ -453,7 +473,7 @@ export default function CalculatedColumnInspector(props: {
 
   function selectedSlot() {
     const selection = focusedSlot();
-    if (selection?.element.isConnected && !selection.element.closest('[hidden]')
+    if (rootExpanded() && selection?.element.isConnected && !selection.element.closest('[hidden]')
       && containsFormulaNode(draft().tree, selection.expression)) return selection;
   }
 
@@ -464,6 +484,83 @@ export default function CalculatedColumnInspector(props: {
       setCanvasMessage('');
     }
     setFocusedSlot(selection);
+  };
+  const [previewRowKey, setPreviewRowKey] = createSignal<RowKey | undefined>(props.settings.initialPreviewRow);
+  const [rootExpanded, setRootExpanded] = createSignal(true);
+  const [rootCompactChildren, setRootCompactChildren] = createSignal(false);
+  const previewRow = createMemo(() => resolvePreviewRow(props.settings.input.rows, previewRowKey()));
+  createEffect(() => previewRow()?.key, setPreviewRowKey);
+  const previewRowIndex = createMemo(() => {
+    const row = previewRow();
+    return row ? props.settings.input.rows.indexOf(row) : -1;
+  });
+  let previewPicker: HTMLSelectElement | undefined;
+  createEffect(() => previewRowIndex(), index => {
+    if (previewPicker) previewPicker.selectedIndex = index;
+  });
+  const rootEvaluation = createMemo<RowEvaluation | { readonly status: 'awaiting' }>(() => {
+    const tree = draft().tree, row = previewRow();
+    const active = result();
+    if (!tree || !row || hasInvalidFields() || !active.ok) return { status: 'awaiting' };
+    return evaluateFormulaForRow({
+      expression: tree, context: context(), row, rowIndex: previewRowIndex(), prepared: active.prepared,
+      activeDraw: props.settings.activeDraw, activeDrawStatus: props.settings.activeDrawStatus,
+    });
+  });
+  const selectedEvaluation = createMemo<RowEvaluation | undefined>(() => {
+    const selection = selectedSlot(), row = previewRow();
+    if (!selection || !row || hasInvalidFields()) return undefined;
+    return evaluateFormulaForRow({
+      expression: selection.expression, context: context(), row, rowIndex: previewRowIndex(),
+      activeDraw: props.settings.activeDraw, activeDrawStatus: props.settings.activeDrawStatus,
+    });
+  });
+  const renderTag: RenderTag = (expression, options) => {
+    const isRoot = () => expression === draft().tree;
+    const selected = () => isRoot() ? !selectedSlot() : selectedExpression() === expression;
+    const tag = createMemo(() => {
+      const diagnostic = validation().diagnostics.get(expression);
+      if (diagnostic) return { state: 'error', display: 'Invalid', detail: diagnostic.message };
+      if (!previewRow()) return { state: 'empty', display: 'No rows' };
+
+      const selection = selectedExpression();
+      const root = rootEvaluation();
+      const focused = !isRoot() && selection && containsFormulaNode(selection, expression);
+      const evaluation = focused ? selectedEvaluation() : root;
+      if (evaluation?.status === 'loading') return { state: 'loading', display: 'Loading…' };
+      if (evaluation?.status === 'error') return { state: 'error', display: 'Unavailable', detail: evaluation.message };
+      if (evaluation?.status === 'ready') {
+        const trace = evaluation.evaluation;
+        if (trace.skipped.has(expression)) return { state: 'skipped', display: 'Skipped' };
+        if (trace.values.has(expression)) {
+          const ownWarning = trace.warningCodes.get(expression);
+          const warnings = isRoot() || selected() ? trace.warnings : ownWarning ? [{ code: ownWarning, count: 1 }] : [];
+          const warning = warnings.map(item => warningText(item.code, item.count)).join(', ');
+          const type = inferType(expression, context());
+          const skipped = focused && root.status === 'ready' && root.evaluation.skipped.has(expression);
+          const detail = [type && typeLabel(type), skipped && 'Skipped in surrounding formula'].filter(Boolean).join(' · ');
+          return { state: 'value', display: displayFormulaValue(trace.values.get(expression)), detail, warning };
+        }
+      }
+      return { state: 'awaiting', display: 'Awaiting input' };
+    });
+    return <span class="formula-value-wrap" data-selected={selected() ? 'true' : undefined}>
+      <span class={`formula-value-tag formula-value-${tag().state}`} data-formula-value={tag().state}
+        title={tag().detail || undefined}
+        aria-label={[`Value of ${options.label}: ${tag().display}`, tag().detail].filter(Boolean).join(' · ')}>{tag().display}</span>
+      <Show when={tag().warning}>{warning =>
+        <span class="formula-value-warning" role="img" aria-label={`Warnings: ${warning()}`} title={warning()}>⚠</span>
+      }</Show>
+      <Show when={tag().state === 'error' && tag().detail}>{problem =>
+        <span class="formula-part-error" role="note">{problem()}</span>
+      }</Show>
+      <Show when={options.composite}>
+        <button type="button" class="formula-value-chevron"
+          aria-label={`${options.expanded ? 'Collapse' : 'Open'} ${options.label} expression`}
+          aria-expanded={options.expanded ? 'true' : 'false'}
+          onClick={options.toggle}>{options.expanded ? '▾' : '◀'}</button>
+      </Show>
+    </span>;
   };
 
   async function copyText(expression: FormulaExpression | undefined, label: string) {
@@ -559,11 +656,11 @@ export default function CalculatedColumnInspector(props: {
       const warnings = createFormulaWarningCollector(props.settings.id);
       const worldColumns = new Set(active.prepared.worldVarying
         ? columns().filter(column => column.worldVarying).map(column => column.id) : []);
-      const values = rows.map(row => {
+      const values = rows.map((row, index) => {
         const readCell = formulaRowReader(row.cells);
         const read = (columnId: ColumnId) => {
           if (!worldColumns.has(columnId)) return readCell(columnId);
-          const value = props.settings.activeDraw?.(columnId, row.key);
+          const value = props.settings.activeDraw?.(columnId, row.key, index);
           if (value === undefined) throw new Error('Preview is waiting for the active draw of the input revision.');
           return value;
         };
@@ -605,6 +702,18 @@ export default function CalculatedColumnInspector(props: {
     <label>Mode <select aria-label="Mode" value={mode()} onChange={event => changeMode(event.currentTarget.value as Mode)}>
       <For each={modeOptions}>{item => <option value={item.value}>{item.label}</option>}</For>
     </select></label>
+    <div class="formula-preview-row-bar">
+      <Show when={props.settings.input.rows.length} fallback={<p class="muted" role="status">No rows in the input.</p>}>
+        <label>Preview row
+          <select aria-label="Preview row" ref={previewPicker}
+            onChange={event => setPreviewRowKey(event.currentTarget.value as RowKey)}>
+            <For each={props.settings.input.rows}>{(row, index) =>
+              <option value={row.key}>Row {index() + 1}</option>}
+            </For>
+          </select>
+        </label>
+      </Show>
+    </div>
     <section class="formula-canvas" aria-label="Formula canvas" tabindex={-1} onPaste={canvasPaste} onCopy={canvasCopy}>
       <div class="formula-canvas-toolbar" role="group" aria-label="Formula clipboard">
         <button type="button" disabled={!draft().tree} onClick={() => void copyText(draft().tree, 'Formula')}>Copy formula</button>
@@ -613,8 +722,22 @@ export default function CalculatedColumnInspector(props: {
         <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
       </div>
       <div class="formula-canvas-display">
-        <Show when={draft().tree} fallback={<code class="formula-display" aria-label="Compact formula">{draft().text}</code>}>
-          {tree => <FormulaTokens text={formatFormula(tree(), context())} label="Compact formula" />}
+        <Show when={draft().tree} fallback={<>
+          <code class="formula-display" aria-label="Compact formula">{draft().text}</code>
+          <span class="formula-value-tag formula-value-awaiting" data-formula-value="awaiting">Awaiting input</span>
+        </>}>
+          {tree => <>
+            <FormulaTokens text={formatFormula(tree(), context())} label="Compact formula" />
+            {renderTag(tree(), {
+              label: 'Formula', composite: isComplexExpression(tree()), get expanded() { return rootExpanded(); },
+              toggle: () => {
+                if (hasInvalidFields()) { focusFirstInvalid(); return; }
+                setFocusedSlot(undefined);
+                setRootExpanded(value => !value);
+                setRootCompactChildren(true);
+              },
+            })}
+          </>}
         </Show>
       </div>
       <Show when={canvasMessage()}><p role="status" class="formula-canvas-message">{canvasMessage()}</p></Show>
@@ -628,25 +751,27 @@ export default function CalculatedColumnInspector(props: {
       <Show when={errorText()}>
         <p role="alert" aria-label="Calculation error">{errorText()}</p>
       </Show>
-      <div class="formula-guides">
-        <For each={modeOptions}>{option => {
-          const initialKey = {};
-          const authored = createMemo(() => drafts()[option.value]);
-          const guideTree = () => {
-            const current = authored();
-            return current?.tree && rootMode(current.tree) === option.value ? current.tree : current?.lastValidTree;
-          };
-          const reportInvalid = reportInvalidIn(option.value);
-          return <Show when={authored() && (authored()?.guideKey ?? initialKey)} keyed>{_key =>
-            <div role="group" aria-label="Formula guide" hidden={mode() !== option.value}>
-              <Show when={guideTree()} fallback={<p class="muted">Complete the formula text to edit it with the guide.</p>}>{tree =>
-                <ExpressionGuide node={tree()} context={context} onChange={applyGuidedTree} reportInvalid={reportInvalid}
-                  onSelect={selectSlot} />
-              }</Show>
-            </div>
-          }</Show>;
-        }}</For>
-      </div>
+      <Show when={rootExpanded()}>
+        <div class="formula-guides">
+          <For each={modeOptions}>{option => {
+            const initialKey = {};
+            const authored = createMemo(() => drafts()[option.value]);
+            const guideTree = () => {
+              const current = authored();
+              return current?.tree && rootMode(current.tree) === option.value ? current.tree : current?.lastValidTree;
+            };
+            const reportInvalid = reportInvalidIn(option.value);
+            return <Show when={authored() && (authored()?.guideKey ?? initialKey)} keyed>{_key =>
+              <div role="group" aria-label="Formula guide" hidden={mode() !== option.value}>
+                <Show when={guideTree()} fallback={<p class="muted">Complete the formula text to edit it with the guide.</p>}>{tree =>
+                  <ExpressionGuide node={tree()} context={context} onChange={applyGuidedTree} reportInvalid={reportInvalid}
+                    onSelect={selectSlot} renderTag={renderTag} collapseNested={rootCompactChildren()} />
+                }</Show>
+              </div>
+            }</Show>;
+          }}</For>
+        </div>
+      </Show>
     </section>
     <section class="formula-preview" aria-label="Calculation preview">
       <h3>Preview</h3>
@@ -678,6 +803,7 @@ function ExpressionGuide(props: {
   onChange: (next: FormulaExpression) => void;
   reportInvalid: ReportInvalid;
   onSelect: SelectSlot;
+  renderTag: RenderTag;
   collapseNested?: boolean;
 }) {
   const node = () => props.node;
@@ -714,22 +840,22 @@ function ExpressionGuide(props: {
   return <>
     <Show when={conditional()}>{conditional =>
       <div class="formula-conditional" role="group" aria-label="If else guide">
-        <SlotEditor depth={depth} label="Condition" kind="condition" node={conditional().condition}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Condition" kind="condition" node={conditional().condition}
           expectation="boolean" context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested}
           onChange={condition => props.onChange({ ...conditional(), condition })}
           reportInvalid={props.reportInvalid} />
-        <SlotEditor depth={depth} label="Then" kind="regular" node={conditional().then}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Then" kind="regular" node={conditional().then}
           expectation={childExpectation(conditional(), 'then', props.context())}
           context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={thenExpr => props.onChange({ ...conditional(), then: thenExpr })}
           reportInvalid={props.reportInvalid} />
-        <SlotEditor depth={depth} label="Else" kind="regular" node={conditional().else}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Else" kind="regular" node={conditional().else}
           expectation={childExpectation(conditional(), 'else', props.context())}
           context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={elseExpr => props.onChange({ ...conditional(), else: elseExpr })}
           reportInvalid={props.reportInvalid} />
       </div>
     }</Show>
     <Show when={range()}>{range =>
-      <RangeGuide depth={depth} node={range()} context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={props.onChange} reportInvalid={props.reportInvalid} />
+      <RangeGuide depth={depth} node={range()} context={props.context} renderTag={props.renderTag} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={props.onChange} reportInvalid={props.reportInvalid} />
     }</Show>
     <Show when={unary()}>{unary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
@@ -737,7 +863,7 @@ function ExpressionGuide(props: {
           onChange={event => changeOperation(event.currentTarget.value)}>
           {operations()}
         </select></label>
-        <SlotEditor depth={depth} label="Operand" kind="regular" node={unary().operand}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Operand" kind="regular" node={unary().operand}
           expectation={unary().operation === 'not' ? 'boolean'
             : unary().operation === 'square' || unary().operation === 'sqrt' ? { type: 'ratio' }
               : inferType(unary(), props.context()) ?? 'numeric'}
@@ -747,7 +873,7 @@ function ExpressionGuide(props: {
     }</Show>
     <Show when={binary()}>{binary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
-        <SlotEditor depth={depth} label="Left" kind="regular" node={binary().left}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Left" kind="regular" node={binary().left}
           expectation={childExpectation(binary(), 'left', props.context())}
           context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={left => props.onChange({ ...binary(), left })}
           reportInvalid={props.reportInvalid} />
@@ -755,14 +881,14 @@ function ExpressionGuide(props: {
           onChange={event => changeOperation(event.currentTarget.value)}>
           {operations()}
         </select></label>
-        <SlotEditor depth={depth} label="Right" kind="regular" node={binary().right}
+        <SlotEditor renderTag={props.renderTag} depth={depth} label="Right" kind="regular" node={binary().right}
           expectation={childExpectation(binary(), 'right', props.context())}
           context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={right => props.onChange({ ...binary(), right })}
           reportInvalid={props.reportInvalid} />
       </div>
     }</Show>
     <Show when={!conditional() && !range() && !unary() && !binary()}>
-      <SlotEditor depth={depth} node={node()} label="Expression" expectation="any" kind="regular"
+      <SlotEditor renderTag={props.renderTag} depth={depth} node={node()} label="Expression" expectation="any" kind="regular"
         context={props.context} onSelect={props.onSelect} forceCollapsed={props.collapseNested} onChange={props.onChange} reportInvalid={props.reportInvalid} />
     </Show>
   </>;
@@ -775,6 +901,7 @@ function RangeGuide(props: {
   onChange: (next: FormulaRange) => void;
   reportInvalid: ReportInvalid;
   onSelect: SelectSlot;
+  renderTag: RenderTag;
   forceCollapsed?: boolean;
 }) {
   const context = () => props.context();
@@ -905,7 +1032,7 @@ function RangeGuide(props: {
   }
 
   return <div class="formula-range" role="group" aria-label="Range switch expression">
-    <SlotEditor depth={depth} label="Compare" kind="regular" node={node().selector} expectation="numeric"
+    <SlotEditor renderTag={props.renderTag} depth={depth} label="Compare" kind="regular" node={node().selector} expectation="numeric"
       context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={changeSelector} reportInvalid={props.reportInvalid} />
     <div class="range-rows">
       <div class="range-row-headings" aria-hidden="true"><span>Up to, inclusive</span><span>Return</span></div>
@@ -940,7 +1067,7 @@ function RangeGuide(props: {
               }</Show>
             </>}</Show>
           </div>
-          <SlotEditor depth={depth} label={`Return ${number()}`} kind="regular"
+          <SlotEditor renderTag={props.renderTag} depth={depth} label={`Return ${number()}`} kind="regular"
             node={branch().result} expectation={childExpectation(node(), 'return', context())}
             context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={result => updateBranch(index(), { result })}
             reportInvalid={props.reportInvalid} />
@@ -952,7 +1079,7 @@ function RangeGuide(props: {
     </div>
     <button type="button" disabled={node().branches.length >= formulaLimits.rangeBranches} onClick={addCutoff}>Add cutoff</button>
     <Show when={otherwiseInterval()}>{interval => <p class="range-interval">Otherwise {interval()}</p>}</Show>
-    <SlotEditor depth={depth} label="Otherwise" kind="regular" node={node().otherwise}
+    <SlotEditor renderTag={props.renderTag} depth={depth} label="Otherwise" kind="regular" node={node().otherwise}
       expectation={childExpectation(node(), 'otherwise', context())}
       context={props.context} onSelect={props.onSelect} forceCollapsed={props.forceCollapsed} onChange={otherwise => props.onChange({ ...node(), otherwise })}
       reportInvalid={props.reportInvalid} />
@@ -969,6 +1096,7 @@ function SlotEditor(props: {
   onChange: (next: FormulaExpression) => void;
   reportInvalid: ReportInvalid;
   onSelect: SelectSlot;
+  renderTag: RenderTag;
   forceCollapsed?: boolean;
 }) {
   const isComplex = () => isComplexExpression(props.node);
@@ -993,7 +1121,6 @@ function SlotEditor(props: {
   const columnId = () => props.node.kind === 'column' ? props.node.column : undefined;
   const globalId = () => props.node.kind === 'global' ? props.node.variable : undefined;
   const summary = () => formatFormula(props.node, context());
-
   function changeSource(source: string) {
     const current = props.node;
     if (source === sourceKind()) return;
@@ -1062,6 +1189,11 @@ function SlotEditor(props: {
       return;
     }
     foldSlot();
+  }
+  function collapseSlot() {
+    const invalid = slot?.querySelector<HTMLElement>(invalidFormulaField);
+    if (invalid) invalid.focus();
+    else foldSlot();
   }
   function slotKeyDown(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
     const target = event.target as HTMLElement;
@@ -1136,7 +1268,10 @@ function SlotEditor(props: {
       accepts: type => matchesExpectation(type, props.expectation), finishPaste: foldSlot });
   }
   function selectPart(event: Event) {
-    if ((event.target as HTMLElement).closest('.formula-slot') === slot) rememberPart();
+    const target = event.target as HTMLElement;
+    // A chevron is a visibility control, independent of operand selection.
+    if (target.closest('.formula-value-wrap')) return;
+    if (target.closest('.formula-slot') === slot) rememberPart();
   }
   function refreshPart(event: Event) {
     if ((event.target as HTMLElement).closest('.formula-slot') === slot) queueMicrotask(rememberPart);
@@ -1146,10 +1281,13 @@ function SlotEditor(props: {
     class={props.depth >= 3 ? 'formula-slot formula-slot-deep' : 'formula-slot'}
     onFocusIn={selectPart} onInput={refreshPart} onChange={refreshPart} onKeyDown={slotKeyDown}>
     <Show when={expanded()} fallback={
-      <button type="button" class="formula-compact" aria-label={`Expand expression in ${props.label}`} aria-expanded="false"
-        onClick={expandSlot}>
-        <FormulaTokens text={summary()} />
-      </button>
+      <div class="formula-slot-compact-row">
+        <button type="button" class="formula-compact" aria-label={`Expand expression in ${props.label}`} aria-expanded="false"
+          onClick={expandSlot}>
+          <FormulaTokens text={summary()} />
+        </button>
+        {props.renderTag(props.node, { label: props.label, composite: isComplex(), expanded: false, toggle: expandSlot })}
+      </div>
     }>
       <div class="formula-slot-header">
         <label>{props.label}
@@ -1168,6 +1306,7 @@ function SlotEditor(props: {
           <span class="formula-summary" title={summary()}>{summary()}</span>
         </Show>
         <button type="button" class="formula-text-toggle" onClick={() => openTextEditor()}>Edit as text</button>
+        {props.renderTag(props.node, { label: props.label, composite: isComplex(), expanded: true, toggle: collapseSlot })}
       </div>
       <Show when={editingText()}>
         <div class="formula-slot-text">
@@ -1253,7 +1392,7 @@ function SlotEditor(props: {
           <span class="formula-group-delimiter" aria-hidden="true">(</span>
           <ExpressionGuide depth={props.depth + 1} node={props.node} context={props.context}
             onChange={props.onChange} reportInvalid={props.reportInvalid}
-            onSelect={props.onSelect} collapseNested={compactChildren()} />
+            onSelect={props.onSelect} renderTag={props.renderTag} collapseNested={compactChildren()} />
           <span class="formula-group-delimiter" aria-hidden="true">)</span>
         </Show>
         <Show when={!isComplex()}>

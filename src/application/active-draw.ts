@@ -135,11 +135,14 @@ export function createActiveDrawService(sharedSelection?: (generator: NodeId) =>
       if (state.status === 'error' && state.context) return load(state.context);
     },
     /** Value in the draw currently displayed for this generated column and row. */
-    value(columnId: ColumnId, rowKey: RowKey): number | null | undefined {
+    value(columnId: ColumnId, rowKey: RowKey, rowIndex?: number): number | null | undefined {
       const table = state.table;
       if (!table?.columns.some(column => column.id === columnId && column.worldVarying)) return undefined;
-      rowPositions ??= new Map(table.rows.map((row, index) => [row.key, index]));
-      const index = rowPositions.get(rowKey);
+      let index = rowIndex;
+      if (index === undefined || table.rows[index]?.key !== rowKey) {
+        rowPositions ??= new Map(table.rows.map((row, index) => [row.key, index]));
+        index = rowPositions.get(rowKey);
+      }
       if (index === undefined) return undefined;
       const value = table.rows[index].cells[columnId];
       return typeof value === 'number' || value === null ? value : undefined;

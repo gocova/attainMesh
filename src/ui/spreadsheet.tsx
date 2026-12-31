@@ -34,6 +34,7 @@ type Props = {
   moveColumn?: (column: ColumnId, target: number) => void;
   filters: readonly Extract<TableCommand, { kind: 'filter' }>[];
   sourceEditable: boolean;
+  selectPreviewRow?: (revision: string, row: RowKey | undefined) => void;
   batch?: Pick<CellBatchControls, 'current' | 'stage' | 'diagnostics'>;
   tableActions: JSX.Element;
   edit?: (command: TableCommand) => InputTable | undefined; report?: (message: string) => void;
@@ -107,7 +108,10 @@ export default function Spreadsheet(props: Props) {
   let displayedRows: readonly RowKey[] = [];
   let anchor: RowKey | undefined;
   function clearRowSelection() {
-    if (selectedRows().size) setSelectedRows(new Set<RowKey>());
+    if (selectedRows().size) {
+      setSelectedRows(new Set<RowKey>());
+      props.selectPreviewRow?.(props.revision, undefined);
+    }
     setSelectMultiple(false);
     anchor = undefined;
   }
@@ -117,17 +121,19 @@ export default function Spreadsheet(props: Props) {
     void grid.clearFocus();
     const toggle = event.ctrlKey || event.metaKey || selectMultiple();
     const start = anchor === undefined ? -1 : displayedRows.indexOf(anchor);
+    let next: Set<RowKey>;
     if (event.shiftKey && start >= 0) {
       const end = displayedRows.indexOf(row);
       const range = displayedRows.slice(Math.min(start, end), Math.max(start, end) + 1);
-      setSelectedRows(new Set(toggle ? [...selectedRows(), ...range] : range));
+      next = new Set(toggle ? [...selectedRows(), ...range] : range);
     } else {
-      const next = new Set(toggle ? selectedRows() : []);
+      next = new Set(toggle ? selectedRows() : []);
       if (next.has(row)) next.delete(row);
       else next.add(row);
-      setSelectedRows(next);
       anchor = row;
     }
+    setSelectedRows(next);
+    props.selectPreviewRow?.(props.revision, next.has(row) ? row : next.values().next().value);
   }
   function deleteRows() {
     if (!props.sourceEditable || previousRevision !== props.revision) return;

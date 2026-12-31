@@ -22,7 +22,7 @@ export type CellBatchControls = {
   diagnostics: readonly CellEditDiagnostic[];
 };
 
-type Props = { openGenerateColumn: () => void; openCalculatedColumn: () => void; openCalculation: (revision: string) => void; batch: CellBatchControls; activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; revision?: TableRevision; displayTable?: InputTable; editTable: (table: TableId, action: TableCommand, revisedOutput?: TableRevision) => InputTable; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditGroup: (open: () => void) => void; };
+type Props = { selectPreviewRow?: (revision: string, row: RowKey | undefined) => void; openGenerateColumn: () => void; openCalculatedColumn: () => void; openCalculation: (revision: string) => void; batch: CellBatchControls; activeTable?: TableId; outputUnavailable: boolean; draft: Draft | undefined; revision?: TableRevision; displayTable?: InputTable; editTable: (table: TableId, action: TableCommand, revisedOutput?: TableRevision) => InputTable; openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void; registerEditGroup: (open: () => void) => void; };
 type GroupCommand = Extract<TableCommand, { kind: 'group-by' }>;
 type Aggregation = GroupCommand['aggregates'][number];
 type GroupDraft = GroupCommand & { revision: TableRevision };
@@ -42,6 +42,7 @@ export function download(table: InputTable) {
 
 function EditableTable(props: {
   openGenerateColumn: () => void;
+  selectPreviewRow?: (revision: string, row: RowKey | undefined) => void;
   openCalculatedColumn: () => void;
   openCalculation: (revision: string) => void;
   draft?: Draft;
@@ -237,7 +238,7 @@ function EditableTable(props: {
       </div>
     }</Show>
     <Loading fallback={<p role="status">Loading spreadsheet…</p>}>
-      <Spreadsheet table={props.table} authoredTable={authoredTable()} revision={props.revision?.id ?? ''} rows={rowIds()} inTableOrder={!sort()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
+      <Spreadsheet selectPreviewRow={props.selectPreviewRow} table={props.table} authoredTable={authoredTable()} revision={props.revision?.id ?? ''} rows={rowIds()} inTableOrder={!sort()} sort={sort()} sortColumn={sortColumn} openMenu={openMenu} openFilter={openFilter} moveColumn={moveColumn} filters={props.appliedFilters} sourceEditable={props.sourceEditable && !props.batch.current} batch={props.batch} edit={edit} report={props.report} before={beforeGrid} after={() => gridHelp}
         tableActions={<Show when={!props.batch.current}>
           <Show when={props.table.grain !== 'group'}>
             <button type="button" disabled={!rowIds().length || !rowColumns().length} onClick={() => { props.report(''); if (props.revision) props.batch.start(props.table.id, props.revision.id); }}><OperatorIcon operation="table.edit-cells" />Edit cells</button>
@@ -384,7 +385,7 @@ export default function TableEditor(props: Props) {
           <Show when={selectedRevision()?.id !== props.draft?.project.tableGraph?.heads[tableId]}>
             <div class="table-toolbar">Historical preview. Current results use the latest committed revision.</div>
           </Show>
-          <EditableTable openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} draft={props.draft} batch={props.batch} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} table={selectedTable()} rowKeys={(batchInput() ?? selectedRevision())?.rowSet.keys} revision={batchInput() ?? selectedRevision()} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
+          <EditableTable selectPreviewRow={props.selectPreviewRow} openGenerateColumn={props.openGenerateColumn} openCalculatedColumn={props.openCalculatedColumn} openCalculation={props.openCalculation} draft={props.draft} batch={props.batch} registerEditGroup={props.registerEditGroup} openColumnFilter={props.openColumnFilter} table={selectedTable()} rowKeys={(batchInput() ?? selectedRevision())?.rowSet.keys} revision={batchInput() ?? selectedRevision()} sourceEditable={!!props.draft?.project.tableGraph && !!selectedRevision() && isSourceEditLineage(props.draft.project.tableGraph, tableId, selectedRevision()!.id)} group={(() => { const command = props.draft?.project.tableGraph?.nodes.find(node => node.output === selectedRevision()?.id)?.command; return command?.kind === 'group-by' ? command : undefined; })()} groupInput={props.draft?.project.tableGraph?.revisions.find(item => item.tableId === tableId && item.id === selectedRevision()?.parent)} appliedFilters={appliedFilters()} edit={(action, input) => edit(tableId, action, input)} report={setEditMessage} message={editMessage()} />
         </>;
       }}
     </For>
