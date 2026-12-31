@@ -46,7 +46,7 @@ export interface GenerationParams extends GeneratorScope {
 }
 
 type TableCommandParams = {
-  [K in Exclude<TableCommand['kind'], 'join' | 'concat' | 'generate-column'> as `table.${K}`]:
+  [K in Exclude<TableCommand['kind'], 'join' | 'concat' | 'generate-column' | 'calculate-column'> as `table.${K}`]:
     { readonly command: Extract<TableCommand, { readonly kind: K }> };
 };
 
@@ -70,6 +70,7 @@ export type OperatorParams = {
   'table.join': { readonly command: JoinCommand };
   'table.concat': { readonly command: ConcatCommand };
   'table.generate-column': { readonly command: GenerateColumn; readonly generation: GenerationParams };
+  'table.calculate-column': { readonly command: Extract<TableCommand, { readonly kind: 'calculate-column' }>; readonly variables?: readonly ProjectVariable[] };
 } & TableCommandParams;
 
 export type OperatorId = keyof OperatorParams;

@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_12 · Prompt 02
+
+**Status** — Implemented and independently verified. The 100× end-to-end speed and peak-memory targets remain open. Prompt 03 is pending.
+
+**Source** — [Integrate Calculated column with revisions and replay](impl/261230_12/02-operator-and-replay.md).
+
+- Integrated typed formulas and legacy calculations with `table.calculate-column`, table revision edits, transactional global refresh, and captured replay. The single registry fixture exercises all three formula roots and checks fixed row identities and generated-buffer preservation.
+- Review fixed calculation order after column reorders, existing values overwritten during append, keyless selection, formulas on new resize rows, and capture of globals from secondary sources. Rename-only refresh reuses rows and column values. Join warning counts include duplicated rows.
+- Typecheck, production build, 163 affected Node tests, and 18 affected Chrome tests passed. The production review found no test-only code.
+- On 10,000 rows, appending to a calculated lineage improved from 9.03 to 5.69 ms and a referenced global rename from 0.658 to 0.054 ms, versus the incoming implementation. Sparse edit and global value refresh timings overlapped. Fresh-process peak RSS showed no consistent reduction across the four workloads.
+
+**Evidence** — [Prompt 02 independent review and benchmark](impl/261230_12/02-progress.md#independent-review).
+
 ## v0.5 · Set 261230_12 · Prompt 01
 
 **Status** — Implemented and independently verified. The 100× speed and peak-memory targets remain open.
@@ -11,7 +24,7 @@ This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-26122
 - Added a standalone versioned formula tree, source-spanned parsing and stable-ID binding, type and unit checks, canonical formatting, dependency collection, and lazy row evaluation with output-column warnings.
 - Review fixed negative fixed-ratio and near-limit text round trips, invalid constant `ROOT` degrees, and malformed version diagnostics. Single-pass warning counts now use constant storage, and explicit row IDs still deduplicate repeated evaluations. The production review found no test-only code.
 - Typecheck and 14 affected Node tests passed. Decoded legacy calculations matched the existing calculation fixtures for values, types, currencies, and division warnings.
-- Compared with the incoming engine, the standalone million-row warning workload fell from 153.24 to 76.11 ms and from 217,200 to 101,200 KiB peak Node RSS with exact value and warning parity. [Prompt 02](impl/261230_12/02-operator-and-replay.md) and [Prompt 03](impl/261230_12/03-inspector.md) remain pending.
+- Compared with the incoming engine, the standalone million-row warning workload fell from 153.24 to 76.11 ms and from 217,200 to 101,200 KiB peak Node RSS with exact value and warning parity.
 
 **Evidence** — [Prompt 01 independent review and measurements](impl/261230_12/01-progress.md#independent-review).
 

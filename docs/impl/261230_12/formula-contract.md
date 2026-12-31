@@ -6,6 +6,8 @@ Keep the legacy payload with `left`, `right`, and `operation` readable. New or c
 
 Store one discriminated expression tree per formula. Derive the Inspector mode from the root. A conditional root opens If / else, a range root opens Range switch, and other roots open Expression. The currently selected tab and incomplete inputs belong to the draft. Persist the formula tree with stable column and project variable IDs.
 
+The authored command stores the version and tree under `formula`. Realized calculated columns include the resolved `formulaVariables` they need for edits that start from a stored snapshot. A select or resize operation that retains a calculated output and drops a required input keeps the current values and removes the recipe. Reordering a full layout leaves values and dependencies intact. Recalculation follows dependency order independently of the displayed column order.
+
 | Node | Contents |
 | --- | --- |
 | Fixed | Typed finite number, money amount and currency, Boolean, or text |

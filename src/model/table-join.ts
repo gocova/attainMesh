@@ -1,5 +1,5 @@
 import type { Cell, Column, ColumnId, InputTable, RowKey } from './project.ts';
-import { availableName, checkTableSize, preserveColumnVisibility, type ColumnLayout, type JoinCommand, type JoinRule } from './table.ts';
+import { addRepeatedRowWarnings, availableName, checkTableSize, materializeColumn, preserveColumnVisibility, preserveTableWarnings, type ColumnLayout, type JoinCommand, type JoinRule } from './table.ts';
 
 export function copyJoinCommand(command: JoinCommand): JoinCommand {
   return { ...command, rules: command.rules.map(rule => ({ ...rule })), columns: [...command.columns] };
@@ -32,7 +32,7 @@ function joinLayout(left: ColumnLayout, right: ColumnLayout, rightById: Readonly
   const appended = included.map(source => {
     const column = rightById.get(source);
     if (!column) throw new Error('An included column from Table B is unavailable.');
-    const { calculation: _calculation, ...valueColumn } = preserveColumnVisibility(right, column);
+    const valueColumn = materializeColumn(preserveColumnVisibility(right, column));
     return {
       source, column: {
         ...valueColumn,
@@ -128,7 +128,17 @@ export function joinTables(left: InputTable, right: InputTable, command: JoinCom
   const { matchesByRow, ...counts } = matchRows(left, right, command.rules, left.rows.length);
   checkTableSize(counts.rowCount, layout.columns.length);
   const rowSources = joinRowSources(left, right, matchesByRow, counts.rowCount);
-  return { table: materializeJoin(left, right, layout, rowSources), appended: layout.appended, rowSources, ...counts };
+  const table = materializeJoin(left, right, layout, rowSources);
+  if (counts.extraRows) {
+    function* repeatedRows() {
+      for (let index = 1; index < rowSources.length; index++) {
+        const position = rowSources[index].left;
+        if (position === rowSources[index - 1].left) yield left.rows[position];
+      }
+    }
+    addRepeatedRowWarnings(left, table, repeatedRows());
+  } else preserveTableWarnings(left, table);
+  return { table, appended: layout.appended, rowSources, ...counts };
 }
 
 /** Prepare the displayed topology once while the selected inputs and match rules stay fixed. */

@@ -3,7 +3,7 @@ import type { JSX } from '@solidjs/web';
 import type { ColumnId, InputTable } from '../model/project.ts';
 import type { TableRevision } from '../model/table-history.ts';
 import { createJoinPreflight } from '../application/join-preflight.ts';
-import { isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type ConcatCommand, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
+import { calculationDependencies, isCalculatedColumn, isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type ConcatCommand, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
 import ConcatInspector from './concat-inspector.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
@@ -138,7 +138,7 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
       .some(col => visibleCell(row, col.id) != null && visibleCell(row, col.id) !== ''));
     const keyRemoved = removedColumns.some(col => col.id === table.keyColumn);
     const frozen = kept.filter(col =>
-      col.calculation && (!keptIds.has(col.calculation.left) || !keptIds.has(col.calculation.right)));
+      isCalculatedColumn(col) && calculationDependencies(col).some(id => !keptIds.has(id)));
     return { affected, populated, keyRemoved, frozen };
   });
   function updateRule(index: number, side: keyof JoinRule, value: string) {

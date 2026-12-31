@@ -18,4 +18,4 @@ Initial scope covers row-local formulas on ordinary table columns. Tables may co
 
 At each gate run type checking and the relevant test suites. Before considering the feature complete, run the full Node suite, the affected browser journeys, and a production build. Record any outstanding verification separately from implementation status.
 
-The standalone typed formula engine passed independent review. The 100× end-to-end speed and peak-memory targets remain unverified. Prompts 2 and 3 remain pending. [Prompt 1 review and measurements](01-progress.md#independent-review)
+The standalone typed formula engine and [Prompt 02](02-operator-and-replay.md) passed independent review. The Prompt 02 review covered the table operator, revisions, global settings, captured replay, and affected browser workflows. The 100× end-to-end speed and peak-memory targets remain open. Prompt 03 (Inspector editing) is pending. See the [Prompt 02 review](02-progress.md#independent-review) for fixes, test commands, and measurements.

@@ -1,12 +1,15 @@
-import { applyTableCommand, describeTableCommand, divisionWarnings, type TableCommand } from '../../model/table.ts';
+import {
+  applyTableCommand, calculationWarnings, decodeCalculateColumnPayload, describeTableCommand, type TableCommand,
+} from '../../model/table.ts';
+import type { ProjectVariable } from '../../model/project.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseOk, retainWorldColumns, tableWork,
   type OperatorDefinition, type OperatorParams, type ParseResult,
 } from '../operator-contract.ts';
 
-type CommandKind = Exclude<TableCommand['kind'], 'join' | 'concat' | 'generate-column'>;
+type CommandKind = Exclude<TableCommand['kind'], 'join' | 'concat' | 'generate-column' | 'calculate-column'>;
 
-const warningKinds = new Set<CommandKind>(['calculate-column', 'range', 'edit-cells', 'add-row']);
+const warningKinds = new Set<CommandKind>(['range', 'edit-cells', 'add-row']);
 
 const isCellText = (value: unknown) => value === null || typeof value === 'string';
 
@@ -35,7 +38,6 @@ function commandPayloadProblem(kind: CommandKind, command: Record<string, unknow
       if (command.currency !== undefined && typeof command.currency !== 'string') return 'Enter a three-letter currency code.';
       if (command.initializeNulls !== undefined && typeof command.initializeNulls !== 'boolean') return 'Invalid column initialization setting.';
       // The following cases share the authored column label field.
-    case 'calculate-column':
     case 'rename-column':
       if (typeof command.label !== 'string') return 'Column name must be text.';
       break;
@@ -54,6 +56,37 @@ function parseCommandParams<K extends CommandKind>(kind: K, raw: unknown): Parse
   return parseOk(raw as { readonly command: Extract<TableCommand, { readonly kind: K }> });
 }
 
+function isProjectVariable(value: unknown): value is ProjectVariable {
+  if (!isRecord(value) || typeof value.id !== 'string' || !value.id || typeof value.name !== 'string' ||
+      !['number', 'percentage', 'boolean', 'text'].includes(String(value.type))) return false;
+  if (value.type === 'number' || value.type === 'percentage') return typeof value.value === 'number' && Number.isFinite(value.value);
+  if (value.type === 'boolean') return typeof value.value === 'boolean';
+  return typeof value.value === 'string';
+}
+
+function parseCalculateColumnParams(raw: unknown): ParseResult<{
+  readonly command: Extract<TableCommand, { readonly kind: 'calculate-column' }>;
+  readonly variables?: readonly ProjectVariable[];
+}> {
+  if (!isRecord(raw) || !isRecord(raw.command) || raw.command.kind !== 'calculate-column') {
+    return parseError('invalid-table-command', 'A calculate-column operator needs one input, a command and optional formula variables.');
+  }
+  const command = raw.command;
+  if (typeof command.id !== 'string' || !command.id || typeof command.label !== 'string') {
+    return parseError('invalid-table-command', 'A calculation needs an output identity and name.');
+  }
+  const decoded = decodeCalculateColumnPayload(command);
+  if (!decoded.ok) return parseError(decoded.code, decoded.message);
+  if (raw.variables !== undefined && (!Array.isArray(raw.variables) || !raw.variables.every(isProjectVariable) ||
+      new Set(raw.variables.map(variable => variable.id)).size !== raw.variables.length)) {
+    return parseError('invalid-table-command', 'Formula variables must be typed project settings with unique IDs.');
+  }
+  return parseOk(raw as {
+    readonly command: Extract<TableCommand, { readonly kind: 'calculate-column' }>;
+    readonly variables?: readonly ProjectVariable[];
+  });
+}
+
 function tableCommandDefinition<K extends CommandKind>(kind: K): OperatorDefinition<`table.${K}`> {
   const id = `table.${kind}` as const;
   return defineOperator<`table.${K}`>({
@@ -61,10 +94,7 @@ function tableCommandDefinition<K extends CommandKind>(kind: K): OperatorDefinit
     capabilities: {
       acceptsWorldTable: true,
       ...(warningKinds.has(kind) ? {
-        tableWarnings: (node, table) => {
-          const command = node.params.command;
-          return divisionWarnings(table, command.kind === 'calculate-column' ? command.id : undefined);
-        },
+        tableWarnings: (_node, table) => calculationWarnings(table),
       } : {}),
     },
     parseParams: raw => parseCommandParams(kind, raw) as ParseResult<OperatorParams[`table.${K}`]>,
@@ -96,6 +126,40 @@ function tableCommandDefinition<K extends CommandKind>(kind: K): OperatorDefinit
   });
 }
 
+const calculateColumnDefinition: OperatorDefinition<'table.calculate-column'> = defineOperator({
+  id: 'table.calculate-column',
+  capabilities: {
+    acceptsWorldTable: true,
+    tableWarnings: (node, table) => calculationWarnings(table, node.params.command.id),
+  },
+  parseParams: parseCalculateColumnParams,
+  infer(node, inputs) {
+    const input = getTable(inputs[0]);
+    if (!input) return;
+    const schema = describeTableCommand(input, node.params.command, { variables: node.params.variables ?? [] });
+    return schema.columns.some(column => column.worldVarying) ? schema : { ...schema, world: undefined };
+  },
+  validate(node, inputs) {
+    const input = getTable(inputs[0]);
+    if (node.inputs.length !== 1 || !input) {
+      return [error(node, 'invalid-table-command', 'A table command needs one table input and parameters.')];
+    }
+    try {
+      describeTableCommand(input, node.params.command, { variables: node.params.variables ?? [] });
+      return [];
+    } catch (cause) {
+      return [error(node, 'invalid-table-command', cause instanceof Error ? cause.message : 'Invalid table command.')];
+    }
+  },
+  execute(node, inputs, _schema, _prepared, cache, _allocate, allocateRowIndices = length => new Uint32Array(length)) {
+    const input = inputs[0];
+    if (input?.kind !== 'table') throw new Error('Expected a table input.');
+    const command = node.params.command;
+    const table = tableWork(cache, node, [input.table], () => applyTableCommand(input.table, command, { variables: node.params.variables ?? [] }));
+    return retainWorldColumns(input, table, allocateRowIndices);
+  },
+});
+
 export const tableCommandDefinitions = {
   'table.resize': tableCommandDefinition('resize'),
   'table.edit-cells': tableCommandDefinition('edit-cells'),
@@ -107,7 +171,7 @@ export const tableCommandDefinitions = {
   'table.sort-rows': tableCommandDefinition('sort-rows'),
   'table.group-by': tableCommandDefinition('group-by'),
   'table.add-column': tableCommandDefinition('add-column'),
-  'table.calculate-column': tableCommandDefinition('calculate-column'),
+  'table.calculate-column': calculateColumnDefinition,
   'table.rename-column': tableCommandDefinition('rename-column'),
   'table.remove-column': tableCommandDefinition('remove-column'),
   'table.change-type': tableCommandDefinition('change-type'),

@@ -9,7 +9,7 @@ import type { JSX } from '@solidjs/web';
 import GroupInspector from './group-inspector.tsx';
 import FilterInspector from './filter-inspector.tsx';
 import type { tableCommandDraft } from './operator-catalog.ts';
-import { isInternalColumn, orderWithInternalColumns, visibleColumns, type TableCommand } from '../model/table.ts';
+import { isCalculatedColumn, isInternalColumn, orderWithInternalColumns, visibleColumns, type TableCommand } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
 import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
@@ -54,7 +54,7 @@ function RowCommandEditor(props: {
       <option value="">Choose a row</option>
       <For each={props.input.rows}>{(row, index) => <option value={row.key}>Row {index() + 1}</option>}</For>
     </select></label>}>
-      <For each={visibleColumns(props.input).filter(column => !column.calculation)}>{column =>
+      <For each={visibleColumns(props.input).filter(column => !isCalculatedColumn(column))}>{column =>
         <label>{column.label}<input value={values()[column.id] ?? ''} onInput={event => {
           const value = event.currentTarget.value;
           setValues(current => ({ ...current, [column.id]: value === '' && column.type !== 'text' ? null : value }));

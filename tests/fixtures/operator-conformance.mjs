@@ -799,18 +799,134 @@ const addColumnFixture = tableCommandFixture('add-column', {
     check(output) { assert.deepEqual(output.table.columns.map(column => column.id), ['id', 'qty', 'note', 'extra']); assert.deepEqual(output.table.rows, []); },
   },
 });
-const calculateColumnFixture = tableCommandFixture('calculate-column', {
-  command: { kind: 'calculate-column', id: 'double', label: 'Double', left: 'qty', right: 'qty', operation: 'add' },
-  check(table) {
-    assert.deepEqual(table.columns.at(-1), { id: 'double', label: 'Double', type: 'ratio', calculation: { left: 'qty', right: 'qty', operation: 'add' } });
-    assert.deepEqual(table.rows.map(row => row.cells.double), [20, 40, null]);
-  },
-  invalid: { kind: 'plan', code: 'invalid-table-command', build: () => tableCommandCase('calculate-column', { kind: 'calculate-column', id: 'bad', label: 'Bad', left: 'qty', right: 'note', operation: 'add' }) },
-  boundary: {
-    build: () => tableCommandCase('calculate-column', { kind: 'calculate-column', id: 'double', label: 'Double', left: 'qty', right: 'qty', operation: 'add' }, { table: basicTable([]) }),
-    check(output) { assert.equal(output.table.columns.at(-1).id, 'double'); assert.deepEqual(output.table.rows, []); },
-  },
+const calculationTable = (rows = null) => ({
+  id: 'base', label: 'Base',
+  columns: [
+    { id: 'id', label: 'ID', type: 'text' },
+    { id: 'qty', label: 'Qty', type: 'ratio' },
+    { id: 'note', label: 'Note', type: 'text' },
+    { id: 'approved', label: 'Approved', type: 'boolean' },
+  ],
+  keyColumn: 'id',
+  rows: rows ?? [
+    { key: 'r1', cells: { id: 'A', qty: 10, note: 'alpha', approved: true } },
+    { key: 'r2', cells: { id: 'B', qty: 20, note: 'beta', approved: false } },
+    { key: 'r3', cells: { id: 'C', qty: null, note: '', approved: true } },
+  ],
 });
+const calculationVariables = [
+  { id: 'rate', name: 'Rate', type: 'number', value: 0.5 },
+  { id: 'limit', name: 'Limit', type: 'number', value: 5 },
+];
+const calculationNodes = (table = calculationTable(), worlds = ['world:0']) => {
+  const node = (id, input, command) => ({ id, operator: 'table.calculate-column', inputs: [input],
+    params: { command, variables: calculationVariables } });
+  return [
+    tableSourceNode('base', table),
+    { id: 'generated', operator: 'table.generate-column', inputs: ['base'], params: {
+      command: { kind: 'generate-column', id: 'draw', label: 'Draw', bindings: [],
+        distribution: { kind: 'fixed', parameters: { value: 1 } } },
+      generation: { seed: 'formula-fixture', worlds: { id: 'worlds', keys: [...worlds] }, variables: calculationVariables },
+    } },
+    node('double', 'generated', { kind: 'calculate-column', id: 'double', label: 'Double', left: 'qty', right: 'qty', operation: 'add' }),
+    node('expr', 'double', { kind: 'calculate-column', id: 'expr', label: 'Expression', formula: { version: 1,
+      expression: { kind: 'binary', operation: 'add', left: { kind: 'binary', operation: 'multiply',
+        left: { kind: 'column', column: 'qty' }, right: { kind: 'global', variable: 'rate' } },
+        right: { kind: 'fixed', type: 'ratio', value: 1 } } } }),
+    node('choice', 'expr', { kind: 'calculate-column', id: 'choice', label: 'Choice', formula: { version: 1,
+      expression: { kind: 'conditional',
+        condition: { kind: 'binary', operation: 'and', left: { kind: 'column', column: 'approved' },
+          right: { kind: 'binary', operation: 'gte', left: { kind: 'column', column: 'qty' }, right: { kind: 'global', variable: 'limit' } } },
+        then: { kind: 'column', column: 'expr' }, else: { kind: 'column', column: 'double' } } } }),
+    node('out', 'choice', { kind: 'calculate-column', id: 'out', label: 'Output', formula: { version: 1,
+      expression: { kind: 'range', selector: { kind: 'column', column: 'qty' },
+        branches: [
+          { cutoff: { kind: 'global', variable: 'limit' }, result: { kind: 'fixed', type: 'ratio', value: 0 } },
+          { cutoff: { kind: 'fixed', type: 'ratio', value: 15 }, result: { kind: 'column', column: 'double' } },
+        ],
+        otherwise: { kind: 'column', column: 'choice' } } } }),
+  ];
+};
+const calculateColumnFixture = (() => {
+  const invalidCase = (command, { table = calculationTable(), variables = calculationVariables } = {}) => ({
+    nodes: [tableSourceNode('base', table), { id: 'out', operator: 'table.calculate-column', inputs: ['base'],
+      params: { command, variables } }],
+    sources: new Map([['base', tableValue(table)]]),
+  });
+  return {
+    valid: (worlds) => ({ nodes: calculationNodes(calculationTable(), worlds), sources: new Map([['base', tableValue(calculationTable())]]), target: 'out' }),
+    checkSchema(schema, { worlds }) {
+      assert.equal(schema.kind, 'table');
+      assert.deepEqual(schema.columns.map(column => column.id), ['id', 'qty', 'note', 'approved', 'draw', 'double', 'expr', 'choice', 'out']);
+      assert.equal(schema.columns.find(column => column.id === 'out').type, 'ratio');
+      assert.deepEqual(schema.columns.find(column => column.id === 'draw'),
+        { id: 'draw', label: 'Draw', type: 'ratio', worldVarying: true });
+      assert.deepEqual(schema.world, { id: 'worlds', keys: [...worlds] });
+    },
+    assertOutput(output, { result }) {
+      assert.equal(output.kind, 'table');
+      const table = output.table;
+      assert.deepEqual(table.rows.map(row => row.key), ['r1', 'r2', 'r3']);
+      assert.deepEqual(table.rows.map(row => row.cells.double), [20, 40, null]);
+      assert.deepEqual(table.rows.map(row => row.cells.expr), [6, 11, null]);
+      assert.deepEqual(table.rows.map(row => row.cells.choice), [6, 40, null]);
+      assert.deepEqual(table.rows.map(row => row.cells.out), [20, 40, null]);
+      assert.deepEqual(table.columns.find(column => column.id === 'draw'),
+        { id: 'draw', label: 'Draw', type: 'ratio', worldVarying: true });
+      assert.equal(output.worldColumns.get('draw').ownership, 'produced');
+      assert.deepEqual(table.columns.find(column => column.id === 'double').calculation,
+        { left: 'qty', right: 'qty', operation: 'add' });
+      assert.equal(table.columns.find(column => column.id === 'out').formula.version, 1);
+      assert.deepEqual(table.columns.find(column => column.id === 'out').formulaVariables,
+        [{ id: 'limit', name: 'Limit', type: 'number', value: 5 }]);
+    },
+    ownership: (output) => { assert.equal(output.kind, 'table'); assert.deepEqual([...output.worldColumns.keys()], ['draw']); assert.equal(output.worldColumns.get('draw').ownership, 'produced'); },
+    invalid: [
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        left: 'qty', right: 'note', operation: 'add' }) },
+      { kind: 'plan', code: 'formula-payload', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 2, expression: { kind: 'fixed', type: 'ratio', value: 1 } } }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'fixed', type: 'ratio', value: 1 } }, left: 'qty', right: 'qty', operation: 'add' }) },
+      { kind: 'plan', code: 'formula-payload', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'binary', operation: 'fake', left: { kind: 'column', column: 'qty' }, right: { kind: 'column', column: 'qty' } } } }) },
+      { kind: 'plan', code: 'formula-payload', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'fixed', type: 'ratio', value: 1 }, extra: true } }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'binary', operation: 'add', left: { kind: 'column', column: 'qty' }, right: { kind: 'column', column: 'note' } } } }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'column', column: 'missing' } } }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'global', variable: 'missing' } } }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => ({ nodes: [
+        ...calculationNodes().slice(0, 2),
+        { id: 'out', operator: 'table.calculate-column', inputs: ['generated'], params: { variables: calculationVariables,
+          command: { kind: 'calculate-column', id: 'out', label: 'Bad', formula: { version: 1,
+            expression: { kind: 'binary', operation: 'add', left: { kind: 'column', column: 'draw' }, right: { kind: 'fixed', type: 'ratio', value: 1 } } } } } },
+      ], sources: new Map([['base', tableValue(calculationTable())]]) }) },
+      { kind: 'plan', code: 'invalid-table-command', build: () => invalidCase({ kind: 'calculate-column', id: 'out', label: 'Bad',
+        formula: { version: 1, expression: { kind: 'range', selector: { kind: 'column', column: 'qty' },
+          branches: [{ cutoff: { kind: 'fixed', type: 'ratio', value: 2 }, result: { kind: 'fixed', type: 'ratio', value: 0 } },
+            { cutoff: { kind: 'fixed', type: 'ratio', value: 1 }, result: { kind: 'fixed', type: 'ratio', value: 1 } }],
+          otherwise: { kind: 'fixed', type: 'ratio', value: 2 } } } }) },
+    ],
+    broadcast: null,
+    exceptions: { broadcast: 'Calculated columns append invariant table cells rather than broadcasting numeric columns.' },
+    boundary: {
+      build: () => {
+        const table = calculationTable([]);
+        return { nodes: calculationNodes(table), sources: new Map([['base', tableValue(table)]]), target: 'out' };
+      },
+      check(output) {
+        assert.equal(output.kind, 'table');
+        assert.deepEqual(output.table.rows, []);
+        assert.deepEqual(output.table.columns.map(column => column.id), ['id', 'qty', 'note', 'approved', 'draw', 'double', 'expr', 'choice', 'out']);
+        assert.deepEqual(output.table.columns.at(-1).formulaVariables, [{ id: 'limit', name: 'Limit', type: 'number', value: 5 }]);
+        assert.deepEqual([...output.worldColumns.get('draw').values], []);
+      },
+    },
+  };
+})();
 const renameColumnFixture = tableCommandFixture('rename-column', {
   command: { kind: 'rename-column', id: 'note', label: 'Comment' },
   check(table) { assert.equal(table.columns.find(column => column.id === 'note').label, 'Comment'); assert.deepEqual(table.rows.map(row => row.cells.note), ['alpha', 'beta', '']); },

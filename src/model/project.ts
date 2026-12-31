@@ -1,4 +1,5 @@
 import type { AuthoredParameters } from './authored-parameters.ts';
+import type { FormulaPayload } from './formula-types.ts';
 import type { GeneratorAsset, GeneratorBinding } from './generator.ts';
 import type { TableGraph } from './table-history.ts';
 
@@ -28,7 +29,19 @@ export type ProjectVariable = { readonly id: VariableId; readonly name: string }
 
 export type ValueType = 'text' | 'money' | 'ratio' | 'boolean';
 export type Calculation = { readonly left: ColumnId; readonly right: ColumnId; readonly operation: 'add' | 'subtract' | 'multiply' | 'divide' };
-export type Column = { readonly id: ColumnId; readonly label: string; readonly calculation?: Calculation; readonly worldVarying?: true; readonly worldNullable?: true; readonly internal?: true } & (
+export type Column = {
+  readonly id: ColumnId;
+  readonly label: string;
+  /** Legacy binary calculation metadata. Do not combine with `formula`. */
+  readonly calculation?: Calculation;
+  /** Versioned typed formula metadata with stable column and variable IDs. */
+  readonly formula?: FormulaPayload;
+  /** Resolved project-variable definitions referenced by `formula` in this snapshot. */
+  readonly formulaVariables?: readonly ProjectVariable[];
+  readonly worldVarying?: true;
+  readonly worldNullable?: true;
+  readonly internal?: true;
+} & (
   | { readonly type: 'money'; readonly currency: string }
   | { readonly type: Exclude<ValueType, 'money'> }
 );

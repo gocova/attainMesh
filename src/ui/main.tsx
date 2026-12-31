@@ -8,7 +8,7 @@ import { defaultDistribution } from '../core/generators.ts';
 import { generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
 import { getTableRevision, isSourceEditLineage, revisionLabels, type TableRevision } from '../model/table-history.ts';
 import { simulationLimits } from '../services/simulation-protocol.ts';
-import { visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
+import { isCalculatedColumn, visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
 import { openCellBatch, stageCellEdits, cellBatchChanged, cellBatchBranches, type CellBatch } from '../application/cell-batch.ts';
@@ -695,7 +695,7 @@ function App() {
 
   const canEditCells = () => {
     const table = simulationInput()?.table;
-    return !!table?.rows.length && table.grain !== 'group' && table.columns.some(column => !column.calculation && !column.worldVarying);
+    return !!table?.rows.length && table.grain !== 'group' && table.columns.some(column => !isCalculatedColumn(column) && !column.worldVarying);
   };
 
   return <div class="app">

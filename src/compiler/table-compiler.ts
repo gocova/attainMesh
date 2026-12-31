@@ -1,5 +1,7 @@
 import { resolveGenerator } from '../model/generator.ts';
-import type { InputTable, NodeId, Port, Project, ProjectVariable, TableId } from '../model/project.ts';
+import { columnFormulaPayload, decodeCalculateColumnPayload } from '../model/table.ts';
+import { formulaDependencies } from '../core/formula.ts';
+import type { Column, InputTable, NodeId, Port, Project, ProjectVariable, TableId } from '../model/project.ts';
 import { revisionLabels, type TableGraph, type TableRevision } from '../model/table-history.ts';
 import type { CoreDiagnostic } from '../core/columnar.ts';
 import type { TableCommand } from '../model/table.ts';
@@ -94,17 +96,51 @@ function bindGeneration(node: RuntimeNodeInput, scope: GeneratorScope | undefine
     params: { ...params, generation: { ...scope, variables } } };
 }
 
+function bindCalculation(node: RuntimeNodeInput, variables: readonly ProjectVariable[]): RuntimeNodeInput {
+  if (node.operator !== 'table.calculate-column') return node;
+  const params = node.params;
+  if (!params || typeof params !== 'object' || !('command' in params) || !params.command || typeof params.command !== 'object' ||
+      !('kind' in params.command) || params.command.kind !== 'calculate-column') return node;
+  return { ...node, operator: 'table.calculate-column', inputs: node.inputs, params: { ...params, variables } };
+}
+
+function bindExecutionNode(node: RuntimeNodeInput, scope: GeneratorScope | undefined, variables: readonly ProjectVariable[]): RuntimeNodeInput {
+  return bindCalculation(bindGeneration(node, scope, variables), variables);
+}
+
+function addFormulaVariableDependencies(columns: readonly Column[], variableIds: Set<string>) {
+  for (const column of columns) {
+    const payload = columnFormulaPayload(column);
+    if (!payload) continue;
+    for (const id of formulaDependencies(payload.expression).variables) variableIds.add(id);
+  }
+}
+
+function addCommandFormulaVariables(params: unknown, variableIds: Set<string>): void {
+  if (!params || typeof params !== 'object' || !('command' in params)) return;
+  const decoded = decodeCalculateColumnPayload(params.command);
+  if (decoded.ok) for (const id of formulaDependencies(decoded.payload.expression).variables) variableIds.add(id);
+}
+
 /** Plan and execute one authoring transaction before any revision is published. */
 export function executeAuthoring(definitions: ReadonlyMap<NodeId, RuntimeNodeInput>, sources: ReadonlyMap<string, InputTable>, variables: readonly ProjectVariable[], needsGeneration: boolean) {
-  const plan = planUnified([...definitions.values()].map(node => bindGeneration(node, authoringGeneration, variables)));
+  const plan = planUnified([...definitions.values()].map(node => bindExecutionNode(node, authoringGeneration, variables)));
   const result = executeUnified(plan, tableExecutionSources({ sources: [...sources] }), needsGeneration ? authoringLimits : undefined);
   return { plan, result, failure: result.diagnostics.find(item => item.severity === 'error') };
 }
 
 /** Compile persisted table operations and downstream operators as one dependency plan. */
-export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly RuntimeNodeInput[] = []) {
+export function compileTableLineage(graph: TableGraph, tableId: TableId, inputId: string, downstream: readonly RuntimeNodeInput[] = [],
+  variables?: readonly ProjectVariable[]) {
   const { nodes, ...lineage } = resolveTableLineage(graph, tableId, inputId);
-  return { ...lineage, plan: planUnified([...nodes, ...downstream]) };
+  const revisions = variables === undefined ? new Map(graph.revisions.map(revision => [revision.nodeId, revision])) : undefined;
+  const bound = nodes.map(node => {
+    const generated = bindGeneration(node, authoringGeneration, variables ?? []);
+    if (node.operator !== 'table.calculate-column') return generated;
+    const resolved = variables ?? revisions?.get(node.id)?.table.columns.at(-1)?.formulaVariables ?? [];
+    return bindCalculation(generated, resolved);
+  });
+  return { ...lineage, plan: planUnified([...bound, ...downstream]) };
 }
 
 export function captureProjectExecution(project: Project, tableId: TableId, revisionId: string) {
@@ -117,6 +153,7 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
     .flatMap(node => node.execution?.generator?.variables?.map(binding => binding.variable) ?? [])));
   const related = new Map<string, ReturnType<typeof resolveTableLineage> & { isHead: boolean }>();
   for (const program of project.programs) for (const node of program.nodes) {
+    if (node.operation === 'table.calculate-column') addCommandFormulaVariables(node.execution?.params, variableIds);
     const binding = node.execution?.tableInput;
     if (!binding) continue;
     const head = graph.heads[binding.table];
@@ -126,19 +163,28 @@ export function captureProjectExecution(project: Project, tableId: TableId, revi
     const key = JSON.stringify([binding.table, revision]);
     if (!related.has(key)) related.set(key, { ...resolveTableLineage(graph, binding.table, revision), isHead: revision === head });
   }
+  const coveredNodes = new Set<NodeId>();
+  const capturedSources = new Map([...lineage.sources, ...[...related.values()].flatMap(item => item.sources)]);
   for (const node of [...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)]) {
-    if (node.operator !== 'table.generate-column') continue;
-    const params = node.params;
-    if (!params || typeof params !== 'object' || !('command' in params)) continue;
-    const command = params.command;
-    if (!command || typeof command !== 'object' || !('bindings' in command) || !Array.isArray(command.bindings)) continue;
-    for (const binding of command.bindings) if (binding?.kind === 'variable') variableIds.add(binding.variable);
+    if (coveredNodes.has(node.id)) continue;
+    coveredNodes.add(node.id);
+    if (node.operator === 'table.calculate-column') {
+      addCommandFormulaVariables(node.params, variableIds);
+    } else if (node.operator === 'table.generate-column') {
+      const params = node.params;
+      if (!params || typeof params !== 'object' || !('command' in params)) continue;
+      const command = params.command;
+      if (!command || typeof command !== 'object' || !('bindings' in command) || !Array.isArray(command.bindings)) continue;
+      for (const binding of command.bindings) if (binding?.kind === 'variable') variableIds.add(binding.variable);
+    }
   }
-  const coveredNodes = new Set([...lineage.nodes, ...[...related.values()].flatMap(item => item.nodes)].map(node => node.id));
+  for (const source of capturedSources.values()) addFormulaVariableDependencies(source.columns, variableIds);
   const labels = revisionLabels(graph);
   const tableTargets = graph.nodes.filter(node => coveredNodes.has(node.id))
     .map(node => ({ node: node.id, table: node.tableId, revision: node.output, label: labels.get(node.output) }));
-  return { ...lineage, tableTargets, related: [...related.values()], programs: project.programs, variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)), generators: project.generators?.filter(asset => generators.has(asset.id)) };
+  return { ...lineage, tableTargets, related: [...related.values()], programs: project.programs,
+    variables: (project.variables ?? []).filter(variable => variableIds.has(variable.id)).map(variable => ({ ...variable })),
+    generators: project.generators?.filter(asset => generators.has(asset.id)) };
 }
 
 /** Program edges supply inputs in declared port order. A table port binds to the selected view. */
@@ -267,7 +313,7 @@ export function planProjectExecution(snapshot: ReturnType<typeof captureProjectE
     definitions = definitions.filter(node => required.has(node.id));
     relevant = diagnostics.filter(item => required.has(item.node));
   }
-  const plan = planUnified(definitions.map(node => bindGeneration(node, scope, variables)));
+  const plan = planUnified(definitions.map(node => bindExecutionNode(node, scope, variables)));
   for (const [id, schema] of plan.schemas) {
     const ports = outputPorts.get(id);
     if (!ports?.length) continue;

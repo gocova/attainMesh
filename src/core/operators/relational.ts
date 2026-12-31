@@ -1,7 +1,7 @@
 import { allocateColumnBuffers, columnOffset } from '../columnar.ts';
 import { appendKeyCandidate, concatColumns, concatTables } from '../../model/table-concat.ts';
 import { joinColumns, joinTables } from '../../model/table-join.ts';
-import { checkTableSize, preserveColumnVisibility, visibleCell, type ConcatCommand, type JoinCommand } from '../../model/table.ts';
+import { checkTableSize, materializeColumn, preserveColumnVisibility, preserveTableWarnings, visibleCell, type ConcatCommand, type JoinCommand } from '../../model/table.ts';
 import type { Column, ColumnId } from '../../model/project.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseOk, tableLookupKey, tableWork,
@@ -194,7 +194,7 @@ const tableLookupDefinition: OperatorDefinition<'table.lookup'> = defineOperator
     for (const mapping of config.columns) {
       const column = right.columns.find(item => item.id === mapping.source);
       if (!column) return;
-      columns.push({ ...preserveColumnVisibility(right, column), id: mapping.output, label: mapping.label, calculation: undefined });
+      columns.push({ ...materializeColumn(preserveColumnVisibility(right, column)), id: mapping.output, label: mapping.label });
     }
     return { ...left, columns: [...left.columns, ...columns] };
   },
@@ -238,7 +238,9 @@ const tableLookupDefinition: OperatorDefinition<'table.lookup'> = defineOperator
         .filter(mapping => match?.generatedCells?.includes(mapping.source)).map(mapping => mapping.output)];
       return { ...row, cells, ...(generatedCells.length && { generatedCells }) };
     });
-    return { kind: 'table', table: { ...left.table, columns: schema.columns, rows } };
+    const table = { ...left.table, columns: schema.columns, rows };
+    preserveTableWarnings(left.table, table);
+    return { kind: 'table', table };
   },
 });
 

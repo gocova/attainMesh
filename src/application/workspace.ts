@@ -1,9 +1,9 @@
 import type { ColumnId, Draft, Edge, InputTable, Node, NodeId, Program, ProjectId, Revision, TableId, VariableId } from '../model/project.ts';
 import {
-  commitTableCommand, renameGraphNode as renameGraphNodeDraft, renameTable as renameTableDraft,
+  commitTableCommand, refreshTableGraphForVariables, renameGraphNode as renameGraphNodeDraft, renameTable as renameTableDraft,
   restoreTableRevision, seedTableGraph, validateTableName,
 } from '../model/table-graph.ts';
-import { replaceTable, type JoinCommand, type TableCommand } from '../model/table.ts';
+import { replaceTable, sameTableCommand, type JoinCommand, type TableCommand } from '../model/table.ts';
 import { getTableRevision, type TableRevision } from '../model/table-history.ts';
 import { commitGeneratorCommand, parameterAddress, type GeneratorCommand, type VariableBinding } from '../model/generator.ts';
 import { editVariables, type VariableEdit } from '../model/variables.ts';
@@ -97,7 +97,7 @@ export interface VariableChange {
 }
 
 const authoringScope = { seed: 'simulation-v1', worlds: { id: 'simulation-worlds', keys: ['world:0'] } };
-const sameCommand = (a: TableCommand, b: TableCommand) => JSON.stringify(a) === JSON.stringify(b);
+const sameCommand = (a: TableCommand, b: TableCommand) => sameTableCommand(a, b);
 
 /**
  * The workspace boundary for every live draft write and head-changing action. The shell owns
@@ -373,8 +373,9 @@ export function createWorkspace(ports: WorkspacePorts) {
     prepareVariables(edits: readonly VariableEdit[], remove: readonly VariableId[]): VariableChange | undefined {
       const before = state.draft;
       if (!before) return undefined;
-      const after = editVariables(before, edits, remove);
-      if (after === before) return undefined;
+      const edited = editVariables(before, edits, remove);
+      if (edited === before) return undefined;
+      const after = refreshTableGraphForVariables(before, edited);
       const previous = new Map(before.project.variables?.map(variable => [variable.id, variable]));
       const next = new Map(after.project.variables?.map(variable => [variable.id, variable]));
       const impactsFor = (label: string, bindings: readonly VariableBinding[]) => bindings.flatMap(binding => {

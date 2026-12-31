@@ -1,5 +1,5 @@
 import type { Cell, ColumnId, InputTable, RowKey } from './project.ts';
-import { availableName, checkTableSize, preserveColumnVisibility, visibleCell, visibleColumns, type ColumnLayout, type ConcatCommand } from './table.ts';
+import { availableName, checkTableSize, materializeColumn, preserveColumnVisibility, preserveTableWarnings, visibleCell, visibleColumns, type ColumnLayout, type ConcatCommand } from './table.ts';
 
 export function appendKeyCandidate(input: ColumnLayout): ColumnId | undefined {
   return visibleColumns(input).find(column => column.id === input.keyColumn && column.type === 'text')?.id;
@@ -42,7 +42,7 @@ export function concatColumns(left: ColumnLayout, right: ColumnLayout, command: 
     if (typeof item.output !== 'string' || !item.output.trim() || ids.has(item.output) ||
         typeof item.label !== 'string' || !item.label.trim() || labels.has(item.label.trim())) throw new Error('Output column names and IDs must be unique and nonempty.');
     included.add(item.source); ids.add(item.output); labels.add(item.label.trim());
-    const { calculation: _calculation, ...metadata } = preserveColumnVisibility(right, column);
+    const metadata = materializeColumn(preserveColumnVisibility(right, column));
     return { source: item.source, column: { ...metadata, id: item.output, label: item.label.trim(), ...(command.mode === 'append' && metadata.worldVarying && { worldNullable: true as const }) } };
   });
   if (command.mode === 'append' && (command.includeUnmatched ? [...b.keys()].some(id => !mappedB.has(id) && !included.has(id)) : included.size > 0)) throw new Error('Include every unmatched Input B column when the option is selected.');
@@ -50,7 +50,7 @@ export function concatColumns(left: ColumnLayout, right: ColumnLayout, command: 
   const columns = left.columns.map(column => {
     const visible = preserveColumnVisibility(left, column);
     if (command.mode !== 'append') return visible;
-    const { calculation: _calculation, ...metadata } = visible;
+    const metadata = materializeColumn(visible);
     return { ...metadata, ...(column.worldVarying || byLeft.get(column.id)?.worldVarying ? { worldVarying: true as const, worldNullable: true as const } : {}) };
   });
   return { columns: [...columns, ...appended.map(item => item.column)], appended };
@@ -96,5 +96,7 @@ export function concatTables(left: InputTable, right: InputTable, command: Conca
       rows.push({ ...row, cells, generatedCells });
     }
   }
-  return { table: { ...left, columns, rows, keyColumn }, rowCount: count };
+  const table = { ...left, columns, rows, keyColumn };
+  if (command.mode === 'columns') preserveTableWarnings(left, table);
+  return { table, rowCount: count };
 }

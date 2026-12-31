@@ -2,7 +2,7 @@ import type { Draft, NodeId, TableId } from '../model/project.ts';
 import { findRowPositions, tableRowAt } from '../model/sparse-rows.ts';
 import { commitTableCommand } from '../model/table-graph.ts';
 import { getTableRevision, type TableRevision } from '../model/table-history.ts';
-import { parseTypedValue, visibleCell, sameCellEdits, cellEditAddress, CellEditError, type CellEdit, type CellEditDiagnostic } from '../model/table.ts';
+import { parseTypedValue, visibleCell, sameCellEdits, cellEditAddress, CellEditError, isCalculatedColumn, type CellEdit, type CellEditDiagnostic } from '../model/table.ts';
 
 export type CellBatch = {
   readonly input: TableRevision;
@@ -38,7 +38,7 @@ export function stageCellEdits(batch: CellBatch, updates: readonly CellEdit[]): 
     const row = position === undefined ? undefined : tableRowAt(table, position);
     const address = cellEditAddress(edit);
     let matchesInput = false;
-    if (row && column && !column.worldVarying && !column.calculation) {
+    if (row && column && !column.worldVarying && !isCalculatedColumn(column)) {
       const original = visibleCell(row, edit.columnId);
       try { matchesInput = edit.value === null ? original == null : parseTypedValue(edit.value, column.type) === original; }
       catch { /* Keep invalid input so the editor can display and correct it. */ }

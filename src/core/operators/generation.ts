@@ -2,7 +2,7 @@ import { compileDistribution, validateDistribution } from '../generators.ts';
 import { allocateColumnBuffers, columnOffset, validAxis, type ColumnSchema } from '../columnar.ts';
 import { prepareGeneratedColumn, requireBindingValue, withParameters, type GenerateColumn } from '../../model/generated-column.ts';
 import { compileGeneratorSource } from '../../model/generator.ts';
-import { describeTableCommand } from '../../model/table.ts';
+import { describeTableCommand, preserveTableWarnings } from '../../model/table.ts';
 import type { Cell } from '../../model/project.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseOk, tableWork,
@@ -121,8 +121,10 @@ const generateColumnDefinition: OperatorDefinition<'table.generate-column'> = de
       const { base, inputs: bindings } = prepareGeneratedColumn(recipe, input.table.columns, scope.variables);
       const usesWorldColumn = bindings.some(binding => input.table.columns.some(column => column.id === binding.column && column.worldVarying));
       const retainSamplers = !usesWorldColumn && cache?.tables?.reserveSamplers(input.table.rows.length);
+      const table = { ...input.table, columns: schema.columns };
+      preserveTableWarnings(input.table, table);
       return {
-        base, bindings, table: { ...input.table, columns: schema.columns },
+        base, bindings, table,
         samplers: retainSamplers ? new Array<ReturnType<typeof compileDistribution> | undefined>(input.table.rows.length) : undefined,
       };
     });

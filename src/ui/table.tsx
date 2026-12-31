@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, lazy, Show, Loading } from
 import type { ColumnId, Draft, InputTable, NodeId, RowKey, TableId, ValueType } from '../model/project.ts';
 import { executeUnified, planUnified, schemaForTable } from '../core/unified.ts';
 import {
-  compareCells, exportCsv, groupKeyLabel, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
+  compareCells, exportCsv, groupKeyLabel, isCalculatedColumn, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import { isSourceEditLineage, type TableRevision } from '../model/table-history.ts';
@@ -78,7 +78,7 @@ function EditableTable(props: {
   let previousRevision: string | undefined;
   let lastEdit: InputTable | undefined;
   const columns = createMemo(() => new Map(props.table.columns.map(column => [column.id, column])));
-  const rowColumns = () => visibleColumns(props.table).filter(col => !col.calculation && !col.worldVarying);
+  const rowColumns = () => visibleColumns(props.table).filter(col => !isCalculatedColumn(col) && !col.worldVarying);
   const columnIds = () => visibleColumns(props.table).map(column => column.id);
   createEffect(() => ({ current: sort(), columns: columns() }), state => { if (state.current && !state.columns.has(state.current.column)) setSort(undefined); });
   const rowIds = createMemo(() => {
@@ -142,15 +142,16 @@ function EditableTable(props: {
   }
   function openColumn(kind: 'blank' | 'calculated', editing = false) {
     const previous = editing ? props.calculation : undefined;
+    const legacy = previous && 'left' in previous ? previous : undefined;
     const input = editing ? props.calculationInput?.table : props.table;
     const numeric = input?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? [];
-    setColumnDraft({ kind, id: previous?.id ?? id() as ColumnId, label: previous?.label ?? '', type: 'text', currency: 'USD', left: previous?.left ?? numeric[0]?.id ?? '', right: previous?.right ?? numeric[1]?.id ?? numeric[0]?.id ?? '', operation: previous?.operation ?? 'add', revision: props.revision, editing });
+    setColumnDraft({ kind, id: previous?.id ?? id() as ColumnId, label: previous?.label ?? '', type: 'text', currency: 'USD', left: legacy?.left ?? numeric[0]?.id ?? '', right: legacy?.right ?? numeric[1]?.id ?? numeric[0]?.id ?? '', operation: legacy?.operation ?? 'add', revision: props.revision, editing });
     setAddMenu(false);
     setMenu(undefined);
     queueMicrotask(() => columnName?.focus());
   }
   props.registerEditCalculation(() => {
-    if (!props.calculation) return;
+    if (props.calculation?.operation === undefined) return;
     columnOpener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     openColumn('calculated', true);
   });
@@ -276,7 +277,7 @@ function EditableTable(props: {
       <button disabled={columnIds().indexOf(columnId()) === 0} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) - 1)}><OperatorIcon operation="table.select" />Move left</button>
       <button disabled={columnIds().indexOf(columnId()) === columnIds().length - 1} onClick={() => moveColumn(columnId(), columnIds().indexOf(columnId()) + 1)}><OperatorIcon operation="table.select" />Move right</button>
       <label><span><OperatorIcon operation="table.rename-column" />Column name</span> <input aria-label={`Rename ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.label} onChange={event => { const result = edit({ kind: 'rename-column', id: columnId(), label: event.currentTarget.value }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.label ?? columns().get(columnId())!.label; }} /></label>
-      <label><span><OperatorIcon operation="table.change-type" />Type</span> <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || !!columns().get(columnId())?.calculation || !!columns().get(columnId())?.worldVarying} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
+      <label><span><OperatorIcon operation="table.change-type" />Type</span> <select aria-label={`Change type ${columns().get(columnId())?.label}`} value={columns().get(columnId())?.type} disabled={columnId() === props.table.keyColumn || (!!columns().get(columnId()) && isCalculatedColumn(columns().get(columnId())!)) || !!columns().get(columnId())?.worldVarying} onChange={event => { const result = edit({ kind: 'change-type', id: columnId(), type: event.currentTarget.value as ValueType }); event.currentTarget.value = result?.columns.find(item => item.id === columnId())?.type ?? columns().get(columnId())!.type; }}>{types.map(type => <option value={type}>{type}</option>)}</select></label>
       <Show when={columns().get(columnId())?.type === 'money'}><span>{(columns().get(columnId()) as { currency: string }).currency}</span></Show>
       <Show when={columnId() !== props.table.keyColumn && columnIds().length > 1}><button aria-label={`Remove column ${columns().get(columnId())?.label}`} onClick={() => { if (edit({ kind: 'remove-column', id: columnId() })) setMenu(undefined); }}><OperatorIcon operation="table.remove-column" />Remove column</button></Show>
       <button onClick={() => { const column = columnId(); setMenu(undefined); focusColumn(column); }}>Close menu</button>

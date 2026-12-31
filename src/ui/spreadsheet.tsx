@@ -4,7 +4,7 @@ import type { JSX } from '@solidjs/web';
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js';
 import type { Cell, ColumnId, InputTable, RowKey } from '../model/project.ts';
 import { changedTableRows, findRowPositions, tableRowAt } from '../model/sparse-rows.ts';
-import { parseClipboardRange, cellEditAddress, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
+import { isCalculatedColumn, parseClipboardRange, cellEditAddress, sameColumn, visibleCell, visibleColumns, type CellEdit, type TableCommand } from '../model/table.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, operatorSymbol } from './operator-icons.tsx';
 
@@ -203,7 +203,7 @@ export default function Spreadsheet(props: Props) {
       if (start < 0 || start + values.length > props.rows.length || column + width > displayedColumns.length) throw new Error('The range extends beyond the table.');
       const targets = displayedColumns.slice(column, column + width);
       if (targets.some(target => target.worldVarying)) throw new Error('Generated columns are read-only.');
-      if (targets.some(target => target.calculation)) throw new Error('Calculated columns are read-only.');
+      if (targets.some(target => isCalculatedColumn(target))) throw new Error('Calculated columns are read-only.');
       const edits: CellEdit[] = values.flatMap((line, y) => line.map((value, x) => ({
         rowId: props.rows[start + y], columnId: targets[x].id, value,
       })));
@@ -248,7 +248,7 @@ export default function Spreadsheet(props: Props) {
     if (props.readOnly) { event.preventDefault(); return; }
     if (props.table.grain === 'group') { event.preventDefault(); props.report?.('Grouped views are read-only.'); return; }
     const column = columns().find(item => item.id === event.detail.prop);
-    if (column?.calculation || column?.worldVarying) {
+    if (column && (isCalculatedColumn(column) || column.worldVarying)) {
       event.preventDefault();
       props.report?.(column.worldVarying ? 'Generated columns are read-only.' : 'Calculated columns are read-only.');
       return;
@@ -313,7 +313,7 @@ export default function Spreadsheet(props: Props) {
       if (props.readOnly) return;
       if (props.table.grain === 'group') props.report?.('Grouped views are read-only.');
       else if (column?.worldVarying) props.report?.('Generated columns are read-only.');
-      else if (column?.calculation) props.report?.('Calculated columns are read-only.');
+      else if (column && isCalculatedColumn(column)) props.report?.('Calculated columns are read-only.');
       else if (column) void grid.setCellEdit(focus.y, column.id);
     } else if (original.key === 'Tab') {
       event.preventDefault(); original.preventDefault();
@@ -381,7 +381,7 @@ export default function Spreadsheet(props: Props) {
         .map(filter => `${filter.operator}${filter.value === undefined ? '' : ` ${JSON.stringify(filter.value)}`}`);
       const description = conditions.length ? conditions.map(condition => `Filter ${condition}`).join('; ') : undefined;
       return {
-        prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: props.readOnly || state.table.grain === 'group' || !!column.calculation || !!column.worldVarying, editor: column.type === 'text' ? 'multiline' : 'typed',
+        prop: column.id, name: column.label, size: index === state.columns.length - 1 ? 250 : 150, readonly: props.readOnly || state.table.grain === 'group' || isCalculatedColumn(column) || !!column.worldVarying, editor: column.type === 'text' ? 'multiline' : 'typed',
         columnProperties: () => ({ 'aria-sort': state.sort?.column === column.id ? state.sort.direction : 'none' }),
         cellProperties: isPreview ? ({ model }) => ({ 'data-preview-version': Reflect.get(model, previewRowVersion) }) : ({ rowIndex }) => {
           const row = state.rows[rowIndex];

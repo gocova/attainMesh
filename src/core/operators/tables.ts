@@ -1,16 +1,46 @@
 import { allocateColumnBuffers, validAxis } from '../columnar.ts';
+import { validateFormulaPayload } from '../formula.ts';
+import { validateColumnCalculations } from '../../model/table.ts';
+import type { Column } from '../../model/project.ts';
 import type { TableSchema } from '../../model/value-schema.ts';
 import {
   defineOperator, error, getTable, isRecord, parseError, parseNoParams, parseOk, sameSchema, schemaForTable,
   type OperatorDefinition, type ParseResult,
 } from '../operator-contract.ts';
 
+function isFormulaVariable(value: unknown): boolean {
+  if (!isRecord(value) || typeof value.id !== 'string' || !value.id || typeof value.name !== 'string') return false;
+  if (value.type === 'number' || value.type === 'percentage') return typeof value.value === 'number' && Number.isFinite(value.value);
+  if (value.type === 'boolean') return typeof value.value === 'boolean';
+  if (value.type === 'text') return typeof value.value === 'string';
+  return false;
+}
+
+function formulaColumnPayload(column: Record<string, unknown>): unknown {
+  if (Object.hasOwn(column, 'formula')) return column.formula;
+  const calculation = column.calculation;
+  if (isRecord(calculation) && (Object.hasOwn(calculation, 'version') || Object.hasOwn(calculation, 'expression'))) return calculation;
+  return undefined;
+}
+
 function isSourceColumn(column: unknown): boolean {
-  if (!isRecord(column) || typeof column.id !== 'string' || typeof column.label !== 'string') return false;
-  const { calculation } = column;
+  if (!isRecord(column) || typeof column.id !== 'string' || !column.id || typeof column.label !== 'string') return false;
+  const { calculation, formula } = column;
+  if (calculation !== undefined && formula !== undefined) return false;
+  const payload = formulaColumnPayload(column);
+  if (payload !== undefined) {
+    if (column.worldVarying || !validateFormulaPayload(payload).ok) return false;
+    if (column.formulaVariables !== undefined) {
+      if (!Array.isArray(column.formulaVariables) || !column.formulaVariables.every(isFormulaVariable)) return false;
+      const ids = column.formulaVariables.map(variable => variable.id);
+      if (new Set(ids).size !== ids.length) return false;
+    }
+  } else if (column.formulaVariables !== undefined) {
+    return false;
+  }
   return (column.type === 'text' || column.type === 'boolean' || column.type === 'ratio' ||
       (column.type === 'money' && typeof column.currency === 'string')) &&
-    (calculation === undefined || (isRecord(calculation) && typeof calculation.left === 'string' &&
+    (payload !== undefined || calculation === undefined || (isRecord(calculation) && typeof calculation.left === 'string' &&
       typeof calculation.right === 'string' && ['add', 'subtract', 'multiply', 'divide'].some(operation => operation === calculation.operation))) &&
     (column.worldVarying === undefined || column.worldVarying === true) &&
     (column.worldNullable === undefined || column.worldNullable === true) &&
@@ -33,6 +63,8 @@ function parseTableSourceParams(raw: unknown): ParseResult<{ readonly source: st
   if (!isRecord(raw) || typeof raw.source !== 'string' || !raw.source || !isTableSchema(raw.tableSchema)) {
     return parseError('invalid-table-source', 'Table source requires a binding and schema and no inputs.');
   }
+  const invalidCalculation = validateColumnCalculations(raw.tableSchema.columns as readonly Column[]);
+  if (invalidCalculation) return parseError('invalid-table-source', invalidCalculation);
   return parseOk(raw as { readonly source: string; readonly tableSchema: TableSchema });
 }
 

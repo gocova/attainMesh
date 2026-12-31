@@ -278,7 +278,10 @@ export default function TableWorkspace(props: Props) {
           <Show when={nodeVisible()}><button disabled={!offsets().size && pan() === origin} onClick={resetCanvas}>Reset layout</button></Show>
         </div></header>
         <div id="workspace-node-body" class="node-editor-body" hidden={!nodeVisible()}>
-          <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'calculate-column'}>
+          <Show when={!selectedProgram() && !props.batch.current && (() => {
+            const command = selectedTableNode()?.command;
+            return command?.kind === 'calculate-column' && command.operation !== undefined;
+          })()}>
             <button onClick={() => openTableEditor(() => editCalculation?.())}><OperatorIcon operation="table.calculate-column" />Edit selected calculation</button>
           </Show>
           <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'group-by'}>
@@ -336,7 +339,7 @@ export default function TableWorkspace(props: Props) {
                         <small>Table B: {right()}</small>
                       }</Show>
                       <small class="lineage-table-name" title={placement().label}>{placement().label}</small>
-                      {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</small>}
+                      {node.command?.kind === 'calculate-column' && <small>{node.command.label}: {'left' in node.command && node.command.left !== undefined && node.command.right !== undefined && node.command.operation !== undefined ? <>{columnLabel(node.input, node.command.left)} {node.command.operation} {columnLabel(node.input, node.command.right)}</> : 'Formula'}</small>}
                       {node.command?.kind === 'edit-cells' && <small>{node.command.edits.length} cell {node.command.edits.length === 1 ? 'edit' : 'edits'}</small>}
                       {node.command?.kind === 'group-by' && <small>Group by {node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · {node.command.aggregates.length} aggregation(s)</small>}
                     </button>;
