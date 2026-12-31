@@ -4,9 +4,10 @@ Start after [Prompt 01](01-broadcast-fixed-draws.md). Use the [shared plan](READ
 
 ## Implementation
 
-- Trace pool misses by requested length, backing capacity, element type, tile shape, batch width, and reason for discard. Distinguish new backing allocations from typed-array views. Reproduce the previous diagnostic in which 110.3 MiB was allocated cumulatively while the tracked pool peak was about 286 KiB. Treat those numbers as workload context.
-- Extend the existing buffer pool to lease storage by capacity and expose a view of the requested length. Cover mixed tile heights, the short final batch, and repeated runs or preview requests as supported by the existing worker lifecycle. Use measured shapes to choose capacities and bound retained idle space.
-- Charge full backing capacity against the existing memory budget. Track ownership and aliases until their last consumer completes. Define how reused values and validity are initialized. Keep retained results and published reply buffers independent of reusable scratch. Exercise cancellation and partial failure when leases are live.
+- Trace pool misses by requested length, backing capacity, element type, tile shape, batch width, and reason for discard. Distinguish new backing allocations from typed-array views. Measure fixture S on the exact stage baseline. Use the earlier 110.3 MiB cumulative allocation and 286 KiB tracked peak as evidence of churn on the historical fixed-draw workload.
+- Extend the existing buffer pool to lease storage by capacity and expose views of the requested logical length. Choose bounded idle capacity from the measured shape mix. Audit the exact-length free list, pressure eviction, and the unconditional idle clear on a batch-width change. Verify that an eligible short final batch can reuse larger capacity while the budget still applies.
+- Charge full backing capacity once across all aliased views, including active leases, retained idle storage, borrowed buffers charged by the executor, and row-index buffers. Account for a tail view and its original backing as one store. Initialize the used values and validity range to the existing contract before reuse. Keep reply payloads and retained results valid after the underlying scratch is leased again, using separate owned storage at escaping boundaries.
+- Keep leases scoped to the existing executor, run, or preview session. A completed or cancelled simulation currently terminates its worker. Measure warm reuse where the worker actually survives. Cover partial failures after allocation and before a producer publishes its output, with clear ownership for releasing reservations and leases.
 
 ## 100× benchmark gates
 
@@ -16,10 +17,10 @@ Start after [Prompt 01](01-broadcast-fixed-draws.md). Use the [shared plan](READ
 | Peak memory and elapsed time | Same worker run and full browser journey | Report stage and cumulative ratios separately. Pass a 100× claim on each metric only if it independently meets the shared threshold. |
 | Allocation attribution | Same seeded workload with diagnostic counters | Report backing allocations, requested bytes, allocated capacity, peak live capacity, and misses by shape. Separate warm reuse from a fresh worker. |
 
-Compare small and large inputs. Measure the untiled control and an allocation-budget boundary. Flag reproducible latency or peak-memory regressions and explain any increase in idle capacity.
+Compare small and large inputs. Measure the untiled control and an allocation-budget boundary. Report the result of reducing allocations separately from GC timing and sampled worker memory. Flag reproducible latency or peak-memory regressions and explain any increase in idle capacity.
 
 ## Exact replay checks
 
 - Compare stochastic values bit for bit across normal, batched, and tiled execution and against the pre-stage worker reply. Check validity separately and preserve seed, world, row, node, and stream identities. Cover boundary worlds, the final one-world batch, and rows where tile sizes differ.
-- Exercise reuse across differing lengths, including a shorter lease after nonzero data and mixed validity. Assert that aliasing views stay correct until their final consumer and that a completed summary or transferred page never changes when scratch is reused.
-- Verify cancelled or failed requests release their leases and a subsequent run gives the same outputs as a fresh worker. Reopen the captured run after a draft edit and compare exact replay and rendered pages.
+- Exercise longer and shorter leases after nonzero data and mixed validity. Cover overlapping consumer lifetimes, row-index aliases, a partial allocation failure, and budget enforcement with idle capacity. Check that each view stays correct through its final consumer and that a completed summary or page stays stable across subsequent scratch reuse.
+- Verify cancellation and recovery through the existing worker lifecycle. Check lease cleanup after recoverable failure in a surviving executor or session, and fresh-run parity after termination. Reopen the captured run after a draft edit and compare exact replay and rendered pages.
