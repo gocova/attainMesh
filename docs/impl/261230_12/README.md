@@ -16,4 +16,6 @@ The [formula contract](formula-contract.md) defines the saved representation, ty
 
 Initial scope covers row-local formulas on ordinary table columns. Tables may contain unrelated generated columns and should preserve them. Inputs that vary by simulation world require a later capability. Use existing table value types, currency and percentage conventions, table preview, and project variables. Preserve saved legacy recipes and history without a bulk migration.
 
-At each gate run type checking and the relevant test suites. Before considering the feature complete, run the full Node suite, the affected browser journeys, and a production build. Record any outstanding verification separately from implementation status. This pack contains specifications only.
+At each gate run type checking and the relevant test suites. Before considering the feature complete, run the full Node suite, the affected browser journeys, and a production build. Record any outstanding verification separately from implementation status.
+
+The standalone typed formula engine passed independent review. The 100× end-to-end speed and peak-memory targets remain unverified. Prompts 2 and 3 remain pending. [Prompt 1 review and measurements](01-progress.md#independent-review)

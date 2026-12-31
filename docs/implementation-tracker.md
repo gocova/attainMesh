@@ -2,6 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261230_12 · Prompt 01
+
+**Status** — Implemented and independently verified. The 100× speed and peak-memory targets remain open.
+
+**Source** — [Implement the typed formula engine](impl/261230_12/01-typed-formula-engine.md).
+
+- Added a standalone versioned formula tree, source-spanned parsing and stable-ID binding, type and unit checks, canonical formatting, dependency collection, and lazy row evaluation with output-column warnings.
+- Review fixed negative fixed-ratio and near-limit text round trips, invalid constant `ROOT` degrees, and malformed version diagnostics. Single-pass warning counts now use constant storage, and explicit row IDs still deduplicate repeated evaluations. The production review found no test-only code.
+- Typecheck and 14 affected Node tests passed. Decoded legacy calculations matched the existing calculation fixtures for values, types, currencies, and division warnings.
+- Compared with the incoming engine, the standalone million-row warning workload fell from 153.24 to 76.11 ms and from 217,200 to 101,200 KiB peak Node RSS with exact value and warning parity. [Prompt 02](impl/261230_12/02-operator-and-replay.md) and [Prompt 03](impl/261230_12/03-inspector.md) remain pending.
+
+**Evidence** — [Prompt 01 independent review and measurements](impl/261230_12/01-progress.md#independent-review).
+
 ## v0.5 · Set 261230_0E · Prompt 04
 
 **Status** — Implemented and independently verified. The changes are uncommitted. The 100× speed and peak-memory targets remain open.

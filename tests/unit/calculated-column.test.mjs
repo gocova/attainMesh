@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { applyTableCommand, calculatedColumn, exportCsv, parseCsv, replaceTable } from '../../src/model/table.ts';
 import { seedTableGraph, commitTableCommand, getTableRevision, compileTableLineage, tableChildren } from '../../src/model/table-graph.ts';
 import { executeUnified } from '../../src/core/unified.ts';
+import { createFormulaWarningCollector, evaluateFormula, formulaRowReader, legacyCalculationPayload, prepareFormula } from '../../src/core/formula.ts';
 import { createSampleDraft } from '../../src/services/fixture.ts';
 let counter = 0; const id = () => `calculation-${++counter}`;
 const sample = () => {
@@ -49,6 +50,14 @@ test('calculation units, nulls, zero denominator, replay, storage and branching'
     const result = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
     assert.deepEqual(result.outputs.get(lineage.outputNode).table, view.table);
     assert.equal(result.diagnostics.some(d => d.code === 'division-by-zero'), operation === 'divide');
+    const { expression } = legacyCalculationPayload(command);
+    const formula = prepareFormula(expression, { columns: table.columns }, { outputColumn: command.id });
+    assert.equal(formula.ok, true);
+    assert.equal(formula.prepared.type.type, type);
+    if (type === 'money') assert.equal(formula.prepared.type.currency, view.table.columns.at(-1).currency);
+    const warnings = createFormulaWarningCollector(formula.prepared.outputColumn);
+    assert.deepEqual(table.rows.map(row => evaluateFormula(formula.prepared, formulaRowReader(row.cells), { warnings })), expected);
+    assert.deepEqual(warnings.warnings(), operation === 'divide' ? [{ code: 'division-by-zero', count: 1, columnId: 'out' }] : []);
     assert.equal(draft.diagnostics.some(d => d.code === 'division-by-zero'), operation === 'divide');
     assert.deepEqual(parseCsv(exportCsv(view.table)).rows.map(row => row.at(-1).text), expected.map(value => value === null ? '' : String(value)));
     const projected = compileTableLineage(draft.project.tableGraph, table.id, view.id, [{ id: 'derived-projection', operator: 'table.column', inputs: [view.nodeId], params: { column: 'out' } }]);
