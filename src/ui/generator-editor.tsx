@@ -6,6 +6,7 @@ import {
 } from '../core/generators.ts';
 import { compatibleVariable, generatorVariableErrors, parameterAddress, resolveGeneratorVariables, type GeneratorAsset, type GeneratorCommand, type VariableBinding } from '../model/generator.ts';
 import type { GeneratorId, Node, ProjectVariable, RowKey } from '../model/project.ts';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 const names: Record<DistributionKind, string> = {
   fixed: 'Fixed', gaussian: 'Gaussian', beta: 'Beta', lognormal: 'Lognormal', uniform: 'Uniform', router: 'Probability router',
@@ -16,6 +17,7 @@ const fieldLabels = {
   mean: 'Increment mean', pUnder: 'Under share', pOver: 'Over share',
 };
 type Field = keyof typeof fieldLabels;
+type GeneratorFeedback = { text: string; error?: boolean };
 export interface GeneratorSourceOption { readonly id: RowKey; readonly label: string }
 const numberText = (value: number) => Number.isFinite(value) ? String(value) : '';
 const display = (value: number) => Number.isFinite(value) ? new Intl.NumberFormat('en', { maximumSignificantDigits: 6 }).format(value) : 'Unavailable';
@@ -186,7 +188,7 @@ function SourceEditor(props: {
   asset: GeneratorAsset; variables: readonly ProjectVariable[]; binding: Node; source: RowKey; label: string; commit: (command: GeneratorCommand) => void;
 }) {
   const saved = () => props.binding.execution?.generator?.overrides?.find(item => item.source === props.source)?.fields ?? [];
-  const [fields, setFields] = createSignal<readonly ParameterOverride[]>(saved);
+  const [fields, setFields] = createSignal<readonly ParameterOverride[]>(saved());
   const [message, setMessage] = createSignal('');
   function edit(entry: ParameterOverride) {
     setMessage('');
@@ -210,19 +212,20 @@ function SourceEditor(props: {
       setMessage('Source override saved.');
     } catch (cause) { setMessage(cause instanceof Error ? cause.message : 'Could not save source override.'); }
   };
-  return <div>
+  return <section class="generator-draft" aria-labelledby="generator-source-title">
+    <OperatorInspectorHeader title={`Source override · ${props.label}`} titleId="generator-source-title"
+      cancel={() => { setFields(saved()); setMessage(''); }}
+      applyLabel="Save source override" apply={save} disabled={!resolution().value} />
     <p class="muted">Blank fields inherit the saved {props.binding.execution?.generator?.variables?.length ? 'node defaults' : 'asset values'}. Overrides apply only to source {props.label}.</p>
     <OverrideFields distribution={effective().value ?? props.asset.distribution} path={[]} overrides={fields()} edit={edit} />
     <p class={resolution().error ? 'generator-error' : 'muted'} aria-live="polite">{resolution().error ?? message()}</p>
     <div class="generator-actions">
-      <button type="button" data-action="apply" disabled={!resolution().value} onClick={save}>Save source override</button>
-      <button type="button" onClick={() => { setFields(saved()); setMessage(''); }}>Reset source draft</button>
       <button type="button" onClick={() => { setFields([]); setMessage(''); }}>Inherit all</button>
     </div>
     <Show when={resolution().value}>{value => <Preview value={value()} sourceLabel={props.label} identity={{
       seed: previewSeed, binding: props.binding.id, stream: props.binding.execution!.generator!.stream, source: props.source,
     }} />}</Show>
-  </div>;
+  </section>;
 }
 
 function variableFields(distribution: Distribution, path: readonly Branch[] = []): { path: readonly Branch[]; field: Field; value: unknown }[] {
@@ -233,16 +236,33 @@ function variableFields(distribution: Distribution, path: readonly Branch[] = []
 
 function VariableBindings(props: {
   asset: GeneratorAsset; node: Node; variables: readonly ProjectVariable[];
-  save: (bindings: readonly VariableBinding[]) => boolean;
+  save: (bindings: readonly VariableBinding[]) => void;
 }) {
   const saved = () => props.node.execution?.generator?.variables ?? [];
   const [draft, setDraft] = createSignal<readonly VariableBinding[]>();
+  const [feedback, setFeedback] = createSignal<GeneratorFeedback>();
+  const editBindings = (entries?: readonly VariableBinding[]) => {
+    setDraft(entries);
+    setFeedback(undefined);
+  };
   const bindings = () => draft() ?? saved();
   const address = (entry: Pick<VariableBinding, 'path' | 'field'>) => parameterAddress(entry.path, entry.field);
   const fields = createMemo(() => variableFields(props.asset.distribution));
   const error = () => generatorVariableErrors({ generators: [props.asset], variables: props.variables }, props.node);
-  return <section aria-label="Project variable bindings">
-    <h3>Project variable bindings</h3>
+  return <section class="generator-draft" aria-labelledby="generator-bindings-title">
+    <OperatorInspectorHeader title="Project variable bindings" titleId="generator-bindings-title"
+      cancel={() => editBindings()}
+      applyLabel="Apply variable bindings" disabled={!draft()}
+      apply={() => {
+        try {
+          props.save(bindings());
+          setDraft(undefined);
+          setFeedback({ text: 'Variable bindings saved.' });
+        } catch (cause) {
+          setFeedback({ text: cause instanceof Error ? cause.message : 'Could not save variable bindings.', error: true });
+        }
+      }} />
+    <div class={feedback()?.error ? 'generator-error' : 'muted'} aria-live="polite">{feedback()?.text}</div>
     <For each={error()}>{message => <p role="alert">{message}</p>}</For>
     <For each={fields()}>{entry => {
       const current = () => bindings().find(item => address(item) === address(entry));
@@ -252,7 +272,7 @@ function VariableBindings(props: {
         <select value={current() ? valid() ? current()!.variable : 'unresolved' : ''} onChange={event => {
           const variable = choices().find(item => item.id === event.currentTarget.value);
           const remaining = bindings().filter(item => address(item) !== address(entry));
-          setDraft(variable ? [...remaining, { path: entry.path, field: entry.field, variable: variable.id, type: variable.type }] : remaining);
+          editBindings(variable ? [...remaining, { path: entry.path, field: entry.field, variable: variable.id, type: variable.type }] : remaining);
         }}>
           <option value="">Asset default</option>
           <Show when={current() && !valid()}><option value="unresolved" disabled>Missing or incompatible variable</option></Show>
@@ -261,12 +281,8 @@ function VariableBindings(props: {
       </label>;
     }}</For>
     <For each={bindings().filter(item => !fields().some(field => address(field) === address(item)))}>{item =>
-      <button type="button" onClick={() => setDraft(bindings().filter(other => other !== item))}>Remove obsolete {address(item)} binding</button>}
+      <button type="button" onClick={() => editBindings(bindings().filter(other => other !== item))}>Remove obsolete {address(item)} binding</button>}
     </For>
-    <Show when={draft()}>
-      <button type="button" onClick={() => { if (props.save(bindings())) setDraft(undefined); }}>Apply variable bindings</button>
-      <button type="button" onClick={() => setDraft(undefined)}>Cancel variable changes</button>
-    </Show>
   </section>;
 }
 
@@ -278,17 +294,18 @@ export default function GeneratorEditor(props: {
   sources: readonly GeneratorSourceOption[];
   commit: (command: GeneratorCommand) => void;
 }) {
-  const [name, setName] = createSignal(() => props.asset.label);
-  const [distribution, setDistribution] = createSignal(() => props.asset.distribution);
+  const [name, setName] = createSignal(props.asset.label);
+  const [distribution, setDistribution] = createSignal(props.asset.distribution);
   const [source, setSource] = createSignal<RowKey>();
-  const [feedback, setFeedback] = createSignal<{ text: string; error?: boolean }>();
+  const [feedback, setFeedback] = createSignal<GeneratorFeedback>();
+  const [assignmentFeedback, setAssignmentFeedback] = createSignal<GeneratorFeedback>();
   const validation = createMemo(() => {
     try { validateDistribution(distribution()); return name().trim() ? '' : 'Give the generator a name.'; }
     catch (cause) { return cause instanceof Error ? cause.message : 'Invalid distribution.'; }
   });
-  const update = (command: GeneratorCommand, confirmation: string) => {
-    try { props.commit(command); setFeedback({ text: confirmation }); return true; }
-    catch (cause) { setFeedback({ text: cause instanceof Error ? cause.message : 'Could not save generator.', error: true }); return false; }
+  const update = (command: GeneratorCommand, confirmation: string, report: (feedback: GeneratorFeedback) => void) => {
+    try { props.commit(command); report({ text: confirmation }); return true; }
+    catch (cause) { report({ text: cause instanceof Error ? cause.message : 'Could not save generator.', error: true }); return false; }
   };
   const bound = () => props.binding?.references.some(ref => ref.kind === 'generator' && ref.id === props.asset.id) ? props.binding : undefined;
   const variableBindingNode = () => {
@@ -300,36 +317,38 @@ export default function GeneratorEditor(props: {
     return props.sources.find(option => option.id === key)?.id;
   };
   return <section class="generator-editor" aria-label="Generator settings">
-    <h2>{props.asset.label}</h2>
     <Show when={bound()}>{binding =>
       <label>Asset for {binding().label}<select value={props.asset.id} onChange={event => {
         const select = event.currentTarget;
-        if (!update({ kind: 'assign-generator', node: binding().id, asset: select.value as GeneratorId }, 'Asset assigned.')) {
+        if (!update({ kind: 'assign-generator', node: binding().id, asset: select.value as GeneratorId }, 'Asset assigned.', setAssignmentFeedback)) {
           select.value = props.asset.id;
         }
       }}><For each={props.assets}>{item => <option value={item.id}>{item.label}</option>}</For></select></label>
     }</Show>
-    <div class={feedback()?.error ? 'generator-error' : 'muted'} aria-live="polite">{feedback()?.text}</div>
+    <div class={assignmentFeedback()?.error ? 'generator-error' : 'muted'} aria-live="polite">{assignmentFeedback()?.text}</div>
     <Show when={variableBindingNode()} keyed>{id => <VariableBindings asset={props.asset} node={bound()!} variables={props.variables}
-      save={bindings => update({ kind: 'variable-bindings', node: id, bindings }, 'Variable bindings saved.')} />}</Show>
+      save={bindings => props.commit({ kind: 'variable-bindings', node: id, bindings })} />}</Show>
     <Show when={bound()}><label>Preview source<select value={activeSource() ?? ''} onChange={event => setSource(event.currentTarget.value as RowKey || undefined)}>
       <option value="">Asset defaults</option>
       <For each={props.sources}>{option => <option value={option.id}>{option.label}</option>}</For>
     </select></label></Show>
-    <Show when={bound() && activeSource()} keyed fallback={<>
+    <Show when={bound() && activeSource()} keyed fallback={<section class="generator-draft" aria-labelledby="generator-asset-title">
+      <OperatorInspectorHeader title={props.asset.label} titleId="generator-asset-title"
+        cancel={() => { setDistribution(props.asset.distribution); setName(props.asset.label); setFeedback(undefined); }}
+        applyLabel="Save generator" disabled={!!validation()}
+        apply={() => {
+          const label = name().trim();
+          if (update({ kind: 'save-generator', asset: { ...props.asset, label, distribution: distribution() } },
+            'Generator saved.', setFeedback)) setName(label);
+        }} />
+      <div class={feedback()?.error ? 'generator-error' : 'muted'} aria-live="polite">{feedback()?.text}</div>
       <label>Generator name <input value={name()} onInput={event => { setName(event.currentTarget.value); setFeedback(undefined); }} /></label>
       <DistributionFields title="Asset parameters" depth={0} value={distribution()} change={value => { setDistribution(value); setFeedback(undefined); }} />
       <p class={validation() ? 'generator-error' : 'muted'} aria-live="polite">{validation()}</p>
-      <div class="generator-actions">
-        <button type="button" data-action="apply" disabled={!!validation()} onClick={() => update({
-          kind: 'save-generator', asset: { ...props.asset, label: name(), distribution: distribution() },
-        }, 'Generator saved.')}>Save generator</button>
-        <button type="button" onClick={() => { setDistribution(props.asset.distribution); setName(props.asset.label); setFeedback(undefined); }}>Reset asset draft</button>
-      </div>
       <Show when={!validation()}><Preview value={distribution()} identity={{
         seed: previewSeed, binding: props.asset.id, source: 'Asset defaults', stream: 'distribution',
       }} /></Show>
-    </>}>{key => <SourceEditor asset={props.asset} variables={props.variables} binding={bound()!} source={key}
+    </section>}>{key => <SourceEditor asset={props.asset} variables={props.variables} binding={bound()!} source={key}
       label={props.sources.find(option => option.id === key)?.label ?? key} commit={props.commit} />}</Show>
   </section>;
 }

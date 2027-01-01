@@ -4,9 +4,9 @@ This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl
 
 ## v0.5 · Set 270101_0b · Formula authoring and Inspector consistency
 
-**Status** — Prompt 01 is committed in `f113584`. Prompt 02 is executed and independently reviewed in the working tree. Prompts 03–04 are pending.
+**Status** — Prompt 01 is committed in `f113584`, Prompt 02 in `fc7cfce`, and Prompt 03 is implemented and independently reviewed in the working tree. Prompt 04 is pending.
 
-**Sources** — [Prompt 01, reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) · [Prompt 02, simplify Text and Undo](impl/270101_0b/02-text-and-undo.md).
+**Sources** — [Prompt 01, reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) · [Prompt 02, simplify Text and Undo](impl/270101_0b/02-text-and-undo.md) · [Prompt 03, align editable Inspector headers](impl/270101_0b/03-inspector-headers.md).
 
 - Shared input and operation pickers support inside-out and outside-in authoring. Both paths saved `([Revenue] - [Cost]) / [Units]` and produced `20`, `20`, and null. Operation previews show which inputs survive. Right-edge results keep their type and warnings, and routine guidance no longer repeats the result.
 - Review fixed source-picker focus, preservation of a cutoff during a source change, and compatibility guidance for unfinished currency conversions. The production diff contains no test-only code. Tests cover persisted values, cancellation, keyboard and emulated touch, narrow layout and captured replay.
@@ -17,13 +17,18 @@ This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl
 - Review restored native Undo for the column name, made menu paste undoable within the text session, fixed both Redo shortcuts across platforms, and restored focus to selected cutoffs. Final Apply validates and saves an open text session without first changing draft history.
 - Typecheck, build, 23 focused unit tests and 47 Chromium cases passed, including captured replay and a targeted rerun for cutoff focus and keyboard activation. CodeMirror remains lazy. P-primary matched the frozen page replies with 27.9× faster warm requests and 100× smaller page draw backing against `aef1523`. The benchmark does not measure editor speed or total browser memory.
 
-**Evidence** — [Stage ledger](impl/270101_0b/STATUS.md), [Prompt 01 independent review](impl/270101_0b/01-progress.md#independent-review), and [Prompt 02 independent review](impl/270101_0b/02-progress.md#independent-review).
+**Prompt 03** — Calculated column and Generate column now share the sticky **Cancel | Title | Apply** header. Generator settings gives the asset, variable bindings and selected source override independent headers, feedback, and save and cancel behavior. Plain local signals preserve pending edits across unrelated commits.
+
+- The review restored the Calculated column icon, located missing-name validation on the Generate column field with keyboard focus, and gave stacked Generator settings the same height limit as other editor panels. Formula Text and Undo, immediate generator assignment, redraw, and existing editor entry points were exercised or checked against the source.
+- Typecheck, build, and 31 affected Chromium cases passed. The cases cover sticky headers, keyboard order, validation, independent drafts, saving and reopening, and captured replay. The preview benchmark matched the frozen page replies with 29.3× faster warm requests and 100× smaller page draw backing against `aef1523`. The backing reduction predates this prompt. Header speed and total browser memory were outside the measurement.
+
+**Evidence** — [Stage ledger](impl/270101_0b/STATUS.md), [Prompt 01 independent review](impl/270101_0b/01-progress.md#independent-review), [Prompt 02 independent review](impl/270101_0b/02-progress.md#independent-review), and [Prompt 03 independent review](impl/270101_0b/03-progress.md#independent-review).
 
 | Prompt | Planned change |
 | --- | --- |
 | [01. Reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) | Share input and operation pickers. Keep a selected value or formula as the first input. Clarify selection and row previews. |
 | [02. Simplify Text and Undo](impl/270101_0b/02-text-and-undo.md) | Implemented. Use one text entry control and one contextual Undo while preserving session and draft history. |
-| [03. Align editable Inspector headers](impl/270101_0b/03-inspector-headers.md) | Use the shared sticky header for editable drafts and preserve current Inspector entry points. |
+| [03. Align editable Inspector headers](impl/270101_0b/03-inspector-headers.md) | Implemented. Use the shared sticky header for editable drafts and preserve current Inspector entry points. |
 | [04. Distinguish JSON editors in the toolbar rail](impl/270101_0b/04-json-operator-rail.md) | Use a darker rail button for the current JSON authoring flows and keep their existing destinations. |
 
 ## v0.5 · Set 270101_07 · Prompt 01

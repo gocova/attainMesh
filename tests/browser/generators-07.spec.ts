@@ -14,6 +14,7 @@ test('Quick and graph open the same starter with reproducible previews and exact
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   const preview = inspector.getByRole('region', { name: 'Distribution preview' });
   const first = preview.getByText(/^First draws/);
+  const assetHeader = () => inspector.getByRole('heading', { name: 'Quick Gaussian starter' }).locator('..');
   await expect(inspector.getByRole('heading', { name: 'Quick Gaussian starter' })).toBeVisible();
   await expect(inspector.getByRole('combobox', { name: 'Distribution', exact: true })).toHaveValue('gaussian');
   await expect(inspector.getByLabel('Clamp at zero')).toBeChecked();
@@ -24,7 +25,7 @@ test('Quick and graph open the same starter with reproducible previews and exact
   await inspector.getByLabel('Standard deviation', { exact: true }).fill('-0.1');
   await expect(inspector.getByRole('button', { name: 'Save generator', exact: true })).toBeDisabled();
   await expect(inspector.getByText('Standard deviation must be nonnegative.')).toBeVisible();
-  await inspector.getByRole('button', { name: 'Reset asset draft' }).click();
+  await assetHeader().getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(first).toHaveText(initialDraws!);
   const center = inspector.getByLabel('Center', { exact: true });
   await center.fill('');
@@ -33,7 +34,7 @@ test('Quick and graph open the same starter with reproducible previews and exact
   await inspector.getByLabel('Clamp at zero').uncheck();
   await expect(preview.getByText(/^Theoretical P10/)).toContainText('Median -0.75');
   await expect(preview.getByText(/^Theoretical P10/)).toContainText('Support all real values');
-  await inspector.getByRole('button', { name: 'Reset asset draft' }).click();
+  await assetHeader().getByRole('button', { name: 'Cancel', exact: true }).click();
   await inspector.getByLabel('Preview source').selectOption('001');
   await expect(inspector.getByLabel('Center override')).toHaveAttribute('placeholder', '1');
   await inspector.getByLabel('Center override').fill('0.75');

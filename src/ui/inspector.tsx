@@ -159,7 +159,7 @@ export default function Inspector(props: {
         <Show when={result().origin === 'batch'}><button onClick={() => props.replayWorld()}>Replay world</button></Show>
       </>}</Show>
     </section>}</Show>;
-  const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.calculation || props.tableInputPicker;
+  const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.calculation || props.tableInputPicker || props.asset;
   return <aside id="inspector" class={`side-panel inspector${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
     <Show when={!props.tableTransform}>
     <div class="panel-title"><strong>Inspector</strong></div>

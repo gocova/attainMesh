@@ -27,7 +27,7 @@ import {
 import {
   formulaOperationItems, groupFormulaOperations, operationSymbol, type FormulaOperationChoice,
 } from './formula-operation-groups.ts';
-import { OperatorIcon } from './operator-icons.tsx';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import {
   displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation,
 } from './formula-values.ts';
@@ -1929,7 +1929,7 @@ export default function CalculatedColumnInspector(props: {
       }
       props.cancel();
     }}>
-    <h3 class="operator-label"><OperatorIcon operation="table.calculate-column" />Calculated column</h3>
+    <OperatorInspectorHeader title="Calculated column" operation="table.calculate-column" cancel={props.cancel} submit disabled={!canApply()} />
     {props.inputPicker ?? <p class="muted">Input: {props.settings.inputLabel}</p>}
     <label>Column name <input ref={labelInput} autofocus value={label()}
       aria-invalid={nameError() ? 'true' : undefined}
@@ -2178,10 +2178,6 @@ export default function CalculatedColumnInspector(props: {
         </Show>
       </Show>
     </section>
-    <div class="prompt-actions">
-      <button type="button" data-action="cancel" onClick={props.cancel}>Cancel</button>
-      <button type="submit" data-action="apply" disabled={!canApply()}>Apply</button>
-    </div>
   </form>;
 }
 

@@ -172,6 +172,7 @@ caption { font-weight: 700; }
 .spreadsheet-grid revogr-scroll-virtual::-webkit-scrollbar-thumb { background: #8297a1; border: 2px solid #f2f6f7; border-radius: 8px; }
 .spreadsheet-grid .spreadsheet-cell-edit { width: 100%; max-width: none; height: 100%; resize: none; padding: 4px 6px; font: inherit; }
 .generator-editor { display: grid; gap: 12px; margin-top: 14px; }
+.generator-draft { display: grid; gap: 10px; min-width: 0; }
 .generator-editor label { display: grid; gap: 3px; font-size: 12px; }
 .generator-editor :is(input:not([type=checkbox]), select) { min-width: 0; width: 100%; font: inherit; padding: 6px; color: inherit; background: white; border: 1px solid #cbd8dd; border-radius: 5px; }
 .generator-editor :is(input, select):focus-visible { outline: 3px solid #46a4c3; }

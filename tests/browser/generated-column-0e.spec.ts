@@ -67,7 +67,8 @@ test('author, reopen, and replay Generate column from both workspace actions', a
   await expect(headers.filter({ hasText: 'Expected' })).toBeVisible();
   const originalHeaders = await headers.allTextContents();
   await form.getByRole('button', { name: 'Apply' }).click();
-  await expect(form.getByRole('alert')).toContainText('nonempty');
+  await expect(form.getByRole('alert')).toHaveText('Enter an output column name.');
+  await expect(form.getByLabel('Output column name')).toBeFocused();
   await expect(headers).toHaveText(originalHeaders);
   await form.getByRole('button', { name: 'Cancel' }).click();
   await expect(graph(page).locator('.lineage-node')).toHaveCount(1);

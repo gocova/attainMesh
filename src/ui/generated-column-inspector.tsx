@@ -4,6 +4,7 @@ import { compatibleColumn, prepareGeneratedColumn, withParameters, type Generate
 import { compatibleVariable, parameterAddress } from '../model/generator.ts';
 import type { Column, ColumnId, ProjectVariable } from '../model/project.ts';
 import { NumberField, Preview } from './generator-editor.tsx';
+import OperatorInspectorHeader from './operator-inspector-header.tsx';
 
 export interface GenerateSettings {
   readonly key: string;
@@ -34,6 +35,9 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
   const [bindings, setBindings] = createSignal<readonly ParameterBinding[]>(() => props.settings.recipe?.bindings ?? []);
   const [modes, setModes] = createSignal<Readonly<Record<string, string>>>({});
   const [message, setMessage] = createSignal('');
+  const [nameError, setNameError] = createSignal('');
+  let nameInput: HTMLInputElement | undefined;
+  let errorElement: HTMLParagraphElement | undefined;
   const columns = () => props.settings.revisions.find(revision => revision.id === input())?.columns ?? [];
   const preview = createMemo(() => {
     try {
@@ -148,6 +152,14 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
 
   return <form class="group-inspector" aria-label="Generate column settings" onSubmit={event => {
     event.preventDefault();
+    const label = name().trim();
+    if (!label) {
+      setMessage('');
+      setNameError('Enter an output column name.');
+      nameInput?.focus({ preventScroll: true });
+      nameInput?.scrollIntoView({ block: 'center' });
+      return;
+    }
     try {
       const saved = bindings();
       for (const [key, mode] of Object.entries(modes())) {
@@ -155,11 +167,15 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
           throw new Error(`Choose a source for ${key}.`);
         }
       }
-      props.settings.save(input(), { kind: 'generate-column', id: props.settings.id, label: name().trim(), distribution: distribution(), bindings: saved });
+      props.settings.save(input(), { kind: 'generate-column', id: props.settings.id, label, distribution: distribution(), bindings: saved });
       setMessage('');
-    } catch (cause) { setMessage((cause as Error).message); }
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'Unable to apply the generated column.');
+      queueMicrotask(() => errorElement?.focus());
+    }
   }}>
-    <h3>Generate column</h3>
+    <OperatorInspectorHeader title="Generate column" operation="table.generate-column" cancel={props.settings.cancel} submit />
+    <Show when={message()}>{error => <p ref={errorElement} class="generator-error" role="alert" tabindex="-1">{error()}</p>}</Show>
     <Show when={props.settings.recipe && props.settings.redraw}>
       <div class="prompt-actions"><button type="button" onClick={() => props.settings.redraw!()}>Generate new draw</button></div>
     </Show>
@@ -167,10 +183,12 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
     <label>Input A <select aria-label="Input A" value={input()} onChange={event => setInput(event.currentTarget.value)}>
       <For each={props.settings.revisions}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
     </select></label>
-    <label>Output column name <input value={name()} onInput={event => setName(event.currentTarget.value)} /></label>
+    <label>Output column name <input ref={nameInput} value={name()}
+      aria-invalid={nameError() ? 'true' : undefined} aria-describedby={nameError() ? 'generate-column-name-error' : undefined}
+      onInput={event => { setName(event.currentTarget.value); setNameError(''); }} /></label>
+    <Show when={nameError()}>{error => <p id="generate-column-name-error" class="generator-error" role="alert">{error()}</p>}</Show>
     {fields([])}
-    <div class="prompt-actions"><button type="button" onClick={() => props.settings.cancel()}>Cancel</button><button type="submit">Apply</button></div>
-    <Show when={message() || savedBindingError()}><p role="alert">{message() || savedBindingError()}</p></Show>
+    <Show when={!message() && savedBindingError()}>{error => <p role="alert">{error()}</p>}</Show>
     <Show when={preview().value} fallback={<section class="generator-preview" aria-label="Distribution preview">
       <h3>Distribution preview</h3><p class="generator-error">{preview().error}</p>
     </section>}>{value => <Preview value={value()} sourceLabel="Generate column draft" identity={{
