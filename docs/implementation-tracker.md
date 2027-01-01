@@ -2,9 +2,20 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_03 · Prompt 03
+
+**Status** — Implemented and independently reviewed in the working tree. Prompt 04 remains pending.
+
+**Source** — [Add Group by minimum and maximum](impl/270101_03-relaxed_arithmetic/03-group-by-extrema.md).
+
+- Added Minimum and Maximum to both Group by editors with shared labels and numeric measure eligibility. Both preserve ratio or money type and currency, skip null inputs, and return null for an all-null group. Evaluation uses the existing single pass over `Map` buckets.
+- Review aligned signed-zero ties with formula extrema and reused the existing numeric accumulator. The browser test now reopens the saved Inspector node and verifies both complete CSV exports. Group by conformance and lineage replay also cover extrema. The production diff contains no test-only code.
+- Typecheck, production build, 10 affected Node tests, five affected Chromium tests, and `git diff --check` passed. [Prompt 03 review and commands](impl/270101_03-relaxed_arithmetic/03-progress.md#independent-review)
+- The 100,000-row Group by control measured 28.25 → 28.42 ms with overlapping peak RSS ranges. The nine-aggregate extrema workload measured 33.15 ms. Simulation Fixture A retained its existing 147.0× reduction in peak charged backing against `aef1523`. The 100× full-path speed and whole-browser memory targets remain open. [Performance comparison](impl/270101_03-relaxed_arithmetic/03-progress.md#comparative-performance)
+
 ## v0.5 · Set 270101_03 · Prompt 02
 
-**Status** — Implemented and independently reviewed in the working tree. Prompts 03–04 remain pending.
+**Status** — Implemented and independently reviewed, then committed in `a9952a7`.
 
 **Source** — [Add explicit currency conversion and group formula choices](impl/270101_03-relaxed_arithmetic/02-convert-and-operator-choices.md).
 

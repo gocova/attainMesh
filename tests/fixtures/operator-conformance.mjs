@@ -785,15 +785,17 @@ const groupByFixture = tableCommandFixture('group-by', {
     { id: 'count', label: 'Count', operation: 'count' },
     { id: 'total', label: 'Total', operation: 'sum', column: 'qty' },
     { id: 'avg', label: 'Average', operation: 'average', column: 'qty' },
+    { id: 'min', label: 'Minimum', operation: 'min', column: 'qty' },
+    { id: 'max', label: 'Maximum', operation: 'max', column: 'qty' },
   ] },
   check(table) {
     assert.equal(table.grain, 'group');
     assert.equal(table.rows.length, 3);
-    assert.deepEqual(table.columns.map(column => column.id), ['group-key', 'note', 'count', 'total', 'avg']);
+    assert.deepEqual(table.columns.map(column => column.id), ['group-key', 'note', 'count', 'total', 'avg', 'min', 'max']);
     const byNote = new Map(table.rows.map(row => [row.cells.note, row.cells]));
-    assert.deepEqual([byNote.get('alpha').count, byNote.get('alpha').total, byNote.get('alpha').avg], [1, 10, 10]);
-    assert.deepEqual([byNote.get('beta').count, byNote.get('beta').total, byNote.get('beta').avg], [1, 20, 20]);
-    assert.deepEqual([byNote.get('').count, byNote.get('').total, byNote.get('').avg], [1, null, null]);
+    assert.deepEqual([byNote.get('alpha').count, byNote.get('alpha').total, byNote.get('alpha').avg, byNote.get('alpha').min, byNote.get('alpha').max], [1, 10, 10, 10, 10]);
+    assert.deepEqual([byNote.get('beta').count, byNote.get('beta').total, byNote.get('beta').avg, byNote.get('beta').min, byNote.get('beta').max], [1, 20, 20, 20, 20]);
+    assert.deepEqual([byNote.get('').count, byNote.get('').total, byNote.get('').avg, byNote.get('').min, byNote.get('').max], [1, null, null, null, null]);
   },
   invalid: { kind: 'plan', code: 'invalid-table-command', build: () => tableCommandCase('group-by', { kind: 'group-by', keys: [], keyColumn: 'group-key', keyLabel: 'Group', aggregates: [{ id: 'count', label: 'Count', operation: 'count' }] }) },
   boundary: {

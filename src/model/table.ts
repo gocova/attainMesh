@@ -460,6 +460,21 @@ export type JoinRule = { readonly left: ColumnId; readonly right: ColumnId };
 export type JoinCommand = { kind: 'join'; rules: readonly JoinRule[]; columns: readonly ColumnId[] };
 export type ConcatCommand = { kind: 'concat'; mode: 'append' | 'columns'; mappings: readonly { readonly left: ColumnId; readonly right: ColumnId }[]; includeUnmatched: boolean; columns: readonly { readonly source: ColumnId; readonly output: ColumnId; readonly label: string }[] };
 
+export type GroupByAggregateOperation = 'count' | 'sum' | 'average' | 'min' | 'max';
+export type GroupByAggregate = {
+  readonly id: ColumnId;
+  readonly label: string;
+  readonly operation: GroupByAggregateOperation;
+  readonly column?: ColumnId;
+};
+export type GroupByCommand = {
+  readonly kind: 'group-by';
+  readonly keys: readonly ColumnId[];
+  readonly keyColumn: ColumnId;
+  readonly keyLabel: string;
+  readonly aggregates: readonly GroupByAggregate[];
+};
+
 export type TableCommand =
   | ResizeCommand | JoinCommand | ConcatCommand
   | { kind: 'edit-cells'; edits: readonly CellEdit[] }
@@ -470,7 +485,7 @@ export type TableCommand =
   | { kind: 'select'; columns: readonly ColumnId[] }
   | { kind: 'filter'; column: ColumnId; operator: 'eq' | 'ne' | 'lt' | 'lte' | 'gt' | 'gte' | 'is-null' | 'not-null'; value?: string | number | boolean }
   | { kind: 'sort-rows'; keys: readonly { readonly column: ColumnId; readonly direction: 'ascending' | 'descending' }[] }
-  | { kind: 'group-by'; keys: readonly ColumnId[]; keyColumn: ColumnId; keyLabel: string; aggregates: readonly { readonly id: ColumnId; readonly label: string; readonly operation: 'count' | 'sum' | 'average'; readonly column?: ColumnId }[] }
+  | GroupByCommand
   | { kind: 'add-column'; id: ColumnId; label: string; type: ValueType; currency?: string; initializeNulls?: boolean }
   | GenerateColumn
   | CalculateColumnCommand
@@ -864,13 +879,13 @@ export function describeTableCommand<T extends TableStructure>(input: T, command
     if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('Output column IDs must be distinct.');
     const output: Column[] = [{ id: command.keyColumn, label: command.keyLabel, type: 'text', internal: true }, ...groups.map(col => materializeColumn(preserveColumnVisibility(input, col!)))];
     for (const aggregate of command.aggregates) {
-      if (!['count', 'sum', 'average'].includes(aggregate.operation)) throw new Error('Choose a valid aggregation.');
+      if (!['count', 'sum', 'average', 'min', 'max'].includes(aggregate.operation)) throw new Error('Choose a valid aggregation.');
       if (aggregate.operation === 'count') {
         if (aggregate.column !== undefined) throw new Error('Row count does not take an input column.');
         output.push({ id: aggregate.id, label: aggregate.label, type: 'ratio' });
       } else {
         const source = columns.find(col => col.id === aggregate.column);
-        if (!source || (source.type !== 'money' && source.type !== 'ratio')) throw new Error('Sum and average require a numeric column.');
+        if (!source || (source.type !== 'money' && source.type !== 'ratio')) throw new Error('Sum, average, minimum and maximum require a numeric column.');
         output.push(source.type === 'money' ? { id: aggregate.id, label: aggregate.label, type: 'money', currency: source.currency } : { id: aggregate.id, label: aggregate.label, type: 'ratio' });
       }
     }
@@ -1283,6 +1298,14 @@ export function applyTableCommand(table: InputTable, command: TableCommand, cont
           if (value == null) return;
           if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Aggregation inputs must be finite numbers.');
           const measure = group.measures[index];
+          if (aggregate.operation === 'min' || aggregate.operation === 'max') {
+            // Extrema use the accumulator directly and leave its scale at 1.
+            if (measure.count === 0) measure.total = value;
+            else if (aggregate.operation === 'min') measure.total = Math.min(measure.total, value);
+            else measure.total = Math.max(measure.total, value);
+            measure.count++;
+            return;
+          }
           const total = measure.total + value / measure.scale;
           if (Number.isFinite(total)) measure.total = total;
           else {

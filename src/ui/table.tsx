@@ -5,6 +5,7 @@ import {
   compareCells, exportCsv, groupKeyLabel, isCalculatedColumn, orderWithInternalColumns, visibleCell, visibleColumns, type CellEdit, type TableCommand,
 } from '../model/table.ts';
 import { OperatorIcon } from './operator-icons.tsx';
+import { groupByMeasureColumns, groupByOperationOptions } from './group-by-options.ts';
 import { isSourceEditLineage, type TableRevision } from '../model/table-history.ts';
 
 import type { CellBatch } from '../application/cell-batch.ts';
@@ -167,7 +168,7 @@ function EditableTable(props: {
     const input = groupingInput();
     return input ? visibleColumns(input, props.group?.keys) : [];
   };
-  const groupingMeasures = createMemo(() => groupingInput()?.columns.filter(col => col.type === 'money' || col.type === 'ratio') ?? []);
+  const groupingMeasures = createMemo(() => groupByMeasureColumns(groupingInput()));
   function closeGrouping() {
     setGroupDraft(undefined);
     groupOpener?.focus();
@@ -263,7 +264,7 @@ function EditableTable(props: {
         }
         return <div class="group-aggregate">
           <label>Aggregation name <input aria-label={`Aggregation name ${index() + 1}`} value={aggregate().label} onInput={event => update({ label: event.currentTarget.value })} /></label>
-          <label>Function <select aria-label={`Aggregation function ${index() + 1}`} value={aggregate().operation} onChange={event => changeOperation(event.currentTarget.value as Aggregation['operation'])}><option value="count">Row count</option><option value="sum">Sum</option><option value="average">Average</option></select></label>
+          <label>Function <select aria-label={`Aggregation function ${index() + 1}`} value={aggregate().operation} onChange={event => changeOperation(event.currentTarget.value as Aggregation['operation'])}><For each={groupByOperationOptions}>{option => <option value={option.value}>{option.label}</option>}</For></select></label>
           <Show when={aggregate().operation !== 'count'}><label>Input <select aria-label={`Aggregation input ${index() + 1}`} value={aggregate().column ?? ''} onChange={event => update({ column: event.currentTarget.value as ColumnId })}><option value="">Select a column</option><For each={groupingMeasures()}>{column => <option value={column.id}>{column.label}</option>}</For></select></label></Show>
           <button aria-label={`Remove aggregation ${index() + 1}`} onClick={() => setGroupDraft({ ...draft(), aggregates: draft().aggregates.filter(item => item.id !== aggregateId) })}>Remove</button>
         </div>;

@@ -1,11 +1,12 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { ColumnId, InputTable } from '../model/project.ts';
-import { applyTableCommand, groupKeyLabel, visibleCell, visibleColumns, type TableCommand } from '../model/table.ts';
+import { applyTableCommand, groupKeyLabel, visibleCell, visibleColumns, type GroupByAggregate, type GroupByCommand } from '../model/table.ts';
 import type { JSX } from '@solidjs/web';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import { groupByMeasureColumns, groupByOperationOptions } from './group-by-options.ts';
 
-type Group = Extract<TableCommand, { kind: 'group-by' }>;
-type Aggregate = Group['aggregates'][number];
+type Group = GroupByCommand;
+type Aggregate = GroupByAggregate;
 export default function GroupInspector(props: {
   input: InputTable;
   command?: Group;
@@ -21,7 +22,7 @@ export default function GroupInspector(props: {
   ]);
   const [message, setMessage] = createSignal('');
   const groupingColumns = () => visibleColumns(props.input, configuredCommand()?.keys);
-  const numeric = () => props.input.columns.filter(column => column.type === 'ratio' || column.type === 'money');
+  const numeric = () => groupByMeasureColumns(props.input);
   const preview = createMemo(() => {
     const keyLabel = groupKeyLabel(props.input, keys(), aggregates(), configuredCommand()?.keyLabel);
     const command: Group = { kind: 'group-by', keys: keys(), keyColumn: keyColumn(), keyLabel, aggregates: aggregates() };
@@ -60,7 +61,7 @@ export default function GroupInspector(props: {
         onChange={event => {
           const operation = event.currentTarget.value as Aggregate['operation'];
           update(id, { operation, column: operation === 'count' ? undefined : aggregate().column ?? numeric()[0]?.id });
-        }}><option value="count">Row count</option><option value="sum">Sum</option><option value="average">Average</option></select></label>
+        }}><For each={groupByOperationOptions}>{option => <option value={option.value}>{option.label}</option>}</For></select></label>
       <Show when={aggregate().operation !== 'count'}><label>Input <select aria-label={`Aggregation input ${index() + 1}`} value={aggregate().column ?? ''}
         onChange={event => update(id, { column: event.currentTarget.value as ColumnId })}>
         <option value="">Select a column</option><For each={numeric()}>{column => <option value={column.id}>{column.label}</option>}</For>

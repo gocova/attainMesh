@@ -90,6 +90,98 @@ test('group configuration validates, edits branch, and grouped lineage rejects w
   assert.equal(getTableRevision(revised, table.id).table.columns.some(column => column.id === 'zone'), false);
 });
 
+test('minimum and maximum preserve numeric types, skip nulls, and handle all-null groups', () => {
+  const table = {
+    id: 'table', label: 'Team measures', keyColumn: 'id',
+    columns: [
+      { id: 'id', label: 'ID', type: 'text' },
+      { id: 'team', label: 'Team', type: 'text' },
+      { id: 'ratioMeasure', label: 'Ratio measure', type: 'ratio' },
+      { id: 'moneyMeasure', label: 'Money measure', type: 'money', currency: 'EUR' },
+    ],
+    rows: [
+      { key: 'r1', cells: { id: '001', team: 'A', ratioMeasure: 2, moneyMeasure: 100 } },
+      { key: 'r2', cells: { id: '002', team: 'A', ratioMeasure: 4, moneyMeasure: null } },
+      { key: 'r3', cells: { id: '003', team: 'A', ratioMeasure: null, moneyMeasure: 80 } },
+      { key: 'r4', cells: { id: '004', team: 'B', ratioMeasure: 10, moneyMeasure: -5 } },
+      { key: 'r5', cells: { id: '005', team: 'B', ratioMeasure: 10, moneyMeasure: -20 } },
+      { key: 'r6', cells: { id: '006', team: 'C', ratioMeasure: null, moneyMeasure: null } },
+      { key: 'r7', cells: { id: '007', team: 'D', ratioMeasure: 0, moneyMeasure: -0 } },
+      { key: 'r8', cells: { id: '008', team: 'D', ratioMeasure: -0, moneyMeasure: 0 } },
+    ],
+  };
+  const aggregates = [
+    { id: 'count', label: 'Rows', operation: 'count' },
+    { id: 'ratioSum', label: 'Ratio sum', operation: 'sum', column: 'ratioMeasure' },
+    { id: 'ratioAvg', label: 'Ratio average', operation: 'average', column: 'ratioMeasure' },
+    { id: 'ratioMin', label: 'Ratio minimum', operation: 'min', column: 'ratioMeasure' },
+    { id: 'ratioMax', label: 'Ratio maximum', operation: 'max', column: 'ratioMeasure' },
+    { id: 'moneySum', label: 'Money sum', operation: 'sum', column: 'moneyMeasure' },
+    { id: 'moneyAvg', label: 'Money average', operation: 'average', column: 'moneyMeasure' },
+    { id: 'moneyMin', label: 'Money minimum', operation: 'min', column: 'moneyMeasure' },
+    { id: 'moneyMax', label: 'Money maximum', operation: 'max', column: 'moneyMeasure' },
+  ];
+  const command = { kind: 'group-by', keys: ['team'], keyColumn: 'group-key', keyLabel: 'Group key', aggregates };
+  const grouped = applyTableCommand(table, command);
+  assert.equal(grouped.grain, 'group');
+  assert.deepEqual(grouped.rows.map(row => [
+    row.cells.team, row.cells.count,
+    row.cells.ratioSum, row.cells.ratioAvg, row.cells.ratioMin, row.cells.ratioMax,
+    row.cells.moneySum, row.cells.moneyAvg, row.cells.moneyMin, row.cells.moneyMax,
+  ]), [
+    ['A', 3, 6, 3, 2, 4, 180, 90, 80, 100],
+    ['B', 2, 20, 10, 10, 10, -25, -12.5, -20, -5],
+    ['C', 1, null, null, null, null, null, null, null, null],
+    ['D', 2, 0, 0, -0, 0, 0, 0, -0, 0],
+  ]);
+  const byId = new Map(grouped.columns.map(column => [column.id, column]));
+  assert.deepEqual(grouped.columns.map(column => column.id), [
+    'group-key', 'team', 'count', 'ratioSum', 'ratioAvg', 'ratioMin', 'ratioMax',
+    'moneySum', 'moneyAvg', 'moneyMin', 'moneyMax',
+  ]);
+  for (const id of ['ratioSum', 'ratioAvg', 'ratioMin', 'ratioMax']) assert.equal(byId.get(id).type, 'ratio', id);
+  for (const id of ['moneySum', 'moneyAvg', 'moneyMin', 'moneyMax']) {
+    assert.equal(byId.get(id).type, 'money', id);
+    assert.equal(byId.get(id).currency, 'EUR', id);
+  }
+
+  const seeded = seedTableGraph({
+    revision: 0, diagnostics: [],
+    project: { id: 'group-extrema-project', label: 'Group extrema', tables: [table], programs: [], scenarios: [], policies: [] },
+  }, id);
+  const root = getTableRevision(seeded, table.id);
+  const draft = commitTableCommand(seeded, table.id, root.id, command, id);
+  const view = getTableRevision(draft, table.id);
+  assert.deepEqual(view.table.rows, grouped.rows);
+  const lineage = compileTableLineage(draft.project.tableGraph, table.id, view.id);
+  const replay = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
+  assert.deepEqual(replay.diagnostics, []);
+  assert.deepEqual(replay.outputs.get(lineage.outputNode).table, view.table);
+  const csv = exportCsv(view.table);
+  assert.match(csv, /"Team","Rows","Ratio sum","Ratio average","Ratio minimum","Ratio maximum","Money sum","Money average","Money minimum","Money maximum"/);
+  assert.match(csv, /"A",3,6,3,2,4,180,90,80,100\r\n/);
+  assert.match(csv, /"C",1,,,,,,,,\r\n/);
+
+  const empty = applyTableCommand({ ...table, rows: [] }, command);
+  assert.deepEqual(empty.rows, []);
+  assert.deepEqual(empty.columns, grouped.columns);
+
+  assert.throws(() => applyTableCommand(table, {
+    ...command, aggregates: [{ id: 'bad', label: 'Bad', operation: 'min', column: 'team' }],
+  }), /numeric/);
+  assert.throws(() => applyTableCommand(table, {
+    ...command, aggregates: [{ id: 'bad', label: 'Bad', operation: 'max', column: 'missing' }],
+  }), /numeric/);
+  assert.throws(() => applyTableCommand(table, {
+    ...command, aggregates: [{ id: 'bad', label: 'Bad', operation: 'median', column: 'ratioMeasure' }],
+  }), /valid aggregation/);
+  const worldTable = {
+    ...table,
+    columns: table.columns.map(column => column.id === 'ratioMeasure' ? { ...column, worldVarying: true } : column),
+  };
+  assert.throws(() => applyTableCommand(worldTable, command), /world-varying/);
+});
+
 test('numeric and boolean grouping keys retain their types and saved parameters are immutable', () => {
   const { table, seeded } = fixture();
   const expanded = { ...table, columns: [...table.columns, { id: 'flag', label: 'Flag', type: 'boolean' }], rows: table.rows.map((row, index) => ({ ...row, cells: { ...row.cells, flag: index < 3 } })) };
