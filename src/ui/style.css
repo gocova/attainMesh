@@ -46,7 +46,7 @@ button[data-action]:disabled { opacity: .55; cursor: default; }
 .batch-actions, .prompt-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .side-panel { width: 235px; padding: 18px; background: #fff; overflow: auto; resize: horizontal; }
 .tree { grid-area: tree; border-right: 1px solid var(--line); }
-.inspector { grid-area: inspector; border-left: 1px solid var(--line); width: var(--inspector-width, 360px); resize: none; min-width: 0; }
+.inspector { grid-area: inspector; border-left: 1px solid var(--line); width: var(--inspector-width); resize: none; min-width: 0; }
 .panel-title button { padding: 4px 9px; }
 .tree-heading { margin: 20px 0 6px; }
 .tree-item { width: 100%; text-align: left; border: 0; background: #f2f8f7; }
