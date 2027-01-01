@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
-import { chooseOperation, openTextMode, setFormulaText, setStructuredFormula } from './formula-helpers';
+import { useFormula, chooseOperation, openTextMode, setFormulaText, setStructuredFormula } from './formula-helpers';
 
 const csv = [
   'ID,quota,score,approved,override,bonus,under_perf,core,over_perf',
@@ -74,7 +74,7 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
 
   // Wrap the left operand from its focused editor, complete the input, and edit the composite text.
   await token(tree, '[score]', 'Left operand').click();
-  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'divide');
   await expect(formula).toHaveText('([score] / …) * [quota]');
   const divideSlot = form.locator('.formula-slot-editor');
@@ -221,6 +221,15 @@ test('creates a range switch with fixed and global cutoffs, validates order, and
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await expect(preview(form).getByRole('listitem')).toHaveCount(0);
   await form.getByLabel('Cutoff 1 value', { exact: true }).fill('20%');
+  const cutoffSource = row1.getByLabel('Cutoff 1 source');
+  await cutoffSource.selectOption('global');
+  const cutoffGlobal = row1.getByLabel('Cutoff 1 global');
+  await expect(cutoffGlobal).toBeFocused();
+  await expect(cutoffGlobal.locator('option').first()).toBeDisabled();
+  await expect(canvas(page).getByLabel('Compact formula')).toContainText('RANGE([score], 0.2,');
+  await cutoffGlobal.press('Escape');
+  await expect(cutoffSource).toBeFocused();
+  await expect(cutoffSource).toHaveValue('fixed');
   await expect(preview(form)).toContainText('ratio');
   await expect(preview(form).getByRole('listitem')).toHaveText(['2', '6', '7', '20', '11']);
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -234,8 +243,18 @@ test('creates a range switch with fixed and global cutoffs, validates order, and
   const editTree = guide(editForm);
   const editRow2 = editForm.getByRole('group', { name: 'Range row 2' });
   await token(editTree, '{core_limit}', 'Cutoff 2').click();
-  await editRow2.getByLabel('Cutoff 2 source').selectOption('fixed');
-  await editRow2.getByLabel('Cutoff 2 value').fill('0.1');
+  const editSource = editRow2.getByLabel('Cutoff 2 source');
+  const fixedValue = editRow2.getByLabel('Cutoff 2 value');
+  await editSource.selectOption('fixed');
+  await expect(fixedValue).toBeFocused();
+  await expect(fixedValue).toHaveValue('');
+  await expect(canvas(page).getByLabel('Compact formula')).toContainText('{core_limit}');
+  await fixedValue.press('Escape');
+  await expect(editSource).toBeFocused();
+  await expect(editSource).toHaveValue('global');
+  await expect(canvas(page).getByLabel('Compact formula')).toContainText('{core_limit}');
+  await editSource.selectOption('fixed');
+  await fixedValue.fill('0.1');
   await expect(editRow2.getByText('Range cutoffs must be strictly increasing.', { exact: true })).toBeVisible();
   await expect(editForm.getByRole('alert', { name: 'Calculation error' })).toContainText('strictly increasing');
   await expect(editForm.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
@@ -297,7 +316,7 @@ test('authors fixed, global and column rate conversions in Structured and Text a
   form = await openCalculated(page, 'Global rate');
   await setStructuredFormula(page, '[quota]');
   await token(canvas(page), '[quota]', 'Formula').click();
-  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'convert');
   await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], …, "EUR")');
   const rateSlot = form.locator('.formula-slot-editor');

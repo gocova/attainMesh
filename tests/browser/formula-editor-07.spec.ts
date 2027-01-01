@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
-import { chooseOperation } from './formula-helpers';
+import { useFormula, chooseOperation } from './formula-helpers';
 import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -190,7 +190,7 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
 
   // Wrap a leaf from its focused editor, complete the unfinished input, then edit a composite part as text.
   await tokenButton(page, '5', 'Right operand').click();
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'add');
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) * (5 + …)');
   await form(page).getByRole('button', { name: 'Fixed value', exact: true }).click();
@@ -337,7 +337,7 @@ test('edits a standalone token and replaces its source without retyping the form
     .getByRole('menuitemradio', { name: 'Column', exact: true }).click();
   await form(page).getByLabel('Formula column', { exact: true }).selectOption({ label: 'Units' });
   await expect(rootTag(page)).toHaveText('4');
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'add');
   await expect(compact(page)).toHaveText('[Units] + …');
   await form(page).getByRole('button', { name: 'Fixed value', exact: true }).click();

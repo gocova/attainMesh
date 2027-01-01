@@ -420,11 +420,9 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .formula-source-menu { display: grid; gap: 3px; padding: 5px; margin: 0 0 2px 6px; background: white; border: 1px solid #b7d6da; border-radius: 6px; box-shadow: 0 4px 12px #1a4a5322; }
 .formula-source-menu button { padding: 5px 8px; font-size: 12px; text-align: left; min-height: 30px; }
 .formula-source-menu button[aria-checked="true"] { border-color: var(--teal); background: #e7f5f5; font-weight: 700; }
-.formula-selected-actions, .formula-value-sources, .formula-text-actions, .formula-unwrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.formula-selected-actions button, .formula-value-sources button, .formula-text-actions button, .formula-unwrap button { padding: 4px 8px; font-size: 12px; min-height: 30px; }
-.formula-apply-operation, .formula-build-calculation { background: #e7f5f5; border-color: #8cc7c1; color: #124f52; font-weight: 650; }
-.formula-replace-calculation { background: #fff7e6; border-color: #dcc181; color: #6b4500; }
-.formula-value-sources button:disabled { opacity: .55; cursor: not-allowed; }
+.formula-text-actions, .formula-unwrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.formula-text-actions button, .formula-unwrap button { padding: 4px 8px; font-size: 12px; min-height: 30px; }
+.formula-use-formula { background: #e7f5f5; border-color: #8cc7c1; color: #124f52; font-weight: 650; }
 .formula-source-option.formula-source-column { background: #e1f4f1; }
 .formula-source-option.formula-source-fixed { background: #fde9e9; }
 .formula-source-option.formula-source-global { background: #fff1cf; }
@@ -445,3 +443,10 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 
 .formula-edit-text-button, .formula-visible-undo { padding: 2px 7px; font-size: 12px; }
 .formula-editor-mode button:disabled { opacity: .5; cursor: not-allowed; }
+
+.formula-source-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.formula-source-choice > .formula-source-option { flex: 1; }
+.formula-source-choice > p { flex-basis: 100%; }
+.formula-source-menu .formula-source-info { min-width: 32px; text-align: center; }
+.formula-row[data-selected="true"] > .formula-row-line { background: #edf7f7; border-radius: 4px; }
+.formula-row-line > .formula-value-wrap { flex: none; margin-inline-start: auto; }

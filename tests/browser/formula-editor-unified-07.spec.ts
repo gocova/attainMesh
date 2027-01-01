@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
-import { compactFormula, editorModeButton, formulaCanvas, lineTag, setStructuredFormula, tokenButton } from './formula-helpers';
+import { useFormula, compactFormula, editorModeButton, formulaCanvas, lineTag, setStructuredFormula, tokenButton } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const form = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
@@ -59,7 +59,7 @@ test('starts empty, offers value sources, edits each source and fixed type, and 
   await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('Awaiting input');
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
   await expect(canvas.locator('.formula-slot-editor')).toBeVisible();
-  await expect(canvas.getByRole('button', { name: 'Build a calculation', exact: true })).toBeVisible();
+  await expect(canvas.getByRole('button', { name: 'Use formula…', exact: true })).toBeVisible();
   await expect(canvas.getByRole('button', { name: 'Edit formula text', exact: true })).toBeVisible();
   await expect(canvas.getByRole('button', { name: 'Column', exact: true })).toBeVisible();
   await expect(canvas.getByRole('button', { name: 'Fixed value', exact: true })).toBeVisible();
@@ -112,8 +112,15 @@ test('starts empty, offers value sources, edits each source and fixed type, and 
   await expect(menu).toHaveCount(0);
   await expect(fixedTag).toBeFocused();
 
-  // Switch to a global source and back to a column.
+  // Reopen the source picker from the operation chooser without leaving two editors open.
+  await useFormula(page);
+  const search = form(page).getByRole('searchbox', { name: 'Search operations' });
+  await expect(search).toBeFocused();
   await fixedTag.click();
+  await expect(search).toHaveCount(0);
+  await expect(menu.getByRole('menuitemradio', { name: 'Column', exact: true })).toBeFocused();
+
+  // Switch to a global source and back to a column.
   await menu.getByRole('menuitemradio', { name: 'Global', exact: true }).click();
   await expect(compactFormula(page)).toHaveText('"hello"');
   await canvas.getByLabel('Formula global', { exact: true }).selectOption({ label: 'share' });
@@ -143,7 +150,7 @@ test('starts empty, offers value sources, edits each source and fixed type, and 
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 });
 
-test('builds from an empty slot with Apply operation, keeps unfinished inputs focused, and supports explicit unwrap and undo', async ({ page }) => {
+test('builds from an empty slot with Use formula…, keeps unfinished inputs focused, and supports explicit unwrap and undo', async ({ page }) => {
   await importTable(page);
   await openCalculated(page, 'Flow');
   const canvas = formulaCanvas(page);
@@ -158,7 +165,7 @@ test('builds from an empty slot with Apply operation, keeps unfinished inputs fo
   await expect(canvas.locator('.formula-slot-button')).toBeFocused();
 
   // Build a calculation from the empty root.
-  await canvas.getByRole('button', { name: 'Build a calculation', exact: true }).click();
+  await canvas.getByRole('button', { name: 'Use formula…', exact: true }).click();
   const search = form(page).getByLabel('Search operations', { exact: true });
   await expect(search).toBeVisible();
   await search.fill('Add');
@@ -167,7 +174,7 @@ test('builds from an empty slot with Apply operation, keeps unfinished inputs fo
   await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('Awaiting input');
   const leftSlot = guide.getByRole('group', { name: 'Left operand slot', exact: true });
   await expect(leftSlot.locator('.formula-slot-button')).toBeFocused();
-  await expect(leftSlot.locator('.formula-slot-editor')).toBeVisible();
+  await expect(leftSlot.getByRole('group', { name: 'Value source for Left operand' })).toBeVisible();
   // Fill left and right inputs sequentially through the slot source editors.
   await leftSlot.getByRole('button', { name: 'Column', exact: true }).click();
   await leftSlot.getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Revenue' });
@@ -181,7 +188,7 @@ test('builds from an empty slot with Apply operation, keeps unfinished inputs fo
 
   // Wrap a leaf with unary ABS: selection moves to the new parent and preview updates.
   await tokenButton(page, '[Revenue]', 'Left operand').click();
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   const chooserSearch = form(page).getByLabel('Search operations', { exact: true });
   await chooserSearch.fill('Absolute');
   const absOption = form(page).getByRole('button', { name: /^ABS Absolute value/ });
@@ -201,7 +208,7 @@ test('builds from an empty slot with Apply operation, keeps unfinished inputs fo
 
   // Wrap the whole root with a binary operation; its unfinished input is focused and selected.
   await canvas.locator('.formula-canvas-display .formula-value-tag').click();
-  await form(page).locator('.formula-root-actions').getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await expect(form(page).getByLabel('Search operations', { exact: true })).toBeFocused();
   await form(page).getByLabel('Search operations', { exact: true }).fill('Multiply');
   const multiplyOption = form(page).getByRole('button', { name: /^\* Multiply/ });
@@ -229,24 +236,87 @@ test('builds from an empty slot with Apply operation, keeps unfinished inputs fo
   await tokenButton(page, '*', 'Operation').click();
   await form(page).getByRole('button', { name: /^Keep left operand/ }).click();
   await expect(compactFormula(page)).toHaveText('(ABS([Revenue])) + [Cost]');
-  await canvas.getByRole('button', { name: 'Open Left operand expression', exact: true }).click();
+  const folded = canvas.getByRole('button', { name: 'Open Left operand expression', exact: true });
+  await expect(folded).toHaveCount(0);
   await tokenButton(page, 'ABS', 'Operation').click();
   await form(page).getByRole('button', { name: 'Remove operation', exact: true }).click();
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('(ABS([Revenue])) + [Cost]');
 
-  // Replacing a populated leaf starts a fresh calculation and has its own undo step.
+  // Extending a populated leaf retains it and has one undo step.
   await tokenButton(page, '[Cost]', 'Right operand').click();
-  await form(page).getByRole('button', { name: 'Replace with a calculation', exact: true }).click();
-  await expect(form(page).getByRole('status').filter({ hasText: 'Undo restores the current value' })).toBeVisible();
+  await useFormula(page);
   await form(page).getByLabel('Search operations', { exact: true }).fill('Add');
   await form(page).getByRole('button', { name: /^\+ Add/ }).click();
-  await expect(compactFormula(page)).toHaveText('(ABS([Revenue])) + (… + …)');
-  await expect(form(page).getByRole('button', { name: /Left operand.*unfinished input/ })).toBeFocused();
+  await expect(compactFormula(page)).toHaveText('(ABS([Revenue])) + ([Cost] + …)');
+  await expect(form(page).getByRole('button', { name: /Right operand.*unfinished input/ })).toBeFocused();
   await canvas.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(compactFormula(page)).toHaveText('(ABS([Revenue])) + [Cost]');
 });
+
+for (const direction of ['inside out', 'outside in'] as const) {
+  test(`builds and saves the same ordered division from ${direction}`, async ({ page }) => {
+    await importTable(page);
+    const inspector = await openCalculated(page, 'Margin per unit');
+    const guide = inspector.getByRole('group', { name: 'Formula guide', exact: true });
+    const canvas = formulaCanvas(page);
+    const currentSlot = () => guide.locator('.formula-slot-button[aria-pressed="true"]').locator('../..');
+    async function column(label: string) {
+      const slot = currentSlot();
+      await slot.getByRole('button', { name: 'Column', exact: true }).click();
+      await slot.getByRole('combobox', { name: / column$/ }).selectOption({ label });
+    }
+    async function operation(label: string) {
+      await useFormula(page);
+      const search = inspector.getByRole('searchbox', { name: 'Search operations' });
+      await expect(search).toBeFocused();
+      await search.fill(label);
+      await search.press('Enter');
+      await expect(guide.locator('.formula-slot-button[aria-pressed="true"]')).toBeFocused();
+      await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('Awaiting input');
+    }
+    const info = currentSlot().getByRole('button', { name: 'Why is Global unavailable?' });
+    await info.focus();
+    await info.press('Enter');
+    await expect(currentSlot().getByRole('status').filter({ hasText: 'No compatible globals' })).toBeVisible();
+    await info.click();
+    if (direction === 'inside out') {
+      await column('Revenue');
+      await operation('Subtract');
+      await column('Cost');
+      await canvas.locator('.formula-canvas-display .formula-value-tag').click();
+      await operation('Divide');
+    } else {
+      await operation('Divide');
+      await operation('Subtract');
+      await column('Revenue');
+      await guide.locator('[data-formula-path="left/right"] > .formula-row-line .formula-slot-button').click();
+      await column('Cost');
+      await guide.locator('[data-formula-path="right"] > .formula-row-line .formula-slot-button').click();
+    }
+    await column('Units');
+    await expect(compactFormula(page)).toHaveText('([Revenue] - [Cost]) / [Units]');
+    await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('20');
+    await expect(inspector.getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['20', '20', 'null']);
+    if (direction === 'inside out') {
+      await tokenButton(page, '/', 'Operation').click();
+      const absolute = inspector.getByRole('button', { name: /^ABS Absolute value/ });
+      await expect(absolute).toBeDisabled();
+      await inspector.getByLabel('Input to keep for a one-input operation').selectOption('second');
+      await expect(absolute).toContainText('After: ABS([Units])');
+      await absolute.click();
+      await expect(compactFormula(page)).toHaveText('ABS([Units])');
+      await page.keyboard.press(`${modifier}+z`);
+      await expect(compactFormula(page)).toHaveText('([Revenue] - [Cost]) / [Units]');
+    }
+    await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(grid(page).getByRole('columnheader', { name: /Margin per unit/ })).toBeVisible();
+    await expect(cell(grid(page), 7, 0)).toHaveText('20');
+    await expect(cell(grid(page), 7, 1)).toHaveText('20');
+    await expect(cell(grid(page), 7, 2)).toHaveText('');
+  });
+}
 
 test('keeps Text mode as a local transaction with Apply text, Cancel text, local undo, span handoff and final Apply', async ({ page }) => {
   test.setTimeout(120000);
@@ -402,9 +472,9 @@ test('canvas selection is path-aware, separates hover from selection, traverses 
 
 });
 
-test('touch taps select the tapped scope directly without relying on hover', async ({ browser }) => {
+test('touch taps select the tapped scope directly without relying on hover', async ({ browser, baseURL }) => {
   const context = await browser.newContext({
-    baseURL: 'http://127.0.0.1:4180', hasTouch: true, viewport: { width: 2200, height: 1100 },
+    baseURL, hasTouch: true, viewport: { width: 2200, height: 1100 },
   });
   const page = await context.newPage();
   await importTable(page);
@@ -420,6 +490,9 @@ test('touch taps select the tapped scope directly without relying on hover', asy
   await page.touchscreen.tap(revenueBox.x + revenueBox.width / 2, revenueBox.y + revenueBox.height / 2);
   await expect(tokenButton(page, '[Revenue]', 'Left operand')).toHaveAttribute('aria-pressed', 'true');
   await expect(tokenButton(page, '[Cost]', 'Right operand')).not.toHaveAttribute('aria-pressed', 'true');
+  await canvas.getByRole('button', { name: 'Source of Left operand: Column' }).tap();
+  await canvas.getByRole('menuitem', { name: 'Why is Global unavailable?' }).tap();
+  await expect(canvas.getByRole('status').filter({ hasText: 'No compatible globals' })).toBeVisible();
   await context.close();
 });
 
@@ -430,7 +503,7 @@ test('preserves incomplete structured drafts across mode switches and blocks sav
   const guide = form(page).getByRole('group', { name: 'Formula guide', exact: true });
   await canvas.getByRole('button', { name: 'Column', exact: true }).click();
   await canvas.getByLabel('Formula column', { exact: true }).selectOption({ label: 'Revenue' });
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await form(page).getByLabel('Search operations', { exact: true }).fill('Add');
   await form(page).getByRole('button', { name: /^\+ Add/ }).click();
   await expect(compactFormula(page)).toHaveText('[Revenue] + …');

@@ -12,6 +12,15 @@ export const lineTag = (page: Page, text: string, role: string) =>
 export const visibleEditors = (page: Page) => formulaCanvas(page).locator('.formula-inline-editor:not([hidden])');
 export const rootTag = (page: Page) => formulaCanvas(page).locator('.formula-canvas-display .formula-value-tag:visible');
 
+export async function useFormula(page: Page) {
+  const canvas = formulaCanvas(page);
+  const trigger = canvas.getByText('Use formula…', { exact: true });
+  if (!(await trigger.isVisible())) {
+    await canvas.locator('.formula-row[data-selected="true"] > .formula-row-line .formula-source-tag').click();
+  }
+  await trigger.click();
+}
+
 const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 async function closeFormulaMenu(page: Page) {
@@ -25,14 +34,14 @@ async function completeEmptyRootForText(page: Page) {
   const column = slotEditor.getByRole('button', { name: 'Column', exact: true });
   if (await column.isEnabled()) {
     await column.click();
-    const select = slotEditor.getByLabel('Formula column', { exact: true });
+    const select = formulaCanvas(page).getByLabel('Formula column', { exact: true });
     const value = await select.locator('option:not([disabled])').first().getAttribute('value');
     if (value) await select.selectOption(value);
     return;
   }
   const fixed = slotEditor.getByRole('button', { name: 'Fixed value', exact: true });
   await fixed.click();
-  await slotEditor.getByLabel('Formula value', { exact: true }).fill('1');
+  await formulaCanvas(page).getByLabel('Formula value', { exact: true }).fill('1');
 }
 
 export async function openTextMode(page: Page) {

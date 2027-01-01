@@ -4,7 +4,15 @@ This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl
 
 ## v0.5 · Set 270101_0b · Formula authoring and Inspector consistency
 
-**Status** — Specifications and prompts prepared. Implementation and affected-test results are pending. [Prompt set](impl/270101_0b/README.md)
+**Status** — Prompt 01 is executed and independently reviewed in the working tree. Prompts 02–04 are pending.
+
+**Source** — [Prompt 01, reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md).
+
+- Shared input and operation pickers support inside-out and outside-in authoring. Both paths saved `([Revenue] - [Cost]) / [Units]` and produced `20`, `20`, and null. Operation previews show which inputs survive. Right-edge results keep their type and warnings, and routine guidance no longer repeats the result.
+- Review fixed source-picker focus, preservation of a cutoff during a source change, and compatibility guidance for unfinished currency conversions. The production diff contains no test-only code. Tests cover persisted values, cancellation, keyboard and emulated touch, narrow layout and captured replay.
+- Typecheck, build, 23 focused unit tests and all 50 Chromium cases passed across the suite run and touch rerun. Against `aef1523`, P-primary matched every serialized page reply, with 26.1× faster warm requests and 100× smaller page draw backing. These are existing preview-path gains. Picker speed, total browser memory and the 100× elapsed gate remain unverified by this prompt.
+
+**Evidence** — [Stage ledger](impl/270101_0b/STATUS.md) and [independent review](impl/270101_0b/01-progress.md#independent-review).
 
 | Prompt | Planned change |
 | --- | --- |

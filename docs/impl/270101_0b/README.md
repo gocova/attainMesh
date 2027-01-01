@@ -13,4 +13,4 @@ Run one prompt at a time in order. Use Yarn and run only affected tests, selecti
 
 Record each executed prompt, exact commands and results, deviations, and any remaining checks in this set's `STATUS.md`. Update the [implementation tracker](../../implementation-tracker.md) after each prompt with its direct source link and observed results. For a documentation-only change, verify the changed links and run `git diff --check`.
 
-**Status** — Prompts prepared. Application changes and implementation verification are pending.
+**Status** — Prompt 01 is implemented and independently reviewed in the working tree. Prompts 02–04 are pending. [Stage ledger](STATUS.md)

@@ -1,3 +1,4 @@
+import { useFormula } from './formula-helpers';
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
 import {
@@ -58,7 +59,7 @@ async function buildRevenuePlusCost(page: Page) {
   const formEl = form(page);
   await formEl.getByRole('button', { name: 'Column', exact: true }).click();
   await formEl.getByLabel('Formula column', { exact: true }).selectOption({ label: 'Revenue' });
-  await formEl.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'add');
   const slot = formEl.locator('.formula-slot-editor');
   await slot.getByRole('button', { name: 'Column', exact: true }).click();

@@ -6,7 +6,7 @@ This specification updates the [unified formula editor design](../270101_07-form
 
 ## Choosing an input
 
-An unfinished input opens the same picker as the source tag on a filled input. Offer **Column**, **Fixed value**, **Global**, and **Use formula…** through that picker, with the choices appropriate to the selected position. The trigger can say **Choose input** when empty and show the current source when filled. The same editor controls select references and edit fixed values in either state. Keep the current value until the user chooses the new value. If the user cancels or dismisses the picker, return focus to its trigger.
+An unfinished input opens the same picker as the source tag on a filled input. Offer **Column**, **Fixed value**, **Global**, and **Use formula…** through that picker, with the choices appropriate to the selected position. The trigger can say **Choose input** when empty and show the current source when filled. The same editor controls select references and edit fixed values in either state. Keep the current value until the user chooses the new value. If the user cancels or dismisses the picker, return focus to its trigger. Reopening the source picker from the operation chooser closes the chooser. Range cutoffs retain their Fixed and Global control and interval checks. Switching either way retains the current cutoff until a replacement is entered or selected.
 
 Place a small, focusable info control beside an unavailable source choice. A click, tap, or keyboard activation reveals the reason. An unavailable Global choice can explain that none of the project's globals match the required type. Keep a visible, located diagnostic if the formula already contains an incompatible reference. A blank prompt in a picker is guidance and cannot be selected as a value.
 
@@ -17,7 +17,7 @@ Place a small, focusable info control beside an unavailable source choice. A cli
 - **Inside out.** Choose Revenue, then **Use formula… → Subtract**. Revenue stays first. Choose Cost for the next input. Select the whole difference and choose **Use formula… → Divide**. The difference stays first. Choose Units for the next input.
 - **Outside in.** Choose **Use formula… → Divide** from an empty position. In its first input choose **Use formula… → Subtract**, then fill Revenue and Cost. Fill Units in the second input of Divide. Both paths produce `([Revenue] - [Cost]) / [Units]`.
 
-Selecting an existing operator opens the same chooser to change that operation with its current inputs. For example, change Subtract to Add while keeping Revenue and Cost in order. If a change would drop a filled input, require an explicit choice of what to keep. Keep operation removal and Undo as separate actions. Operation choices explain compatibility and show the affected formula before and after, including any unfinished inputs.
+Selecting an existing operator opens the same chooser to change that operation with its current inputs. For example, change Subtract to Add while keeping Revenue and Cost in order. If a change would drop a filled input, require an explicit choice of what to keep. Keep operation removal and Undo as separate actions. Operation choices explain compatibility and show the affected formula before and after, including any unfinished inputs. Currency conversion requires a money amount and a ratio rate. Show a known incompatible input even while another input is unfinished.
 
 ## Selection and preview
 

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
-import { chooseOperation, compactFormula, openStructuredMode, openTextMode, setFormulaText, setStructuredFormula, tokenButton } from './formula-helpers';
+import { useFormula, chooseOperation, compactFormula, openStructuredMode, openTextMode, setFormulaText, setStructuredFormula, tokenButton } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const graph = (page: Page) => page.getByRole('region', { name: 'Node editor' });
@@ -56,7 +56,7 @@ async function buildQuotaAdd(page: Page) {
   const rootSlot = form.locator('.formula-slot-editor');
   await rootSlot.getByRole('button', { name: 'Column', exact: true }).click();
   await rootSlot.getByLabel('Formula column', { exact: true }).selectOption({ label: 'Quota' });
-  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'add');
   const addSlot = form.locator('.formula-slot-editor');
   await addSlot.getByRole('button', { name: 'Column', exact: true }).click();

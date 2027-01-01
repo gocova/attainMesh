@@ -1,3 +1,4 @@
+import { useFormula } from './formula-helpers';
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
 import {
@@ -60,12 +61,13 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await openCalculated(page, 'Guided');
   await setStructuredFormula(page, '[Revenue] + [Cost]');
 
-  // Focused token guidance explains the expected value, current type and preview value.
+  // Focused guidance explains the expected value and type; the row result stays at the right edge.
   await tokenButton(page, '[Revenue]', 'Left operand').focus();
   const guidance = formulaCanvas(page).locator('.formula-token-guidance');
   await expect(guidance).toContainText('Pick a ratio or money (USD) column, or enter a number.');
   await expect(guidance).toContainText('Current [Revenue] is money (USD).');
-  await expect(guidance).toContainText('Preview: 100.');
+  await expect(guidance).not.toContainText('Preview:');
+  await expect(formulaCanvas(page).getByLabel('Value of Left operand: 100 · money (USD)')).toBeVisible();
   const leftColumn = form(page).getByLabel('Left operand column', { exact: true });
   await expect(leftColumn.locator('option').first()).toHaveText('Revenue');
   await expect(leftColumn.locator('option[value=""]')).toHaveCount(0);
@@ -202,6 +204,13 @@ test('groups operation choices by purpose with accessible names, search pruning,
   await expect(square).toContainText('Square requires a ratio operand.');
 
   await expect(square).toContainText('Keep one input before choosing a one-input operation.');
+  await setStructuredFormula(page, 'ABS([Units])');
+  await tokenButton(page, 'ABS', 'Operation').click();
+  await search.fill('Convert');
+  await expect(convert).toBeDisabled();
+  await expect(convert).toContainText('CONVERT amount must be money.');
+  await expect(convert).toContainText('CONVERT([Revenue], 0.92, "EUR")');
+
   await setStructuredFormula(page, 'ABS([Revenue])');
   await tokenButton(page, 'ABS', 'Operation').click();
   await search.fill('Revenue');
@@ -220,7 +229,7 @@ test('groups operation choices by purpose with accessible names, search pruning,
 
   await setStructuredFormula(page, '[Revenue] * [Units]');
   await tokenButton(page, '[Units]', 'Right operand').click();
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   const convertOption = form(page).getByRole('button', { name: /^CONVERT Convert currency/ });
   await expect(convertOption).toBeDisabled();
   await expect(convertOption).toContainText('CONVERT amount must be money.');
@@ -404,6 +413,16 @@ test('keeps long labels, deep nesting and value tags readable and reachable at t
   for (const name of ['Cancel', 'Apply']) {
     await expect(form(page).getByRole('button', { name, exact: true })).toBeVisible();
   }
+  await deepest.click();
+  const row = deepest.locator('../..');
+  const source = row.getByRole('button', { name: 'Source of Left operand: Column' });
+  await source.click();
+  const inputPicker = row.getByRole('menu', { name: 'Value source for Left operand' });
+  await expect(inputPicker.getByRole('menuitem', { name: 'Use formula…' })).toBeVisible();
+  await expect(deepest.locator('..').locator('.formula-value-tag')).toHaveText('100');
+  const pickerAudit = await layoutAudit();
+  expect(pickerAudit.overflow.scrollWidth).toBeLessThanOrEqual(pickerAudit.overflow.clientWidth + 1);
+  expect(pickerAudit.violations).toEqual([]);
 });
 
 

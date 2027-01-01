@@ -50,6 +50,7 @@ type Mode = 'expression' | 'conditional' | 'range';
 interface EditorContext extends FormulaDisplayContext {
   readonly columns: readonly Column[];
   readonly visible: readonly Column[];
+  readonly columnsById: ReadonlyMap<ColumnId, Column>;
   readonly variables: readonly ProjectVariable[];
   readonly variablesById: ReadonlyMap<ProjectVariable['id'], ProjectVariable>;
   readonly types: WeakMap<EditorExpression, FormulaType | undefined>;
@@ -338,6 +339,12 @@ function knownDraftType(expression: EditorExpression, context: EditorContext): F
 
 function operationDisabledReason(expression: EditorExpression, expectation: Expectation, context: EditorContext, isRoot: boolean): string {
   if (containsSlot(expression)) {
+    if (expression.kind === 'convert') {
+      const amount = knownDraftType(expression.amount, context);
+      const rate = knownDraftType(expression.rate, context);
+      if (amount && amount.type !== 'money') return 'CONVERT amount must be money.';
+      if (rate && rate.type !== 'ratio') return 'CONVERT rate must be a ratio.';
+    }
     const known = knownDraftType(expression, context);
     if (isRoot && known?.type === 'boolean') return 'must produce a ratio or money result';
     if (known && !matchesExpectation(known, expectation)) return requirementText(expectation);
@@ -552,6 +559,7 @@ export default function CalculatedColumnInspector(props: {
     const allColumns = columns(), variables = props.settings.variables;
     return {
       columns: allColumns, visible: visible(), variables,
+      columnsById: new Map(allColumns.map(column => [column.id, column])),
       formatReference: indexFormulaReferences(allColumns, variables),
       variablesById: new Map(variables.map(variable => [variable.id, variable])),
       types: new WeakMap(),
@@ -1205,17 +1213,19 @@ export default function CalculatedColumnInspector(props: {
     return { next, reason, slotPath };
   }
 
-  function applyWrapAtPath(path: string, operation: FormulaOperationChoice, replace = false) {
+  function applyWrapAtPath(path: string, operation: FormulaOperationChoice) {
     const root = draft().tree;
     if (!root) return false;
     const current = formulaNodeAtPath(root, path);
     if (!current) return false;
     if (visibleInvalidField()) { focusFirstInvalid(); return false; }
-    const choice = wrapChoiceAtPath(path, replace ? { kind: 'slot' } : current, operation);
+    const choice = wrapChoiceAtPath(path, current, operation);
     if (choice.reason) {
       setCanvasError(choice.reason);
       return false;
     }
+    const previousPaths = expandedPaths();
+    const wasRootExpanded = rootExpanded();
     const nextTree = replaceFormulaNode(root, current, choice.next);
     const nextMode = rootMode(nextTree);
     const valid = toFormulaExpression(nextTree);
@@ -1224,6 +1234,16 @@ export default function CalculatedColumnInspector(props: {
       tree: nextTree, lastValidTree: lastValidTree(),
       guideKey: drafts()[nextMode]?.guideKey,
     }, nextMode);
+    const firstInput = childPath(path, choice.next.kind === 'unary' ? 'operand' : choice.next.kind === 'convert' ? 'amount' : 'left');
+    const prefix = path ? `${path}/` : '';
+    const remappedPaths = new Set<string>();
+    for (const open of previousPaths) {
+      if (open === path) { remappedPaths.add(path); remappedPaths.add(firstInput); }
+      else if (open.startsWith(prefix)) remappedPaths.add(childPath(firstInput, open.slice(prefix.length)));
+      else remappedPaths.add(open);
+    }
+    if (!path && wasRootExpanded && isCompositeFormula(current)) remappedPaths.add(firstInput);
+    setExpandedPaths(remappedPaths);
     if (choice.slotPath !== undefined) {
       expandForPath(choice.slotPath, nextTree);
       setRootExpanded(true);
@@ -1263,7 +1283,7 @@ export default function CalculatedColumnInspector(props: {
     const field = row?.querySelector<HTMLElement>(
       '.formula-inline-editor:not([hidden]) input, .formula-inline-editor:not([hidden]) select, .formula-inline-editor:not([hidden]) textarea',
     );
-    field?.focus();
+    (field ?? row?.querySelector<HTMLElement>('.formula-source-menu button:not(:disabled)'))?.focus();
   }
 
   function selectTokenForAction(token: HTMLElement, action: (path: string) => void) {
@@ -1354,7 +1374,7 @@ export default function CalculatedColumnInspector(props: {
     const node = formulaNodeAtPath(draft().tree, path);
     if (!node) return;
     if (event.key === '[' || event.key === '{') {
-      if (isCompositeFormula(node) || node.kind === 'slot') return;
+      if (isCompositeFormula(node)) return;
       event.preventDefault();
       selectTokenForAction(token, selectedPath => {
         if (selectedPath === path) setReferenceCompletion({ path, opening: event.key as '[' | '{', query: '', active: 0 });
@@ -1452,23 +1472,6 @@ export default function CalculatedColumnInspector(props: {
     const focused = !isRoot && !!activeSelection && containsFormulaNode(activeSelection, expression);
     return focused ? selectedEvaluation() : subtreeEvaluation(expression);
   }
-  const readPreview = (expression: EditorExpression): string | undefined => {
-    if (!previewRow()) return 'No rows';
-    if (containsSlot(expression)) return undefined;
-    if (validation().diagnostics.get(expression as FormulaExpression)) return undefined;
-    const evaluation = evaluationFor(expression);
-    if (evaluation?.status === 'loading') return 'Loading…';
-    if (evaluation?.status === 'error') return 'Unavailable';
-    if (evaluation?.status === 'ready') {
-      const trace = evaluation.evaluation;
-      if (trace.skipped.has(expression as FormulaExpression)) return 'Skipped';
-      if (trace.values.has(expression as FormulaExpression)) {
-        return displayFormulaValue(trace.values.get(expression as FormulaExpression));
-      }
-    }
-    return undefined;
-  };
-
   const renderTag: RenderTag = (expression, options) => {
     const isRoot = () => expression === draft().tree;
     const selected = () => selectedExpression() === expression || (isRoot() && !selectedSlot());
@@ -1966,7 +1969,7 @@ export default function CalculatedColumnInspector(props: {
               </ul>
             </div>
           }</For>
-          <p><strong>Selection and construction:</strong> Click or tap the complete formula canvas to select a value, grouping delimiter, function call, operator, or cutoff. Hover only previews. <strong>Apply operation</strong> wraps the selected expression, using an unfinished ellipsis for additional required inputs. Empty inputs offer Column, Fixed value, Global, and Build a calculation. Source tags after leaf values switch among Column, Fixed value, and Global.</p>
+          <p><strong>Selection and construction:</strong> Click or tap the complete formula canvas to select a value, grouping delimiter, function call, operator, or cutoff. Hover only previews. <strong>Use formula…</strong> keeps the selected expression as the first input. Choose it from an unfinished input, a source tag, or a selected formula. Additional inputs stay unfinished. The source tag also switches among Column, Fixed value, and Global.</p>
           <p><strong>Preview and current row:</strong> Use <strong>Preview row</strong> to choose the input row. The value tag at the right shows that row's result, inferred type, and any skipped state or warnings. Selecting a token previews that part on its own without changing the surrounding formula's result.</p>
         </div>
       </Show>
@@ -2007,22 +2010,16 @@ export default function CalculatedColumnInspector(props: {
       <Show when={editorMode() === 'structured' && draft().tree && isCompositeFormula(draft().tree!)
         && selection()?.kind === 'value' && selection()?.path === ''}>
         <div class="formula-root-actions">
-        <div class="formula-selected-actions">
-          <button type="button" class="formula-apply-operation" aria-expanded={rootApplyOpen() ? 'true' : 'false'}
-            onClick={() => {
-              const next = !rootApplyOpen();
-              setRootApplyOpen(next); setRootApplyQuery('');
-              if (next) queueMicrotask(() => canvasElement?.querySelector<HTMLInputElement>('.formula-root-actions input[aria-label="Search operations"]')?.focus());
-            }}>Apply operation</button>
-        </div>
-        <Show when={rootApplyOpen()}>
-          <p class="formula-token-guidance" role="status">Apply an operation to the whole selected formula. Additional required inputs stay unfinished.</p>
+        <Show when={rootApplyOpen()} fallback={<InputPicker label="Formula actions" onFormula={() => {
+          setRootApplyOpen(true); setRootApplyQuery('');
+          queueMicrotask(() => canvasElement?.querySelector<HTMLInputElement>('.formula-root-actions input[aria-label="Search operations"]')?.focus());
+        }} />}>
           <OperationChooser node={draft().tree!} path="" expectation="any" context={context}
             query={rootApplyQuery()} setQuery={setRootApplyQuery}
             onChoose={value => {
               setRootApplyOpen(false); setRootApplyQuery('');
               if (value) applyWrapAtPath('', value);
-              else queueMicrotask(() => canvasElement?.querySelector<HTMLElement>('.formula-root-actions .formula-apply-operation')?.focus());
+              else queueMicrotask(() => canvasElement?.querySelector<HTMLElement>('.formula-root-actions .formula-use-formula')?.focus());
             }} />
         </Show>
         </div>
@@ -2049,7 +2046,7 @@ export default function CalculatedColumnInspector(props: {
                   <>
                     <Show when={!isCompositeFormula(tree())}>
                       <FormulaRow node={tree()} path="" depth={0} roleLabel="Formula" expectation="any"
-                        context={context} readPreview={readPreview}
+                        context={context}
                         referenceCompletion={referenceCompletion} setReferenceCompletion={setReferenceCompletion}
                         selection={selection} selectPart={selectPart} clearSelection={clearSelection}
                         reportInvalid={reportInvalid} renderTag={renderTag}
@@ -2061,7 +2058,7 @@ export default function CalculatedColumnInspector(props: {
                     </Show>
                     <Show when={isCompositeFormula(tree())}>
                       <FormulaChildren node={tree()} path="" depth={0} expectation="any"
-                        context={context} readPreview={readPreview} selection={selection} selectPart={selectPart} clearSelection={clearSelection}
+                        context={context} selection={selection} selectPart={selectPart} clearSelection={clearSelection}
                         referenceCompletion={referenceCompletion} setReferenceCompletion={setReferenceCompletion}
                         onChange={applyGuidedTree} reportInvalid={reportInvalid}
                         renderTag={renderTag} expandedPaths={() => expandedPaths(option.value)} togglePath={togglePath} applyOperation={applyWrapAtPath} />
@@ -2204,7 +2201,6 @@ function fixedTypeForSource(expectation: Expectation, type: FormulaType['type'])
 
 interface TreeProps {
   readonly context: ContextGetter;
-  readonly readPreview: (expression: EditorExpression) => string | undefined;
   readonly selection: () => CanvasSelection | undefined;
   readonly selectPart: SelectPart;
   readonly clearSelection: (discard?: boolean) => boolean;
@@ -2214,7 +2210,7 @@ interface TreeProps {
   readonly togglePath: (path: string, close?: boolean) => void;
   readonly referenceCompletion: () => ReferenceCompletionState | undefined;
   readonly setReferenceCompletion: (next: ReferenceCompletionState | undefined) => void;
-  readonly applyOperation?: (path: string, operation: FormulaOperationChoice, replace?: boolean) => boolean;
+  readonly applyOperation?: (path: string, operation: FormulaOperationChoice) => boolean;
 }
 
 interface FormulaChildrenProps extends TreeProps {
@@ -2248,19 +2244,19 @@ function FormulaChildren(props: FormulaChildrenProps) {
       <div class="formula-conditional" role="group" aria-label="If else guide">
         <FormulaRow node={conditional().condition} path={childPath(props.path, 'condition')} depth={props.depth}
           roleLabel="Condition" visibleLabel="Condition" expectation="boolean"
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={condition => props.onChange({ ...conditional(), condition })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
         <FormulaRow node={conditional().then} path={childPath(props.path, 'then')} depth={props.depth}
           roleLabel="Then" visibleLabel="Then" expectation={childExpectation(conditional(), 'then', props.context())}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={thenExpr => props.onChange({ ...conditional(), then: thenExpr })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
         <FormulaRow node={conditional().else} path={childPath(props.path, 'else')} depth={props.depth}
           roleLabel="Else" visibleLabel="Else" expectation={childExpectation(conditional(), 'else', props.context())}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={elseExpr => props.onChange({ ...conditional(), else: elseExpr })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2268,7 +2264,6 @@ function FormulaChildren(props: FormulaChildrenProps) {
     }</Show>
     <Show when={range()}>{range =>
       <RangeChildren range={range()} path={props.path} depth={props.depth} context={props.context}
-        readPreview={props.readPreview}
         selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
         referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion}
         onChange={props.onChange} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
@@ -2279,7 +2274,7 @@ function FormulaChildren(props: FormulaChildrenProps) {
         <p class="formula-convert-direction" role="status" aria-label="Conversion direction">{convertDirection()}</p>
         <FormulaRow node={convert().amount} path={childPath(props.path, 'amount')} depth={props.depth}
           roleLabel="Amount" visibleLabel="Amount" expectation="money"
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={amount => props.onChange({ ...convert(), amount })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2288,7 +2283,7 @@ function FormulaChildren(props: FormulaChildrenProps) {
           clearSelection={props.clearSelection} onChange={props.onChange} />
         <FormulaRow node={convert().rate} path={childPath(props.path, 'rate')} depth={props.depth}
           roleLabel="Rate" visibleLabel="Rate" expectation={{ type: 'ratio' }}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={rate => props.onChange({ ...convert(), rate })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2307,7 +2302,7 @@ function FormulaChildren(props: FormulaChildrenProps) {
           expectation={unary().operation === 'not' ? 'boolean'
             : unary().operation === 'square' || unary().operation === 'sqrt' ? { type: 'ratio' }
               : inferType(unary(), props.context()) ?? 'numeric'}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={operand => props.onChange({ ...unary(), operand })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2317,7 +2312,7 @@ function FormulaChildren(props: FormulaChildrenProps) {
       <div class="formula-operation" role="group" aria-label="Expression controls">
         <FormulaRow node={binary().left} path={childPath(props.path, 'left')} depth={props.depth}
           roleLabel="Left operand" expectation={childExpectation(binary(), 'left', props.context())}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={left => props.onChange({ ...binary(), left })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2326,7 +2321,7 @@ function FormulaChildren(props: FormulaChildrenProps) {
           clearSelection={props.clearSelection} onChange={props.onChange} />
         <FormulaRow node={binary().right} path={childPath(props.path, 'right')} depth={props.depth}
           roleLabel="Right operand" expectation={childExpectation(binary(), 'right', props.context())}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={right => props.onChange({ ...binary(), right })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -2354,19 +2349,20 @@ function OperationChooser(props: {
   readonly query: string;
   readonly setQuery: (value: string) => void;
   readonly onChoose: (value: FormulaOperationChoice | undefined) => void;
-  readonly replace?: boolean;
+  readonly change?: (value: FormulaOperationChoice) => EditorExpression;
+  readonly disabledReason?: (next: EditorExpression) => string;
+  readonly currentOperation?: FormulaOperationChoice;
 }) {
   const choices = createMemo(() => {
-    const original = props.node;
-    const current: EditorExpression = props.replace ? { kind: 'slot' } : original;
+    const current = props.node;
     const context = props.context();
-    const before = formatStructuredOperand(original, context);
+    const before = formatStructuredOperand(current, context);
     return formulaOperationItems.map(item => {
-      const next = wrapWithOperation(current, item.value, context);
-      const virtual = virtualWrapForCheck(current, item.value, context);
-      const reason = virtual
+      const next = props.change ? props.change(item.value) : wrapWithOperation(current, item.value, context);
+      const virtual = props.change ? undefined : virtualWrapForCheck(current, item.value, context);
+      const reason = props.disabledReason?.(next) ?? (virtual
         ? operationDisabledReason(virtual, props.expectation, context, props.path === '')
-        : operationDisabledReason(next, props.expectation, context, props.path === '');
+        : operationDisabledReason(next, props.expectation, context, props.path === ''));
       const relSlot = firstSlotPath(next);
       let additional = '';
       if (relSlot !== undefined) {
@@ -2374,7 +2370,7 @@ function OperationChooser(props: {
         additional = `Additional input: ${focusGuidance(childExpectation(next, segment, context))}`;
       }
       return {
-        ...item, next, compatible: !reason, reason, before,
+        ...item, compatible: !reason, reason, before,
         after: formatStructuredFormula(next, context),
         additional, example: operationExample(item.value),
       };
@@ -2385,13 +2381,25 @@ function OperationChooser(props: {
     const matches = q
       ? choices().filter(item => `${item.symbol} ${item.label} ${item.example} ${item.after}`.toLowerCase().includes(q))
       : choices();
-    return [...matches.filter(item => item.compatible), ...matches.filter(item => !item.compatible)];
+    return matches;
   });
   const grouped = createMemo(() => groupFormulaOperations(filtered()));
-  return <div class="formula-inline-editor formula-operator-chooser">
+  let search: HTMLInputElement | undefined;
+  return <div class="formula-inline-editor formula-operator-chooser" onKeyDown={event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onChoose(undefined);
+    }
+    if (!(event.target instanceof HTMLButtonElement) || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.formula-operation-option:not(:disabled)'));
+    const next = buttons.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+    (buttons[next] ?? search)?.focus();
+  }}>
     <label class="formula-field">
       <span class="sr-only">Search operations</span>
-      <input type="search" aria-label="Search operations" placeholder="Search operations…"
+      <input ref={search} type="search" aria-label="Search operations" placeholder="Search operations…"
         value={props.query}
         onInput={event => props.setQuery(event.currentTarget.value)}
         onKeyDown={event => {
@@ -2400,12 +2408,8 @@ function OperationChooser(props: {
             (event.currentTarget.closest('.formula-operator-chooser')?.querySelector<HTMLButtonElement>('.formula-operation-option:not(:disabled)'))?.focus();
           } else if (event.key === 'Enter') {
             event.preventDefault();
-            const first = grouped().flatMap(group => group.items).find(item => item.compatible);
+            const first = filtered().find(item => item.compatible);
             if (first) props.onChoose(first.value);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            props.onChoose(undefined);
           }
         }} />
     </label>
@@ -2417,6 +2421,7 @@ function OperationChooser(props: {
             <For each={group.items}>{item =>
               <button type="button" class="formula-operation-option" disabled={!item.compatible}
                 aria-disabled={!item.compatible ? 'true' : undefined}
+                aria-current={props.currentOperation === item.value ? 'true' : undefined}
                 title={item.example}
                 onClick={() => props.onChoose(item.value)}>
                 <span class="formula-operation-symbol">{item.symbol}</span>
@@ -2438,6 +2443,54 @@ function OperationChooser(props: {
   </div>;
 }
 
+const sourceLabels = { column: 'Column', fixed: 'Fixed value', global: 'Global' } as const;
+
+function SourceInfo(props: { label: string; reason: string; inMenu?: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  return <>
+    <button type="button" class="formula-source-info" role={props.inMenu ? 'menuitem' : undefined} aria-label={`Why is ${props.label} unavailable?`}
+      aria-expanded={open() ? 'true' : 'false'} onClick={() => setOpen(open => !open)}>ⓘ</button>
+    <Show when={open()}><p class="formula-token-guidance" role="status">{props.reason}</p></Show>
+  </>;
+}
+
+function InputPicker(props: {
+  label: string;
+  current?: ValueSource;
+  sources?: Record<ValueSource, boolean>;
+  onSource?: (source: ValueSource) => void;
+  onFormula: () => void;
+}) {
+  return <div class="formula-source-menu" role={props.current ? 'menu' : 'group'} aria-label={props.label}
+    onKeyDown={event => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+      const index = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next = index < 0 ? 0 : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      event.preventDefault();
+      items[next]?.focus();
+    }}>
+    <Show when={props.sources}>{available =>
+      <For each={Object.keys(sourceLabels) as ValueSource[]}>{source =>
+        <div class="formula-source-choice" role="none">
+          <button type="button" class={`formula-source-option formula-source-${source}`}
+            role={props.current ? 'menuitemradio' : undefined}
+            aria-checked={props.current ? (props.current === source ? 'true' : 'false') : undefined}
+            disabled={!available()[source]} onClick={() => props.onSource?.(source)}>{sourceLabels[source]}</button>
+          <Show when={!available()[source]}>
+            <SourceInfo inMenu={!!props.current} label={sourceLabels[source]} reason={source === 'global'
+              ? 'No compatible globals. None of the project globals match the required type.'
+              : source === 'column' ? 'No compatible columns match the required type.'
+              : 'No compatible fixed value types match this input.'} />
+          </Show>
+        </div>
+      }</For>
+    }</Show>
+    <button type="button" role={props.current ? 'menuitem' : undefined}
+      class="formula-use-formula" onClick={props.onFormula}>Use formula…</button>
+  </div>;
+}
+
 function FormulaRow(props: FormulaRowProps) {
   const node = () => props.node;
   const context = () => props.context();
@@ -2453,32 +2506,43 @@ function FormulaRow(props: FormulaRowProps) {
   const [sourceMenuOpen, setSourceMenuOpen] = createSignal(false);
   const [pendingSource, setPendingSource] = createSignal<ValueSource>();
   const [applyOpen, setApplyOpen] = createSignal(false);
-  const [applyMode, setApplyMode] = createSignal<'apply' | 'replace'>('apply');
   const [applyQuery, setApplyQuery] = createSignal('');
   let rowElement: HTMLDivElement | undefined;
   let sourceButton: HTMLButtonElement | undefined;
-  let sourceMenuElement: HTMLDivElement | undefined;
   const compatibleColumns = createMemo(() => context().visible.filter(column => matchesExpectation(columnType(column), props.expectation)));
   const compatibleGlobals = createMemo(() => context().variables.filter(variable => matchesExpectation(variableType(variable), props.expectation)));
   const compatibleFixed = createMemo(() => fixedTypes.filter(item => matchesExpectation(fixedTypeForSource(props.expectation, item.type), props.expectation)));
   const sourceKind = () => node().kind === 'fixed' ? 'fixed' : node().kind === 'column' ? 'column' : 'global';
-  const sourceLabel = () => sourceKind() === 'fixed' ? 'Fixed value' : sourceKind() === 'column' ? 'Column' : 'Global';
+  const sourceLabel = () => sourceLabels[sourceKind()];
+  const availability = () => ({
+    column: compatibleColumns().length > 0,
+    fixed: compatibleFixed().length > 0,
+    global: compatibleGlobals().length > 0,
+  });
+  const sourceTrigger = () => sourceButton ?? rowElement?.querySelector<HTMLButtonElement>('.formula-token-button');
+  function openOperations() {
+    const invalid = rowElement?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (invalid) { invalid.focus(); return; }
+    setSourceMenuOpen(false);
+    props.setReferenceCompletion(undefined);
+    setApplyQuery('');
+    setApplyOpen(true);
+    queueMicrotask(() => rowElement?.querySelector<HTMLInputElement>('input[aria-label="Search operations"]')?.focus());
+  }
   const rowGuidance = () => {
     const current = node();
     const expectation = props.expectation;
     const type = inferType(current, context());
-    const preview = props.readPreview(current);
     const parts = [focusGuidance(expectation)];
     if (slot()) {
-      parts.push('Unfinished input. Choose Column, Fixed value, or Global, or Build a calculation.');
+      parts.push('Choose an input to continue.');
     } else if (type && !matchesExpectation(type, expectation)) {
       parts.push(`Current ${formatStructuredOperand(current, context())} is ${describeType(type)}, which is not compatible yet.`);
     } else if (type && expectation && expectation !== 'any') {
       parts.push(`Current ${formatStructuredOperand(current, context())} is ${describeType(type)}.`);
     } else if (type) {
-      parts.push(`Current token is ${describeType(type)}.`);
+      parts.push(`Current value is ${describeType(type)}.`);
     }
-    if (preview !== undefined) parts.push(`Preview: ${preview}.`);
     return parts.join(' ');
   };
 
@@ -2500,17 +2564,22 @@ function FormulaRow(props: FormulaRowProps) {
   }
   function closeSourceMenu(restore = false) {
     setSourceMenuOpen(false);
-    if (restore) queueMicrotask(() => sourceButton?.focus());
+    if (restore) queueMicrotask(() => sourceTrigger()?.focus());
   }
   function switchSource(kind: ValueSource) {
     closeSourceMenu();
-    if (sourceKind() === kind) { closeSourceMenu(true); return; }
+    props.setReferenceCompletion(undefined);
+    if (!slot() && sourceKind() === kind) { closeSourceMenu(true); return; }
     setApplyOpen(false);
     setPendingSource(kind);
+    queueMicrotask(() => {
+      const editor = rowElement?.querySelector('.formula-inline-editor');
+      (editor?.querySelector<HTMLElement>('[aria-label$=" value"]') ?? editor?.querySelector('select'))?.focus();
+    });
   }
   function cancelSourceChange() {
     setPendingSource(undefined);
-    queueMicrotask(() => sourceButton?.focus());
+    queueMicrotask(() => sourceTrigger()?.focus());
   }
   function commitSource(next: EditorExpression) {
     const field = document.activeElement;
@@ -2530,17 +2599,28 @@ function FormulaRow(props: FormulaRowProps) {
     });
   }
   function chooseOperation(value: FormulaOperationChoice | undefined) {
-    const replace = applyMode() === 'replace';
     setApplyOpen(false);
     setApplyQuery('');
     if (!value) {
-      const selector = slot() ? '.formula-build-calculation' : replace ? '.formula-replace-calculation' : '.formula-apply-operation';
-      queueMicrotask(() => rowElement?.querySelector<HTMLElement>(selector)?.focus());
+      queueMicrotask(() => (slot() || composite()
+        ? rowElement?.querySelector<HTMLButtonElement>('.formula-use-formula') : sourceTrigger())?.focus());
       return;
     }
-    if (props.applyOperation) props.applyOperation(props.path, value, replace);
-    else props.onChange(wrapWithOperation(replace ? { kind: 'slot' } : node(), value, context()));
+    if (props.applyOperation) props.applyOperation(props.path, value);
+    else props.onChange(wrapWithOperation(node(), value, context()));
   }
+
+  createEffect(() => sourceMenuOpen() || !!pendingSource(), active => {
+    if (!active) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !rowElement?.contains(event.target)) {
+        if (sourceMenuOpen()) closeSourceMenu();
+        else setPendingSource(undefined);
+      }
+    }
+    document.addEventListener('pointerdown', dismiss);
+    onCleanup(() => document.removeEventListener('pointerdown', dismiss));
+  });
 
   createEffect(() => selected(), active => {
     if (active) return;
@@ -2549,9 +2629,9 @@ function FormulaRow(props: FormulaRowProps) {
     setPendingSource(undefined);
   });
 
-  return <div ref={rowElement} class="formula-row"
+  return <div ref={rowElement} class={slot() && selected() ? 'formula-row formula-slot-editor' : 'formula-row'}
     role="group" aria-label={`${props.roleLabel} slot`}
-    data-formula-path={props.path}
+    data-formula-path={props.path} data-selected={selected() ? 'true' : undefined}
     onKeyDown={event => {
       if (event.key === 'Escape' && selected()) {
         if (sourceMenuOpen()) {
@@ -2587,6 +2667,7 @@ function FormulaRow(props: FormulaRowProps) {
       <button type="button" class={slot() ? 'formula-token-button formula-slot-button' : 'formula-token-button'}
         aria-label={slot() ? `… · ${props.roleLabel} · unfinished input: ${focusGuidance(props.expectation)}` : `${rowText()} · ${props.roleLabel}`}
         aria-pressed={selected() ? 'true' : undefined}
+        aria-expanded={slot() ? (selected() && !pendingSource() && !applyOpen() ? 'true' : 'false') : undefined}
         onFocus={() => { if (!suppressFocusSelect && !selected()) select(); }}
         onClick={event => { event.stopPropagation(); select(); }}>
         <FormulaTokens text={rowText()} label={!slot() && props.compactLabel ? 'Compact formula' : undefined} />
@@ -2598,8 +2679,14 @@ function FormulaRow(props: FormulaRowProps) {
           onClick={event => {
             event.stopPropagation();
             select();
-            setSourceMenuOpen(open => !open);
-            queueMicrotask(() => sourceMenuElement?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
+            if (!selected()) return;
+            const invalid = !pendingSource() && rowElement?.querySelector<HTMLElement>('[aria-invalid="true"]');
+            if (invalid) { invalid.focus(); return; }
+            if (sourceMenuOpen()) { closeSourceMenu(true); return; }
+            setPendingSource(undefined);
+            setApplyOpen(false);
+            setSourceMenuOpen(true);
+            queueMicrotask(() => rowElement?.querySelector<HTMLButtonElement>('.formula-source-menu button:not(:disabled)')?.focus());
           }}
           onKeyDown={event => {
             if (event.key === 'Escape' && sourceMenuOpen()) {
@@ -2616,75 +2703,17 @@ function FormulaRow(props: FormulaRowProps) {
         toggle,
       })}
     </div>
-    <Show when={sourceMenuOpen()}>
-      <div ref={sourceMenuElement} class="formula-source-menu" role="menu" aria-label={`Value source for ${props.roleLabel}`}
-        onKeyDown={event => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            closeSourceMenu(true);
-            return;
-          }
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            const items = Array.from(sourceMenuElement?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
-            const index = items.indexOf(document.activeElement as HTMLButtonElement);
-            const next = items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
-            next?.focus();
-          }
-        }}>
-        <button type="button" role="menuitemradio" aria-checked={sourceKind() === 'column' ? 'true' : 'false'}
-          disabled={!compatibleColumns().length} onClick={() => switchSource('column')}>
-          Column{compatibleColumns().length ? '' : ' — no compatible columns'}
-        </button>
-        <button type="button" role="menuitemradio" aria-checked={sourceKind() === 'fixed' ? 'true' : 'false'}
-          disabled={!compatibleFixed().length} onClick={() => switchSource('fixed')}>
-          Fixed value{compatibleFixed().length ? '' : ' — no compatible types'}
-        </button>
-        <button type="button" role="menuitemradio" aria-checked={sourceKind() === 'global' ? 'true' : 'false'}
-          disabled={!compatibleGlobals().length} onClick={() => switchSource('global')}>
-          Global{compatibleGlobals().length ? '' : ' — no compatible globals'}
-        </button>
-      </div>
-    </Show>
     <Show when={selected()}>
       <p class="formula-token-guidance" role="status">{rowGuidance()}</p>
     </Show>
-    <Show when={selected() && !slot() && !pendingSource()}>
-      <div class="formula-selected-actions">
-        <button type="button" class="formula-apply-operation" aria-expanded={applyOpen() ? 'true' : 'false'}
-          onClick={() => {
-            const next = !applyOpen() || applyMode() !== 'apply';
-            setApplyMode('apply'); setApplyOpen(next); setApplyQuery('');
-            if (next) queueMicrotask(() => rowElement?.querySelector<HTMLInputElement>('input[aria-label="Search operations"]')?.focus());
-          }}>Apply operation</button>
-        <Show when={!composite()}>
-          <button type="button" class="formula-replace-calculation" aria-expanded={applyOpen() && applyMode() === 'replace' ? 'true' : 'false'}
-            onClick={() => {
-              const next = !applyOpen() || applyMode() !== 'replace';
-              setApplyMode('replace'); setApplyOpen(next); setApplyQuery('');
-              if (next) queueMicrotask(() => rowElement?.querySelector<HTMLInputElement>('input[aria-label="Search operations"]')?.focus());
-            }}>Replace with a calculation</button>
-        </Show>
-      </div>
+    <Show when={selected() && !pendingSource() && !applyOpen() && (slot() || composite() || sourceMenuOpen())}>
+      <InputPicker label={`Value source for ${props.roleLabel}`}
+        current={!slot() && !composite() ? sourceKind() : undefined}
+        sources={composite() ? undefined : availability()} onSource={switchSource} onFormula={openOperations} />
     </Show>
     <Show when={applyOpen()}>
-      <p class="formula-token-guidance" role="status">
-        {applyMode() === 'replace'
-          ? 'Start a new calculation here with empty inputs. Undo restores the current value.'
-          : 'Apply an operation to the selected expression. Additional required inputs stay unfinished.'}
-      </p>
       <OperationChooser node={node()} path={props.path} expectation={props.expectation}
-        context={props.context} query={applyQuery()} setQuery={setApplyQuery}
-        onChoose={chooseOperation} replace={applyMode() === 'replace'} />
-    </Show>
-    <Show when={slot() && selected()}>
-      <SlotEditor roleLabel={props.roleLabel} expectation={props.expectation}
-        context={props.context} onChange={commitSource}
-        onBuild={() => {
-          setApplyMode('apply'); setApplyOpen(true); setApplyQuery('');
-          queueMicrotask(() => rowElement?.querySelector<HTMLInputElement>('input[aria-label="Search operations"]')?.focus());
-        }} />
+        context={props.context} query={applyQuery()} setQuery={setApplyQuery} onChoose={chooseOperation} />
     </Show>
     <Show when={composite()}>
       <CompositeEditor node={node()} path={props.path} roleLabel={props.roleLabel}
@@ -2692,214 +2721,25 @@ function FormulaRow(props: FormulaRowProps) {
         onChange={props.onChange} reportInvalid={props.reportInvalid}
         clearSelection={props.clearSelection} diagnostics={slotDiagnostics} setDiagnostics={setSlotDiagnostics} />
     </Show>
-    <Show when={selected() && pendingSource()} keyed>{source =>
-      <SlotEditor roleLabel={props.roleLabel} expectation={props.expectation} context={props.context}
-        onChange={commitSource} initialSource={source} onCancel={cancelSourceChange} />
-    }</Show>
-    <Show when={!composite() && !slot() && !pendingSource()}>
+    <Show when={!composite() && (!slot() || (selected() && (pendingSource() || props.referenceCompletion()?.path === props.path)))}>
       <LeafEditor node={node()} path={props.path} roleLabel={props.roleLabel} expectation={props.expectation}
-        selected={selected()} context={props.context}
+        selected={selected() && !sourceMenuOpen() && !applyOpen()} context={props.context}
+        pendingSource={pendingSource()} onCancel={cancelSourceChange}
+        compatibleColumns={compatibleColumns()} compatibleGlobals={compatibleGlobals()}
         referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion}
-        onChange={props.onChange} reportInvalid={props.reportInvalid} />
+        onChange={next => pendingSource() ? commitSource(next) : props.onChange(next)} reportInvalid={props.reportInvalid} />
     </Show>
     <Show when={composite() && expanded()}>
       <div class={props.depth >= 4 ? 'formula-children formula-children-deep' : 'formula-children'}>
         <FormulaChildren node={node()} path={props.path} depth={props.depth + 1}
           expectation={props.expectation}
-          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart}
           clearSelection={props.clearSelection} onChange={props.onChange}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
       </div>
     </Show>
   </div>;
-}
-
-function SlotEditor(props: {
-  readonly roleLabel: string;
-  readonly expectation: Expectation;
-  readonly context: ContextGetter;
-  readonly onChange: (next: EditorExpression) => void;
-  readonly initialSource?: ValueSource;
-  readonly onBuild?: () => void;
-  readonly onCancel?: () => void;
-}) {
-  const [source, setSource] = createSignal<ValueSource>();
-  const [fixedType, setFixedType] = createSignal<FormulaType['type']>('ratio');
-  const [fixedRaw, setFixedRaw] = createSignal('');
-  const [fixedCurrency, setFixedCurrency] = createSignal('USD');
-  const context = () => props.context();
-  const compatibleColumns = createMemo(() => context().visible.filter(column => matchesExpectation(columnType(column), props.expectation)));
-  const compatibleGlobals = createMemo(() => context().variables.filter(variable => matchesExpectation(variableType(variable), props.expectation)));
-  const compatibleFixed = createMemo(() => fixedTypes
-    .map(item => ({ ...item, type: fixedTypeForSource(props.expectation, item.type) }))
-    .filter(item => matchesExpectation(item.type, props.expectation)));
-  let fixedInput: HTMLInputElement | undefined;
-  let fixedSelect: HTMLSelectElement | undefined;
-  let valueEditor: HTMLDivElement | undefined;
-
-  function chooseFixedSource() {
-    const first = compatibleFixed()[0];
-    if (!first) return;
-    setSource('fixed');
-    setFixedType(first.type.type);
-    setFixedRaw('');
-    if (first.type.type === 'money') setFixedCurrency(first.type.currency);
-    queueMicrotask(() => (fixedInput ?? valueEditor?.querySelector<HTMLElement>('[aria-label$=" value"]') ?? fixedSelect)?.focus());
-  }
-  function commitFixedNumeric(raw: string) {
-    const type = fixedType();
-    if (type === 'ratio' || type === 'money') {
-      const value = parseNumericInput(raw, false);
-      setFixedRaw(raw);
-      if (value === undefined || (type === 'money' && !/^[A-Z]{3}$/.test(fixedCurrency()))) return;
-      if (type === 'ratio') props.onChange({ kind: 'fixed', type: 'ratio', value });
-      else props.onChange({ kind: 'fixed', type: 'money', currency: fixedCurrency().trim().toUpperCase(), value });
-    }
-  }
-
-  function chooseReference(kind: 'column' | 'global') {
-    setSource(kind);
-    queueMicrotask(() => valueEditor?.querySelector('select')?.focus());
-  }
-  const initialSource = props.initialSource;
-  if (initialSource === 'fixed') chooseFixedSource();
-  else if (initialSource) chooseReference(initialSource);
-
-  return <div ref={valueEditor} class="formula-inline-editor formula-slot-editor">
-    <Show when={!initialSource} fallback={<p class="formula-token-guidance" role="status">Choose a new value to replace the current one.</p>}>
-      <p class="formula-token-guidance" role="status">
-        Unfinished input · {focusGuidance(props.expectation)} Choose a value source or build a calculation.
-      </p>
-      <div class="formula-value-sources" role="group" aria-label="Value sources">
-        <button type="button" class="formula-source-option formula-source-column"
-          disabled={!compatibleColumns().length}
-          title={!compatibleColumns().length ? 'No compatible columns for this slot.' : undefined}
-          onClick={() => chooseReference('column')}>
-          Column
-        </button>
-        <button type="button" class="formula-source-option formula-source-fixed"
-          disabled={!compatibleFixed().length}
-          title={!compatibleFixed().length ? 'No compatible fixed value types for this slot.' : undefined}
-          onClick={chooseFixedSource}>Fixed value</button>
-        <button type="button" class="formula-source-option formula-source-global"
-          disabled={!compatibleGlobals().length}
-          title={!compatibleGlobals().length ? 'No compatible globals for this slot.' : undefined}
-          onClick={() => chooseReference('global')}>
-          Global
-        </button>
-      </div>
-      <Show when={!compatibleColumns().length || !compatibleGlobals().length || !compatibleFixed().length}>
-        <p class="formula-token-guidance" role="status">
-          {!compatibleColumns().length ? 'No compatible columns. ' : ''}
-          {!compatibleGlobals().length ? 'No compatible globals. ' : ''}
-          {!compatibleFixed().length ? 'No compatible fixed value types.' : ''}
-        </p>
-      </Show>
-    </Show>
-      <Show when={source() === 'column'}>
-        <label class="formula-field">
-          <span>{props.roleLabel} column source</span>
-          <select aria-label={`${props.roleLabel} column`} value=""
-            onChange={event => {
-              const id = event.currentTarget.value;
-              if (!id) return;
-              const column = compatibleColumns().find(item => item.id === id);
-              if (column) props.onChange({ kind: 'column', column: column.id });
-            }}>
-            <option value="" disabled>Choose a compatible column</option>
-            <For each={compatibleColumns()}>{column => <option value={column.id}>{column.label}</option>}</For>
-          </select>
-        </label>
-      </Show>
-      <Show when={source() === 'global'}>
-        <label class="formula-field">
-          <span>{props.roleLabel} global source</span>
-          <select aria-label={`${props.roleLabel} global`} value=""
-            onChange={event => {
-              const id = event.currentTarget.value;
-              if (!id) return;
-              const variable = compatibleGlobals().find(item => item.id === id);
-              if (variable) props.onChange({ kind: 'global', variable: variable.id });
-            }}>
-            <option value="" disabled>Choose a compatible global</option>
-            <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
-          </select>
-        </label>
-      </Show>
-      <Show when={source() === 'fixed'}>
-        <label class="formula-field">
-          <span>{props.roleLabel} type</span>
-          <select ref={fixedSelect} aria-label={`${props.roleLabel} type`} value={fixedType()}
-            onChange={event => {
-              const nextType = event.currentTarget.value as FormulaType['type'];
-              setFixedType(nextType);
-              setFixedRaw('');
-              const option = compatibleFixed().find(item => item.type.type === nextType);
-              if (option?.type.type === 'money') setFixedCurrency(option.type.currency);
-              queueMicrotask(() => fixedInput?.focus());
-            }}>
-            <For each={compatibleFixed()}>{item => <option value={item.type.type}>{item.label}</option>}</For>
-          </select>
-        </label>
-        <Show when={fixedType() === 'ratio' || fixedType() === 'money'}>
-          <label class="formula-field">
-            <span>{props.roleLabel} value</span>
-            <input ref={fixedInput} aria-label={`${props.roleLabel} value`} inputmode="decimal"
-              placeholder="Enter a number" value={fixedRaw()}
-              onInput={event => commitFixedNumeric(event.currentTarget.value)} />
-          </label>
-        </Show>
-        <Show when={(fixedType() as string) === 'money'}>
-          <label class="formula-field">
-            <span>{props.roleLabel} currency</span>
-            <input aria-label={`${props.roleLabel} currency`} maxlength={3} placeholder="USD"
-              value={fixedCurrency()}
-              onInput={event => {
-                const next = event.currentTarget.value.trim().toUpperCase();
-                setFixedCurrency(next);
-                if (/^[A-Z]{3}$/.test(next)) {
-                  const value = parseNumericInput(fixedRaw(), false);
-                  if (value !== undefined) props.onChange({ kind: 'fixed', type: 'money', currency: next, value });
-                }
-              }} />
-          </label>
-        </Show>
-        <Show when={(fixedType() as string) === 'boolean'}>
-          <label class="formula-field">
-            <span>{props.roleLabel} value</span>
-            <select aria-label={`${props.roleLabel} value`} value=""
-              onChange={event => {
-                const value = event.currentTarget.value;
-                if (!value) return;
-                props.onChange({ kind: 'fixed', type: 'boolean', value: value === 'true' });
-              }}>
-              <option value="" disabled>Choose TRUE or FALSE</option>
-              <option value="true">TRUE</option>
-              <option value="false">FALSE</option>
-            </select>
-          </label>
-        </Show>
-        <Show when={(fixedType() as string) === 'text'}>
-          <label class="formula-field">
-            <span>{props.roleLabel} value</span>
-            <input ref={fixedInput} aria-label={`${props.roleLabel} value`} placeholder="Enter text"
-              value={fixedRaw()}
-              onInput={event => {
-                const raw = event.currentTarget.value;
-                setFixedRaw(raw);
-                if (raw.length) props.onChange({ kind: 'fixed', type: 'text', value: raw });
-              }} />
-          </label>
-        </Show>
-      </Show>
-      <Show when={props.onBuild}>
-        <button type="button" class="formula-build-calculation" onClick={props.onBuild}>Build a calculation</button>
-      </Show>
-      <Show when={props.onCancel}>
-        <button type="button" onClick={props.onCancel}>Cancel source change</button>
-      </Show>
-    </div>;
 }
 
 function OperatorRow(props: {
@@ -2920,48 +2760,58 @@ function OperatorRow(props: {
   };
   const operation = (): FormulaOperationChoice => props.node.kind === 'convert' ? 'convert' : props.node.operation;
   const operator = () => operationSymbol(operation());
-  const choices = createMemo(() => {
-    const current = props.node;
-    const context = props.context();
-    return formulaOperationItems.map(item => {
-      const candidate = candidateForOperation(current, item.value, context);
-      const removed = current.kind === 'binary' ? current.right : current.kind === 'convert' ? current.rate : undefined;
-      const typeReason = operationDisabledReason(candidate, props.expectation, context, props.path === 'operator');
-      const retainReason = candidate.kind === 'unary' && removed && !isSlot(removed)
-        ? 'Keep one input before choosing a one-input operation.' : '';
-      const reason = [typeReason, retainReason].filter(Boolean).join(' ');
-      return { ...item, compatible: !reason, reason, example: operationExample(item.value) };
-    });
+  const [retained, setRetained] = createSignal<'first' | 'second'>();
+  const secondInput = () => props.node.kind === 'binary' ? props.node.right
+    : props.node.kind === 'convert' ? props.node.rate : undefined;
+  const firstInput = () => props.node.kind === 'binary' ? props.node.left
+    : props.node.kind === 'convert' ? props.node.amount : props.node.operand;
+  const candidate = (value: FormulaOperationChoice) => {
+    const next = candidateForOperation(props.node, value, props.context());
+    if (next.kind !== 'unary' || !secondInput()) return next;
+    const operand = retained() === 'second' || (retained() === undefined && isSlot(firstInput()))
+      ? secondInput()! : firstInput();
+    return { ...next, operand };
+  };
+  const disabledReason = (next: EditorExpression) => {
+    const dropsFilled = next.kind === 'unary' && !isSlot(firstInput()) && secondInput() && !isSlot(secondInput()!);
+    return [
+      operationDisabledReason(next, props.expectation, props.context(), props.path === 'operator'),
+      dropsFilled && !retained() ? 'Keep one input before choosing a one-input operation.' : '',
+    ].filter(Boolean).join(' ');
+  };
+  createEffect(() => selected(), active => {
+    if (!active) { setQuery(''); setRetained(undefined); }
   });
-  const filteredChoices = createMemo(() => {
-    const q = query().trim().toLowerCase();
-    const matches = q
-      ? choices().filter(item => `${item.symbol} ${item.label} ${item.example}`.toLowerCase().includes(q))
-      : choices();
-    return [...matches.filter(item => item.compatible), ...matches.filter(item => !item.compatible)];
-  });
-  const groupedChoices = createMemo(() => groupFormulaOperations(filteredChoices()));
+  function closeChooser() {
+    if (!props.clearSelection()) return;
+    queueMicrotask(() => rowElement?.closest('.formula-canvas')?.querySelector<HTMLElement>('.formula-canvas-display')?.focus());
+  }
   function unwrapOperation(next: EditorExpression) {
     props.clearSelection(true);
     props.onChange(next);
   }
   function choose(value: FormulaOperationChoice) {
-    const choice = choices().find(item => item.value === value);
-    if (!choice?.compatible) return;
+    const next = candidate(value);
+    if (disabledReason(next)) return;
     const canvas = rowElement?.closest('.formula-canvas');
     const path = props.path;
-    props.onChange(candidateForOperation(props.node, value, props.context()));
+    const added = props.node.kind === 'unary' && (next.kind === 'binary' ? 'right' : next.kind === 'convert' ? 'rate' : undefined);
+    props.onChange(next);
+    setRetained(undefined);
     setQuery('');
     queueMicrotask(() => {
-      const button = Array.from(canvas?.querySelectorAll<HTMLButtonElement>('.formula-operator-button') ?? [])
-        .find(candidate => candidate.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath === path
-          && candidate.closest('[hidden]') === null && candidate.getClientRects().length > 0);
+      const parentPath = path.slice(0, Math.max(0, path.lastIndexOf('/')));
+      const focusPath = added ? childPath(parentPath, added) : path;
+      const targetClass = added ? '.formula-slot-button' : '.formula-operator-button';
+      const button = Array.from(canvas?.querySelectorAll<HTMLButtonElement>(
+        `[data-formula-path="${CSS.escape(focusPath)}"] > .formula-row-line > ${targetClass}`,
+      ) ?? []).find(candidate => candidate.closest('[hidden]') === null && candidate.getClientRects().length > 0);
       button?.focus();
     });
   }
 
   return <div ref={rowElement} class="formula-row formula-operator-row" role="group" aria-label="Operator slot"
-    data-formula-path={props.path}
+    data-formula-path={props.path} data-selected={selected() ? 'true' : undefined}
     onKeyDown={event => {
       if (event.key === 'Escape' && selected()) {
         event.preventDefault();
@@ -2996,7 +2846,7 @@ function OperatorRow(props: {
       </button>
     </div>
     <Show when={selected()}>
-      <div class="formula-inline-editor formula-operator-chooser">
+      <div class="formula-operator-change">
         <p class="formula-token-guidance" role="status">
           Choose an operation for the current operands.
           {requirementText(props.expectation) ? ` This slot ${requirementText(props.expectation)}.` : ''}
@@ -3024,48 +2874,49 @@ function OperatorRow(props: {
             </div>;
           })()}
         </Show>
-        <label class="formula-field">
-          <span class="sr-only">Search operations</span>
-          <input type="search" aria-label="Search operations" placeholder="Search operations…"
-            value={query()}
-            onInput={event => setQuery(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                rowElement?.querySelector<HTMLButtonElement>('.formula-operation-option:not(:disabled)')?.focus();
-              } else if (event.key === 'Enter') {
-                event.preventDefault();
-                const first = groupedChoices().flatMap(group => group.items).find(item => item.compatible);
-                if (first) choose(first.value);
-              }
-            }} />
-        </label>
-        <Show when={filteredChoices().length} fallback={<p class="muted">No matching operations.</p>}>
-          <div class="formula-operation-menu" role="group" aria-label="Operation chooser">
-            <For each={groupedChoices()}>{group =>
-              <div class="formula-operation-group" role="group" aria-label={`${group.category} operations`}>
-                <h4 class="formula-operation-group-title">{group.category}</h4>
-                <For each={group.items}>{item =>
-                  <button type="button" class="formula-operation-option" disabled={!item.compatible}
-                    aria-disabled={!item.compatible ? 'true' : undefined}
-                    aria-current={item.value === operation() ? 'true' : undefined}
-                    title={item.example}
-                    onClick={() => choose(item.value)}>
-                    <span class="formula-operation-symbol">{item.symbol}</span>
-                    <strong>{item.label}</strong>
-                    <code class="formula-operation-example">{item.example}</code>
-                    <Show when={item.reason}>
-                      <span class="formula-operation-reason">{item.reason}</span>
-                    </Show>
-                  </button>
-                }</For>
-              </div>
-            }</For>
-          </div>
+        <Show when={secondInput() && !isSlot(secondInput()!) && !isSlot(firstInput())}>
+          <label class="formula-field">
+            <span>Input to keep for a one-input operation</span>
+            <select value={retained() ?? ''} onChange={event => {
+              const value = event.currentTarget.value;
+              setRetained(value === 'first' || value === 'second' ? value : undefined);
+            }}>
+              <option value="">Choose an input</option>
+              <option value="first">{formatStructuredOperand(firstInput(), props.context())}</option>
+              <option value="second">{formatStructuredOperand(secondInput()!, props.context())}</option>
+            </select>
+          </label>
         </Show>
+        <OperationChooser node={props.node} path={props.path} expectation={props.expectation}
+          context={props.context} query={query()} setQuery={setQuery}
+          change={candidate} disabledReason={disabledReason} currentOperation={operation()}
+          onChoose={value => value ? choose(value) : closeChooser()} />
       </div>
     </Show>
   </div>;
+}
+
+function GlobalValueField(props: {
+  label: string;
+  value?: ProjectVariable['id'];
+  variables: readonly ProjectVariable[];
+  context: ContextGetter;
+  onChange: (id: ProjectVariable['id']) => void;
+  hideLabel?: boolean;
+}) {
+  return <label class="formula-field">
+    <span class={props.hideLabel ? 'sr-only' : undefined}>{props.label}</span>
+    <select aria-label={props.label} value={props.value ?? ''} onChange={event => {
+      const value = event.currentTarget.value;
+      if (value) props.onChange(value as ProjectVariable['id']);
+    }}>
+      <Show when={!props.value}><option value="" disabled>Choose a compatible global</option></Show>
+      <Show when={props.value && !props.variables.some(variable => variable.id === props.value)}>
+        <option value={props.value}>{props.context().variablesById.get(props.value!)?.name ?? 'Unavailable'} (incompatible)</option>
+      </Show>
+      <For each={props.variables}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
+    </select>
+  </label>;
 }
 
 function LeafEditor(props: {
@@ -3074,6 +2925,10 @@ function LeafEditor(props: {
   readonly roleLabel: string;
   readonly expectation: Expectation;
   readonly selected: boolean;
+  readonly pendingSource?: ValueSource;
+  readonly onCancel: () => void;
+  readonly compatibleColumns: readonly Column[];
+  readonly compatibleGlobals: readonly ProjectVariable[];
   readonly context: ContextGetter;
   readonly onChange: (next: EditorExpression) => void;
   readonly reportInvalid: ReportInvalid;
@@ -3084,16 +2939,36 @@ function LeafEditor(props: {
   const [invalidCurrency, setInvalidCurrency] = createSignal(false);
   const invalid = () => invalidValue() || invalidCurrency();
   const context = () => props.context();
-  const visibleColumns = () => context().visible;
-  const compatibleColumns = createMemo(() => visibleColumns().filter(column => matchesExpectation(columnType(column), props.expectation)));
-  const compatibleGlobals = createMemo(() => context().variables.filter(variable => matchesExpectation(variableType(variable), props.expectation)));
-  const columnId = () => props.node.kind === 'column' ? props.node.column : undefined;
-  const globalId = () => props.node.kind === 'global' ? props.node.variable : undefined;
-  const fixed = () => props.node.kind === 'fixed' ? props.node as FormulaFixed : undefined;
+  const compatibleColumns = () => props.compatibleColumns;
+  const compatibleGlobals = () => props.compatibleGlobals;
+  const source = () => props.pendingSource ?? props.node.kind;
+  const columnId = () => !props.pendingSource && props.node.kind === 'column' ? props.node.column : undefined;
+  const globalId = () => !props.pendingSource && props.node.kind === 'global' ? props.node.variable : undefined;
+  const [draftFixed, setDraftFixed] = createSignal<FormulaFixed>();
+  const [pendingNumber, setPendingNumber] = createSignal<number>();
+  createEffect(() => props.pendingSource, source => {
+    setPendingNumber(undefined);
+    if (source !== 'fixed') { setDraftFixed(undefined); return; }
+    const option = fixedTypes.find(item => matchesExpectation(selectedFixedType(item.type), props.expectation));
+    if (option) setDraftFixed(formulaTypeOfFixed(selectedFixedType(option.type)));
+  });
+  const fixed = () => props.pendingSource === 'fixed' ? draftFixed()
+    : props.node.kind === 'fixed' ? props.node : undefined;
   function fixedChange(patch: Partial<FormulaFixed>) {
-    const current = props.node;
-    if (current.kind !== 'fixed') return;
-    props.onChange({ ...current, ...patch } as EditorExpression);
+    const current = fixed();
+    if (!current) return;
+    const next = { ...current, ...patch } as FormulaFixed;
+    if (props.pendingSource) {
+      if (next.type === 'money' && 'currency' in patch) {
+        setDraftFixed(next);
+        const value = pendingNumber();
+        if (value !== undefined && !invalidValue()) props.onChange({ ...next, value });
+        return;
+      }
+      if (next.type === 'money' && invalidCurrency()) { setPendingNumber(next.value); return; }
+      if (next.type === 'text' && next.value === '') return;
+    }
+    props.onChange(next);
   }
   function selectedFixedType(type: FormulaType['type']): FormulaType {
     return fixedTypeForSource(props.expectation, type);
@@ -3101,6 +2976,7 @@ function LeafEditor(props: {
   function changeFixedType(type: FormulaType['type']) {
     const current = fixed();
     const next = formulaTypeOfFixed(selectedFixedType(type));
+    if (props.pendingSource) { setPendingNumber(undefined); setDraftFixed(next); return; }
     props.onChange(current && typeof current.value === 'number' && (next.type === 'money' || next.type === 'ratio')
       ? { ...next, value: current.value }
       : next);
@@ -3159,7 +3035,7 @@ function LeafEditor(props: {
 
   return <Show when={props.selected || invalid()}>
     <div ref={editorElement} class="formula-inline-editor" hidden={!props.selected}>
-      <Show when={props.node.kind === 'column'}>
+      <Show when={source() === 'column'}>
         <label class="formula-field">
           <span class="sr-only">{props.roleLabel} column</span>
           <select aria-label={`${props.roleLabel} column`} value={columnId() ?? ''}
@@ -3168,9 +3044,10 @@ function LeafEditor(props: {
               if (!id) return;
               props.onChange({ kind: 'column', column: id as ColumnId }); restoreTokenFocus();
             }}>
+            <Show when={props.pendingSource}><option value="" disabled>Choose a compatible column</option></Show>
             <Show when={columnId() !== undefined && !compatibleColumns().some(column => column.id === columnId())}>
               <option value={columnId() ?? ''}>
-                {visibleColumns().find(column => column.id === columnId())?.label ?? 'Unavailable'} (incompatible)
+                {context().columnsById.get(columnId()!)?.label ?? 'Unavailable'} (incompatible)
               </option>
             </Show>
             <For each={compatibleColumns()}>{column => <option value={column.id}>{column.label}</option>}</For>
@@ -3180,26 +3057,10 @@ function LeafEditor(props: {
           <p class="formula-token-guidance" role="status">No compatible columns for this slot.</p>
         </Show>
       </Show>
-      <Show when={props.node.kind === 'global'}>
-        <label class="formula-field">
-          <span class="sr-only">{props.roleLabel} global</span>
-          <select aria-label={`${props.roleLabel} global`} value={globalId() ?? ''}
-            onChange={event => {
-              const id = event.currentTarget.value;
-              if (!id) return;
-              props.onChange({ kind: 'global', variable: id as ProjectVariable['id'] }); restoreTokenFocus();
-            }}>
-            <Show when={globalId() !== undefined && !compatibleGlobals().some(variable => variable.id === globalId())}>
-              <option value={globalId() ?? ''}>
-                {context().variablesById.get(globalId() as ProjectVariable['id'])?.name ?? 'Unavailable'} (incompatible)
-              </option>
-            </Show>
-            <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
-          </select>
-        </label>
-        <Show when={!compatibleGlobals().length}>
-          <p class="formula-token-guidance" role="status">No compatible globals for this slot.</p>
-        </Show>
+      <Show when={source() === 'global'}>
+        <GlobalValueField label={`${props.roleLabel} global`} hideLabel value={globalId()}
+          variables={compatibleGlobals()} context={props.context}
+          onChange={variable => { props.onChange({ kind: 'global', variable }); restoreTokenFocus(); }} />
       </Show>
       <Show when={fixed()}>{fixed =>
         <>
@@ -3213,7 +3074,7 @@ function LeafEditor(props: {
           </label>
           <Show when={fixed().type === 'money' || fixed().type === 'ratio'
             ? fixed() as Extract<FormulaFixed, { type: 'money' | 'ratio' }> : undefined}>{numeric =>
-            <GuidedField label={`${props.roleLabel} value`} value={numericDisplay(numeric().value)}
+            <GuidedField label={`${props.roleLabel} value`} value={props.pendingSource ? '' : numericDisplay(numeric().value)}
               kind={numeric().type} reportInvalid={props.reportInvalid} hideLabel placeholder="Enter a number"
               onInvalidChange={setInvalidValue}
               onChange={value => fixedChange({ value: Number(value) })} />
@@ -3228,8 +3089,9 @@ function LeafEditor(props: {
             <label class="formula-field">
               <span class="sr-only">{props.roleLabel} value</span>
               <select aria-label={`${props.roleLabel} value`}
-                value={fixed()?.type === 'boolean' ? String(fixed()?.value) : 'false'}
+                value={props.pendingSource ? '' : String(fixed()?.value)}
                 onChange={event => { fixedChange({ value: event.currentTarget.value === 'true' }); restoreTokenFocus(); }}>
+                <Show when={props.pendingSource}><option value="" disabled>Choose TRUE or FALSE</option></Show>
                 <option value="true">TRUE</option><option value="false">FALSE</option>
               </select>
             </label>
@@ -3244,6 +3106,9 @@ function LeafEditor(props: {
           </Show>
         </>
       }</Show>
+      <Show when={props.pendingSource}>
+        <button type="button" onClick={props.onCancel}>Cancel source change</button>
+      </Show>
       <Show when={completion()}>{current =>
         <div class="formula-token-completion">
           <span class="formula-completion-prefix" aria-hidden="true">{current().opening}</span>
@@ -3403,7 +3268,7 @@ function RangeChildren(props: TreeProps & {
         type: cutoff.type === 'money' ? { type: 'money', currency: cutoff.currency } : { type: 'ratio' },
       };
     }
-    const variable = context().variables.find(item => item.id === cutoff.variable);
+    const variable = context().variablesById.get(cutoff.variable);
     if (!variable) return { isGlobal: true, error: `Unknown global ID ${JSON.stringify(cutoff.variable)}.` };
     const type = variableType(variable);
     if (type.type !== 'ratio') return { isGlobal: true, error: 'Range cutoff globals must be numeric.' };
@@ -3473,11 +3338,11 @@ function RangeChildren(props: TreeProps & {
     const last = range().branches.at(-1);
     return last && firstIssue() < 0 ? `> ${formatCutoffValue(resolveCutoff(last.cutoff))}` : undefined;
   };
-  const compatibleGlobals = () => {
+  const compatibleGlobals = createMemo(() => {
     const selector = selectorType();
     return context().variables.filter(variable => sameType(variableType(variable), selector ?? { type: 'ratio' }));
-  };
-  function defaultCutoff(): FormulaCutoff {
+  });;
+  function defaultCutoff(): Extract<FormulaCutoff, { kind: 'fixed' }> {
     const selector = selectorType();
     if (selector?.type === 'money') return { kind: 'fixed', type: 'money', currency: selector.currency, value: 0 };
     return { kind: 'fixed', type: 'ratio', value: 0 };
@@ -3487,11 +3352,6 @@ function RangeChildren(props: TreeProps & {
       ...range(),
       branches: range().branches.map((branch, i) => i === index ? replaceBranch(branch, patch) : branch),
     });
-  }
-  function cutoffSource(index: number, source: 'fixed' | 'global') {
-    if (source === 'fixed') { updateBranch(index, { cutoff: defaultCutoff() }); return; }
-    const variable = compatibleGlobals()[0];
-    if (variable) updateBranch(index, { cutoff: { kind: 'global', variable: variable.id } });
   }
   function addCutoff() {
     const branches = range().branches;
@@ -3534,7 +3394,7 @@ function RangeChildren(props: TreeProps & {
   return <div class="formula-range" role="group" aria-label="Range switch expression">
     <FormulaRow node={range().selector} path={childPath(props.path, 'selector')} depth={props.depth}
       roleLabel="Compare" visibleLabel="Compare" expectation="numeric"
-      context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
       onChange={changeSelector} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
       expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
     <div class="range-rows">
@@ -3549,14 +3409,23 @@ function RangeChildren(props: TreeProps & {
           const current = props.selection();
           return current?.kind === 'cutoff' && current.path === props.path && current.index === index();
         };
+        const [pendingSource, setPendingSource] = createSignal<'fixed' | 'global'>();
+        const editingFixed = () => (pendingSource() ?? cutoff().kind) === 'fixed';
+        let cutoffRow: HTMLDivElement | undefined;
+        createEffect(cutoffSelected, selected => { if (!selected) setPendingSource(undefined); });
+        function cancelSourceChange() {
+          setPendingSource(undefined);
+          queueMicrotask(() => cutoffRow?.querySelector<HTMLSelectElement>('.range-cutoff-source')?.focus());
+        }
         const cutoffText = () => formatFormula(cutoff(), context());
         return <div class="range-row" role="group" aria-label={`Range row ${number()}`}>
-          <div class="formula-row formula-cutoff-row" role="group" aria-label={`Cutoff ${number()} slot`}
-            data-formula-path={cutoffPath()}
+          <div ref={cutoffRow} class="formula-row formula-cutoff-row" role="group" aria-label={`Cutoff ${number()} slot`}
+            data-formula-path={cutoffPath()} data-selected={cutoffSelected() ? 'true' : undefined}
             onKeyDown={event => {
               if (event.key === 'Escape' && cutoffSelected()) {
                 event.preventDefault();
                 event.stopPropagation();
+                if (pendingSource()) { cancelSourceChange(); return; }
                 const row = event.currentTarget;
                 props.clearSelection();
                 queueMicrotask(() =>
@@ -3591,31 +3460,48 @@ function RangeChildren(props: TreeProps & {
                 </p>
                 <label class="formula-field">
                   <span>Source</span>
-                  <select aria-label={`Cutoff ${number()} source`} value={cutoff().kind}
-                    onChange={event => cutoffSource(index(), event.currentTarget.value as 'fixed' | 'global')}>
+                  <select class="range-cutoff-source" aria-label={`Cutoff ${number()} source`}
+                    value={pendingSource() ?? cutoff().kind}
+                    onChange={event => {
+                      const source = event.currentTarget.value === 'global' ? 'global' : 'fixed';
+                      setPendingSource(source === cutoff().kind ? undefined : source);
+                      queueMicrotask(() => cutoffRow?.querySelector<HTMLElement>(source === 'global'
+                        ? '.range-cutoff-global select' : '.range-cutoff input')?.focus());
+                    }}>
                     <option value="fixed">Fixed</option>
                     <option value="global" disabled={!compatibleGlobals().length}>Global</option>
                   </select>
                 </label>
-                <Show when={fixedCutoff()} fallback={
-                  <label class="formula-field">
-                    <span>Global</span>
-                    <select aria-label={`Cutoff ${number()} global`} value={globalCutoff()?.variable ?? ''}
-                      onChange={event => updateBranch(index(), { cutoff: { kind: 'global', variable: event.currentTarget.value as ProjectVariable['id'] } })}>
-                      <option value="">Select a global</option>
-                      <For each={compatibleGlobals()}>{variable => <option value={variable.id}>{variable.name}</option>}</For>
-                    </select>
-                  </label>
-                }>{fixed => <>
-                  <GuidedField label={`Cutoff ${number()} value`} value={numericDisplay(fixed().value)}
-                    kind={fixed().type} reportInvalid={props.reportInvalid} placeholder="Enter a number"
-                    onChange={value => updateBranch(index(), { cutoff: { ...fixed(), value: Number(value) } })} />
-                  <Show when={fixed().type === 'money' && fixed() as Extract<FormulaCutoff, { kind: 'fixed'; type: 'money' }>}>{money =>
+                <Show when={!compatibleGlobals().length}>
+                  <SourceInfo label="Global" reason="No compatible globals. Choose a project global with the selector’s unit or currency." />
+                </Show>
+                <Show when={editingFixed()} fallback={
+                  <div class="range-cutoff-global">
+                    <GlobalValueField label={`Cutoff ${number()} global`} value={globalCutoff()?.variable}
+                      variables={compatibleGlobals()} context={props.context}
+                      onChange={variable => {
+                        updateBranch(index(), { cutoff: { kind: 'global', variable } });
+                        setPendingSource(undefined);
+                      }} />
+                  </div>
+                }>
+                  <GuidedField label={`Cutoff ${number()} value`}
+                    value={pendingSource() ? '' : numericDisplay(fixedCutoff()?.value ?? 0)}
+                    kind={(fixedCutoff() ?? defaultCutoff()).type} reportInvalid={props.reportInvalid}
+                    placeholder="Enter a number"
+                    onChange={value => {
+                      updateBranch(index(), { cutoff: { ...(fixedCutoff() ?? defaultCutoff()), value: Number(value) } });
+                      setPendingSource(undefined);
+                    }} />
+                  <Show when={fixedCutoff()?.type === 'money' && fixedCutoff() as Extract<FormulaCutoff, { kind: 'fixed'; type: 'money' }>}>{money =>
                     <GuidedField label={`Cutoff ${number()} currency`} value={money().currency}
-                      kind="currency" reportInvalid={props.reportInvalid}
+                      kind="currency" reportInvalid={props.reportInvalid} placeholder="USD"
                       onChange={currency => updateBranch(index(), { cutoff: { ...money(), currency: String(currency) } })} />
                   }</Show>
-                </>}</Show>
+                </Show>
+                <Show when={pendingSource()}>
+                  <button type="button" onClick={cancelSourceChange}>Cancel source change</button>
+                </Show>
                 <button type="button" class="range-remove" aria-label={`Remove cutoff ${number()}`}
                   onClick={() => removeCutoff(index())}>Remove</button>
               </div>
@@ -3624,7 +3510,7 @@ function RangeChildren(props: TreeProps & {
           <FormulaRow node={branch().result} path={childPath(props.path, `branches/${index()}/result`)} depth={props.depth}
             roleLabel={`Return ${number()}`} visibleLabel={`Return ${number()}`}
             expectation={childExpectation(range(), 'return', context())}
-            context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+            context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
             onChange={result => updateBranch(index(), { result })}
             reportInvalid={props.reportInvalid} renderTag={props.renderTag}
             expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />
@@ -3636,7 +3522,7 @@ function RangeChildren(props: TreeProps & {
     <Show when={otherwiseInterval()}>{intervalText => <p class="range-interval">Otherwise {intervalText()}</p>}</Show>
     <FormulaRow node={range().otherwise} path={childPath(props.path, 'otherwise')} depth={props.depth}
       roleLabel="Otherwise" visibleLabel="Otherwise" expectation={childExpectation(range(), 'otherwise', context())}
-      context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
       onChange={otherwise => props.onChange({ ...range(), otherwise })}
       reportInvalid={props.reportInvalid} renderTag={props.renderTag}
       expandedPaths={props.expandedPaths} togglePath={props.togglePath} applyOperation={props.applyOperation} />

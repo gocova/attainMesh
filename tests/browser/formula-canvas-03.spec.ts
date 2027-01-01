@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
-import { chooseOperation } from './formula-helpers';
+import { useFormula, chooseOperation } from './formula-helpers';
 import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -94,7 +94,7 @@ test('builds a nested generated-column multiplication, folds operands independen
 
   // Wrap the right operand from its focused editor, then complete the unfinished input.
   await token(page, '[Quota]', 'Right operand').click();
-  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await useFormula(page);
   await chooseOperation(page, 'multiply');
   await expect(compact(page)).toHaveText('[Draw] * ([Quota] * …)');
   const rightSlot = form(page).locator('.formula-slot-editor');
