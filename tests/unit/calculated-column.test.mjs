@@ -166,3 +166,36 @@ test('relaxed legacy money arithmetic matches saved formula payloads and replays
     assert.deepEqual(replay.outputs.get(lineage.outputNode).table, view.table);
   }
 });
+
+test('saved CONVERT formula payloads persist target currency, validate operands and replay', () => {
+  const { seeded, table, root } = sample();
+  const convert = (amount, rate, currency) => ({
+    kind: 'calculate-column', id: 'converted', label: 'Converted',
+    formula: { version: 1, expression: { kind: 'convert', amount, rate, currency } },
+  });
+  const command = convert(
+    { kind: 'column', column: 'a' },
+    { kind: 'fixed', type: 'ratio', value: 0.5 },
+    'EUR',
+  );
+  const draft = commitTableCommand(seeded, table.id, root.id, command, id);
+  const view = getTableRevision(draft, table.id);
+  const column = view.table.columns.at(-1);
+  assert.equal(column.type, 'money');
+  assert.equal(column.currency, 'EUR');
+  assert.deepEqual(column.formula.expression, command.formula.expression);
+  assert.deepEqual(view.table.rows.map(row => row.cells.converted), [5, 0, null]);
+  const lineage = compileTableLineage(draft.project.tableGraph, table.id, view.id);
+  const replay = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
+  assert.deepEqual(replay.outputs.get(lineage.outputNode).table, view.table);
+
+  assert.throws(() => commitTableCommand(seeded, table.id, root.id,
+    convert({ kind: 'column', column: 'ratio' }, { kind: 'fixed', type: 'ratio', value: 0.5 }, 'EUR'), id),
+  /CONVERT amount must be money/);
+  assert.throws(() => commitTableCommand(seeded, table.id, root.id,
+    convert({ kind: 'column', column: 'a' }, { kind: 'column', column: 'a' }, 'EUR'), id),
+  /CONVERT rate must be a ratio/);
+  assert.throws(() => commitTableCommand(seeded, table.id, root.id,
+    convert({ kind: 'column', column: 'a' }, { kind: 'fixed', type: 'ratio', value: 0.5 }, 'eur'), id),
+  /three-letter target currency/);
+});

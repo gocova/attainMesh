@@ -504,6 +504,98 @@ test('calculated arithmetic covers the ratio and money matrix with MIN and MAX',
   }
 });
 
+test('CONVERT multiplies money by a ratio rate and preserves target currency through payloads', () => {
+  const ctx = context();
+  const fixedConvert = prepareOk('CONVERT([usd], 0.92, "EUR")', ctx);
+  assert.deepEqual(fixedConvert.prepared.type, { type: 'money', currency: 'EUR' });
+  assert.equal(evalWith(fixedConvert, { usd: 100 }), 92);
+  assert.deepEqual(fixedConvert.prepared.dependencies, { columns: ['usd'], variables: [] });
+  assert.equal(roundTrip('CONVERT([usd], 0.92, "EUR")', ctx), 'CONVERT([usd], 0.92, "EUR")');
+
+  const globalConvert = prepareOk('CONVERT([usd], {global_ratio}, "EUR")', ctx);
+  assert.deepEqual(globalConvert.prepared.type, { type: 'money', currency: 'EUR' });
+  assert.equal(evalWith(globalConvert, { usd: 100 }), 60);
+  assert.deepEqual(globalConvert.prepared.dependencies, { columns: ['usd'], variables: ['g_ratio'] });
+
+  const columnConvert = prepareOk('CONVERT([usd], [score], "JPY")', ctx);
+  assert.deepEqual(columnConvert.prepared.type, { type: 'money', currency: 'JPY' });
+  assert.equal(evalWith(columnConvert, { usd: 100, score: 4 }), 400);
+
+  const nested = prepareOk('CONVERT(CONVERT([usd], 2, "EUR"), 0.5, "GBP")', ctx);
+  assert.deepEqual(nested.prepared.type, { type: 'money', currency: 'GBP' });
+  assert.equal(evalWith(nested, { usd: 100 }), 100);
+  assert.equal(evalWith(prepareOk('CONVERT([usd], 0.92, "EUR") + MONEY(8, "EUR")', ctx), { usd: 100 }), 100);
+
+  // Equality includes the target as well as both operands.
+  const payload = { version: formulaVersion, expression: fixedConvert.expression };
+  assert.equal(validateFormulaPayload(payload).ok, true);
+  assert.equal(formulaEquals(fixedConvert.expression, bindOk('CONVERT([usd], 0.92, "EUR")', ctx).expression), true);
+  assert.equal(formulaEquals(fixedConvert.expression, { ...fixedConvert.expression, currency: 'GBP' }), false);
+  assert.deepEqual(formulaDependencies(nested.expression), { columns: ['usd'], variables: [] });
+  for (const malformed of [
+    { kind: 'convert', amount: { kind: 'column', column: 'usd' }, rate: { kind: 'fixed', type: 'ratio', value: 1 }, currency: 'usd' },
+    { kind: 'convert', amount: { kind: 'column', column: 'usd' }, rate: { kind: 'fixed', type: 'ratio', value: 1 }, currency: 'EUR', extra: true },
+    { kind: 'convert', amount: { kind: 'column', column: 'usd' }, rate: { kind: 'fixed', type: 'ratio', value: 1 } },
+  ]) {
+    assert.equal(validateFormulaExpression(malformed).ok, false, JSON.stringify(malformed));
+  }
+
+  // Null amount and rate propagate; a null amount skips reading the rate.
+  assert.equal(evalWith(prepareOk('CONVERT([usd], 0.92, "EUR")', ctx), { usd: null }), null);
+  assert.equal(evalWith(prepareOk('CONVERT([usd], [score], "EUR")', ctx), { usd: 100, score: null }), null);
+  const guardedReader = id => { if (id === 'score') throw new Error('skipped rate read'); return null; };
+  assert.equal(evaluateFormula(prepareOk('CONVERT([usd], [score], "EUR")', ctx).prepared, guardedReader), null);
+
+  // Target and operand diagnostics are specific and located.
+  for (const [text, pattern] of [
+    ['CONVERT([usd], 0.92, [score])', /quoted three-letter target currency/],
+    ['CONVERT([usd], 0.92, "US")', /three uppercase letters/],
+    ['CONVERT([usd], 0.92, 1)', /quoted three-letter target currency/],
+    ['CONVERT([usd], 0.92)', /CONVERT requires an amount, a rate, and a target currency/],
+  ]) {
+    const parsed = parseFormula(text);
+    assert.equal(parsed.ok, false, text);
+    assert.match(parsed.diagnostics[0].message, pattern, text);
+    assert.ok(parsed.diagnostics[0].span, text);
+  }
+  for (const [text, pattern] of [
+    ['CONVERT([quota], 0.92, "EUR")', /CONVERT amount must be money/],
+    ['CONVERT([note], 0.92, "EUR")', /CONVERT amount must be money/],
+    ['CONVERT([usd], [usd2], "EUR")', /CONVERT rate must be a ratio/],
+    ['CONVERT([usd], [approved], "EUR")', /CONVERT rate must be a ratio/],
+    ['CONVERT([usd], [note], "EUR")', /CONVERT rate must be a ratio/],
+  ]) {
+    const failure = prepareFail(text, ctx);
+    assert.equal(failure.stage, 'prepare', text);
+    assert.match(failure.diagnostics[0].message, pattern, text);
+    assert.ok(failure.diagnostics[0].span, text);
+  }
+
+  // Zero/negative rates and overflow produce nulls with attributed warnings.
+  const zero = createFormulaWarningCollector('out');
+  assert.equal(evalWith(prepareOk('CONVERT([usd], 0, "EUR")', ctx, { outputColumn: 'out' }),
+    { usd: 100 }, { warnings: zero, row: 'r1' }), null);
+  assert.deepEqual(zero.warnings(), [{ code: 'numeric-domain', count: 1, columnId: 'out' }]);
+  const negativeContext = context({ variables: [...structuredClone(variables), { id: 'neg', name: 'neg', type: 'number', value: -0.5 }] });
+  const negative = createFormulaWarningCollector('out');
+  assert.equal(evalWith(prepareOk('CONVERT([usd], {neg}, "EUR")', negativeContext, { outputColumn: 'out' }),
+    { usd: 100 }, { warnings: negative, row: 'r1' }), null);
+  assert.deepEqual(negative.warnings(), [{ code: 'numeric-domain', count: 1, columnId: 'out' }]);
+  const overflow = createFormulaWarningCollector('out');
+  assert.equal(evalWith(prepareOk('CONVERT([usd], 1e308, "EUR")', ctx, { outputColumn: 'out' }),
+    { usd: 1e308 }, { warnings: overflow, row: 'r1' }), null);
+  assert.deepEqual(overflow.warnings(), [{ code: 'non-finite', count: 1, columnId: 'out' }]);
+  const invalidRead = createFormulaWarningCollector('out');
+  assert.equal(evalWith(columnConvert, { usd: 100, score: Infinity }, { warnings: invalidRead, row: 'r1' }), null);
+  assert.deepEqual(invalidRead.warnings(), [{ code: 'non-finite', count: 1, columnId: 'out' }]);
+
+  // Skipped branches do not warn.
+  const lazy = createFormulaWarningCollector('out');
+  assert.equal(evalWith(prepareOk('TRUE ? CONVERT([usd], 0.5, "EUR") : CONVERT([usd], 0, "EUR")', ctx,
+    { outputColumn: 'out' }), { usd: 100 }, { warnings: lazy, row: 'r1' }), 50);
+  assert.deepEqual(lazy.warnings(), []);
+});
+
 test('evaluation is lazy, propagates missing values, reports warnings once per row/code, and warns only for executed branches', () => {
   const ctx = context();
   const lazyConditional = prepareOk('IF(FALSE, 1 / 0, 7)', ctx);

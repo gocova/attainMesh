@@ -3,7 +3,7 @@ import { addColumnButton, cell, editCell } from './grid-helpers';
 import { createPhaseProbe, type PhaseProbe } from './worker-benchmark-probe';
 import { setStructuredFormula } from './formula-helpers';
 
-async function setup(page: Page) {
+async function setup(page: Page, formula = '[Expected] * {Factor}', name = 'Score') {
   await page.setViewportSize({ width: 2200, height: 1100 });
   await page.addInitScript(() => {
     let id = 0;
@@ -38,11 +38,11 @@ async function setup(page: Page) {
   await addColumnButton(page).click();
   await page.getByRole('group', { name: 'Add column options' }).getByRole('button', { name: 'Calculated column' }).click();
   const calculated = page.getByRole('form', { name: 'Calculated column settings' });
-  await calculated.getByLabel('Column name').fill('Score');
-  await setStructuredFormula(page, '[Expected] * {Factor}');
+  await calculated.getByLabel('Column name').fill(name);
+  await setStructuredFormula(page, formula);
   await expect(calculated.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
   await calculated.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Score: Formula/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: new RegExp(`${name}: Formula`) })).toBeVisible();
 }
 
 const preview = (page: Page) => page.getByRole('region', { name: 'World table preview' });
@@ -131,4 +131,39 @@ test('formula-aware world preview renders, reuses pages, and replays after a glo
   } finally {
     probe.close();
   }
+});
+
+test('captured global rate replay keeps the original CONVERT rate after the draft global changes', async ({ page }) => {
+  const open = () => page.getByRole('button', { name: 'Preview world', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'World table preview' });
+  const previewGrid = preview.getByRole('treegrid');
+  const status = preview.getByRole('status');
+  await setup(page, 'CONVERT([Expected] * MONEY(100, "USD"), {Factor}, "EUR")', 'Converted');
+  await home(page);
+  await page.getByLabel('World count').fill('4');
+  await page.getByLabel('Batch size').fill('2');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  await page.getByRole('button', { name: 'View table', exact: true }).click();
+  await open();
+  await expect(preview).toContainText('Completed run');
+  await expect(status).toHaveText('World 1 of 4 · Rows 1–100 of 230');
+  await expect(cell(previewGrid, 3, 0)).toHaveText('100');
+  await expect(cell(previewGrid, 3, 1)).toHaveText('200');
+  await expect(cell(previewGrid, 3, 2)).toHaveText('300');
+
+  // The draft uses the new global rate while the captured run keeps the original rate.
+  await page.getByRole('button', { name: 'Project variables', exact: true }).click();
+  const sheet = page.getByRole('region', { name: 'Project variables sheet' });
+  await editCell(sheet.getByRole('treegrid'), 2, 0, '1');
+  await page.getByRole('group', { name: 'Data tables' }).getByRole('button', { name: 'roster' }).click();
+  await expect(preview).toContainText('Draft preview');
+  await expect(status).toHaveText('World 1 of 4 · Rows 1–100 of 230');
+  await expect(cell(previewGrid, 3, 0)).toHaveText('200');
+  await expect(cell(previewGrid, 3, 1)).toHaveText('400');
+  await preview.getByRole('button', { name: 'Replay captured table' }).click();
+  await expect(preview).toContainText('Captured run');
+  await expect(cell(previewGrid, 3, 0)).toHaveText('100');
+  await expect(cell(previewGrid, 3, 1)).toHaveText('200');
+  await expect(cell(previewGrid, 3, 2)).toHaveText('300');
 });

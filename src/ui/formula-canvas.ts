@@ -6,7 +6,7 @@ export type { FormulaToken, FormulaTokenKind } from './formula-tokens.ts';
 
 export function isCompositeFormula(expression: FormulaExpression): boolean {
   return expression.kind === 'unary' || expression.kind === 'binary'
-    || expression.kind === 'conditional' || expression.kind === 'range';
+    || expression.kind === 'conditional' || expression.kind === 'convert' || expression.kind === 'range';
 }
 
 /**
@@ -37,6 +37,9 @@ export function formatStructuredFormula(expression: FormulaExpression, context: 
     }
     if (node.kind === 'conditional') {
       return `${formatOperand(node.condition)} ? ${formatOperand(node.then)} : ${formatOperand(node.else)}`;
+    }
+    if (node.kind === 'convert') {
+      return `CONVERT(${formatOperand(node.amount)}, ${formatOperand(node.rate)}, ${JSON.stringify(node.currency)})`;
     }
     if (node.kind === 'range') {
       const parts = [
@@ -71,6 +74,8 @@ export function formulaNodeAtPath(root: FormulaExpression | undefined, path: str
     if (current.kind === 'conditional' && segment === 'condition') { current = current.condition; continue; }
     if (current.kind === 'conditional' && segment === 'then') { current = current.then; continue; }
     if (current.kind === 'conditional' && segment === 'else') { current = current.else; continue; }
+    if (current.kind === 'convert' && segment === 'amount') { current = current.amount; continue; }
+    if (current.kind === 'convert' && segment === 'rate') { current = current.rate; continue; }
     if (current.kind === 'range' && segment === 'selector') { current = current.selector; continue; }
     if (current.kind === 'range' && segment === 'otherwise') { current = current.otherwise; continue; }
     if (current.kind === 'range' && segment === 'branches') {
@@ -93,6 +98,7 @@ export function containsFormulaNode(root: FormulaExpression | undefined, target:
   if (root.kind === 'conditional') {
     return containsFormulaNode(root.condition, target) || containsFormulaNode(root.then, target) || containsFormulaNode(root.else, target);
   }
+  if (root.kind === 'convert') return containsFormulaNode(root.amount, target) || containsFormulaNode(root.rate, target);
   if (root.kind === 'range') {
     return containsFormulaNode(root.selector, target) || root.branches.some(branch => containsFormulaNode(branch.result, target))
       || containsFormulaNode(root.otherwise, target);
@@ -120,6 +126,11 @@ export function replaceFormulaNode(
     const elseExpr = replaceFormulaNode(root.else, target, replacement);
     return condition === root.condition && thenExpr === root.then && elseExpr === root.else
       ? root : { ...root, condition, then: thenExpr, else: elseExpr };
+  }
+  if (root.kind === 'convert') {
+    const amount = replaceFormulaNode(root.amount, target, replacement);
+    const rate = replaceFormulaNode(root.rate, target, replacement);
+    return amount === root.amount && rate === root.rate ? root : { ...root, amount, rate };
   }
   if (root.kind === 'range') {
     const selector = replaceFormulaNode(root.selector, target, replacement);

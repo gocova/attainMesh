@@ -1,12 +1,12 @@
 import type { Calculation, Cell, Column, ColumnId, ProjectVariable, VariableId } from '../model/project.ts';
 import type {
-  FormulaBinary, FormulaBinaryOperation, FormulaColumn, FormulaConditional, FormulaCutoff, FormulaExpression,
+  FormulaBinary, FormulaBinaryOperation, FormulaColumn, FormulaConditional, FormulaConvert, FormulaCutoff, FormulaExpression,
   FormulaFixed, FormulaFixedBoolean, FormulaFixedMoney, FormulaFixedRatio, FormulaFixedText, FormulaGlobal, FormulaPayload,
   FormulaRange, FormulaRangeBranch, FormulaType, FormulaUnary, FormulaUnaryOperation,
 } from '../model/formula-types.ts';
 import { calculationUnit } from './units.ts';
 export type {
-  FormulaBinary, FormulaBinaryOperation, FormulaColumn, FormulaConditional, FormulaCutoff, FormulaExpression,
+  FormulaBinary, FormulaBinaryOperation, FormulaColumn, FormulaConditional, FormulaConvert, FormulaCutoff, FormulaExpression,
   FormulaFixed, FormulaFixedBoolean, FormulaFixedMoney, FormulaFixedRatio, FormulaFixedText, FormulaGlobal, FormulaPayload,
   FormulaRange, FormulaRangeBranch, FormulaType, FormulaUnary, FormulaUnaryOperation,
 } from '../model/formula-types.ts';
@@ -192,6 +192,13 @@ export interface RawFormulaConditional {
   readonly else: RawFormulaExpression;
   readonly span: SourceSpan;
 }
+export interface RawFormulaConvert {
+  readonly kind: 'convert';
+  readonly amount: RawFormulaExpression;
+  readonly rate: RawFormulaExpression;
+  readonly currency: string;
+  readonly span: SourceSpan;
+}
 export interface RawFormulaRangeBranch { readonly cutoff: RawFormulaCutoff; readonly result: RawFormulaExpression }
 export interface RawFormulaRange {
   readonly kind: 'range';
@@ -202,7 +209,7 @@ export interface RawFormulaRange {
 }
 export type RawFormulaExpression =
   | RawFormulaFixed | RawFormulaColumn | RawFormulaGlobal | RawFormulaUnary | RawFormulaBinary
-  | RawFormulaConditional | RawFormulaRange;
+  | RawFormulaConditional | RawFormulaConvert | RawFormulaRange;
 
 export type FormulaParseResult =
   | { readonly ok: true; readonly raw: RawFormulaExpression }
@@ -534,6 +541,18 @@ class FormulaParser {
         if (upper === 'MONEY') { this.next(); return this.parseMoney(token); }
         if (upper === 'COLUMN_ID') { this.next(); return this.parseIdReference('column', token); }
         if (upper === 'GLOBAL_ID') { this.next(); return this.parseIdReference('global', token); }
+        if (upper === 'CONVERT') {
+          this.next();
+          const { args, close } = this.parseCallArguments(token);
+          const span = this.callSpan(token, close);
+          if (args.length !== 3) parseFailure('formula-arity', 'CONVERT requires an amount, a rate, and a target currency.', token.span);
+          const target = args[2];
+          if (target.kind !== 'fixed' || target.type !== 'text') {
+            parseFailure('formula-syntax', 'CONVERT requires a quoted three-letter target currency.', target.span);
+          }
+          if (!isCurrency(target.value)) parseFailure('formula-syntax', 'CONVERT target currency must be three uppercase letters.', target.span);
+          return { kind: 'convert', amount: args[0], rate: args[1], currency: target.value, span };
+        }
         this.next();
         const unary = unaryCalls.get(upper);
         const binary = binaryCalls.get(upper);
@@ -578,6 +597,7 @@ function measureRaw(node: RawFormulaExpression, depth = 1): { nodes: number; dep
   if (node.kind === 'unary') merge(node.operand);
   else if (node.kind === 'binary') { merge(node.left); merge(node.right); }
   else if (node.kind === 'conditional') { merge(node.condition); merge(node.then); merge(node.else); }
+  else if (node.kind === 'convert') { merge(node.amount); merge(node.rate); }
   else if (node.kind === 'range') {
     merge(node.selector);
     for (const branch of node.branches) {
@@ -690,6 +710,14 @@ export function bindFormula(raw: RawFormulaExpression, context: FormulaContext):
       const elseExpr = bind(input.else);
       if (!condition || !thenExpr || !elseExpr) return;
       const node: FormulaConditional = { kind: 'conditional', condition, then: thenExpr, else: elseExpr };
+      spans.set(node, input.span);
+      return node;
+    }
+    if (input.kind === 'convert') {
+      const amount = bind(input.amount);
+      const rate = bind(input.rate);
+      if (!amount || !rate) return;
+      const node: FormulaConvert = { kind: 'convert', amount, rate, currency: input.currency };
       spans.set(node, input.span);
       return node;
     }
@@ -808,6 +836,13 @@ export function validateFormulaExpression(input: unknown): { readonly ok: true; 
         const elseExpr = visit(value.else, depth + 1, `${path}.else`, stack);
         return condition && thenExpr && elseExpr;
       }
+      if (kind === 'convert') {
+        if (!hasOnlyKeys(value, ['kind', 'amount', 'rate', 'currency'])) return invalid('formula-payload', `${path} has invalid convert fields.`);
+        if (!isCurrency(value.currency)) return invalid('formula-payload', `${path} requires a three-letter target currency.`);
+        const amount = visit(value.amount, depth + 1, `${path}.amount`, stack);
+        const rate = visit(value.rate, depth + 1, `${path}.rate`, stack);
+        return amount && rate;
+      }
       if (kind === 'range') {
         if (!hasOnlyKeys(value, ['kind', 'selector', 'branches', 'otherwise'])) return invalid('formula-payload', `${path} has invalid range fields.`);
         const selector = visit(value.selector, depth + 1, `${path}.selector`, stack);
@@ -861,6 +896,7 @@ export function formulaDependencies(expression: FormulaExpression): { readonly c
     if (node.kind === 'unary') { visit(node.operand); return; }
     if (node.kind === 'binary') { visit(node.left); visit(node.right); return; }
     if (node.kind === 'conditional') { visit(node.condition); visit(node.then); visit(node.else); return; }
+    if (node.kind === 'convert') { visit(node.amount); visit(node.rate); return; }
     visit(node.selector);
     for (const branch of node.branches) {
       if (branch.cutoff.kind === 'global') addVariable(branch.cutoff.variable);
@@ -882,6 +918,7 @@ function canonicalValue(value: FormulaExpression | FormulaCutoff): unknown {
   if (value.kind === 'unary') return { kind: 'unary', operation: value.operation, operand: canonicalValue(value.operand) };
   if (value.kind === 'binary') return { kind: 'binary', operation: value.operation, left: canonicalValue(value.left), right: canonicalValue(value.right) };
   if (value.kind === 'conditional') return { kind: 'conditional', condition: canonicalValue(value.condition), then: canonicalValue(value.then), else: canonicalValue(value.else) };
+  if (value.kind === 'convert') return { kind: 'convert', amount: canonicalValue(value.amount), rate: canonicalValue(value.rate), currency: value.currency };
   return {
     kind: 'range',
     selector: canonicalValue(value.selector),
@@ -903,6 +940,7 @@ type EvalNode =
   | { readonly kind: 'unary'; readonly type: FormulaType; readonly operation: FormulaUnaryOperation; readonly operand: EvalNode }
   | { readonly kind: 'binary'; readonly type: FormulaType; readonly operation: FormulaBinaryOperation; readonly left: EvalNode; readonly right: EvalNode }
   | { readonly kind: 'conditional'; readonly type: FormulaType; readonly condition: EvalNode; readonly then: EvalNode; readonly else: EvalNode }
+  | { readonly kind: 'convert'; readonly type: FormulaType; readonly amount: EvalNode; readonly rate: EvalNode }
   | { readonly kind: 'range'; readonly type: FormulaType; readonly selector: EvalNode; readonly cutoffs: readonly number[]; readonly results: readonly EvalNode[]; readonly otherwise: EvalNode };
 
 export interface PreparedFormula {
@@ -1057,6 +1095,14 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
       if (!sameFormulaType(thenExpr.type, elseExpr.type)) return failNode('formula-type', 'Conditional results must share a type and currency.', node.else);
       return { kind: 'conditional', type: thenExpr.type, condition, then: thenExpr, else: elseExpr };
     }
+    if (node.kind === 'convert') {
+      const amount = compile(node.amount);
+      const rate = compile(node.rate);
+      if (!amount || !rate) return;
+      if (amount.type.type !== 'money') return failNode('formula-type', 'CONVERT amount must be money.', node.amount);
+      if (rate.type.type !== 'ratio') return failNode('formula-type', 'CONVERT rate must be a ratio.', node.rate);
+      return { kind: 'convert', type: { type: 'money', currency: node.currency }, amount, rate };
+    }
     const selector = compile(node.selector);
     const otherwise = compile(node.otherwise);
     if (!selector || !otherwise) return;
@@ -1155,6 +1201,7 @@ function childNodes(node: EvalNode): EvalNode[] {
   if (node.kind === 'unary') return [node.operand];
   if (node.kind === 'binary') return [node.left, node.right];
   if (node.kind === 'conditional') return [node.condition, node.then, node.else];
+  if (node.kind === 'convert') return [node.amount, node.rate];
   if (node.kind === 'range') return [node.selector, ...node.results, node.otherwise];
   return [];
 }
@@ -1254,6 +1301,26 @@ function evaluateNode(node: EvalNode, read: FormulaColumnReader, warnings?: Form
     }
     markSkipped(condition ? node.else : node.then, trace);
     return recordNode(node, evaluateNode(condition ? node.then : node.else, read, warnings, row, trace), trace);
+  }
+  if (node.kind === 'convert') {
+    const amount = evaluateNode(node.amount, read, warnings, row, trace);
+    if (amount == null) {
+      markSkipped(node.rate, trace);
+      return recordNode(node, null, trace);
+    }
+    const rate = evaluateNode(node.rate, read, warnings, row, trace);
+    if (rate == null) return recordNode(node, null, trace);
+    if (typeof amount !== 'number' || typeof rate !== 'number') return recordNode(node, null, trace);
+    if (rate <= 0) {
+      warnAt(node, 'numeric-domain', warnings, row, trace);
+      return recordNode(node, null, trace);
+    }
+    const result = amount * rate;
+    if (!Number.isFinite(result)) {
+      warnAt(node, 'non-finite', warnings, row, trace);
+      return recordNode(node, null, trace);
+    }
+    return recordNode(node, result, trace);
   }
   const selector = evaluateNode(node.selector, read, warnings, row, trace);
   if (selector == null || typeof selector !== 'number') {
@@ -1419,6 +1486,9 @@ function renderFormula(expression: FormulaExpression, compact: boolean, context?
       const conditionText = expressionPrecedence(node.condition) <= 1 ? `(${condition})` : condition;
       const thenText = expressionPrecedence(node.then) <= 1 ? `(${thenExpr})` : thenExpr;
       return `${conditionText}${compact ? '?' : ' ? '}${thenText}${compact ? ':' : ' : '}${elseExpr}`;
+    }
+    if (node.kind === 'convert') {
+      return `CONVERT(${format(node.amount)}${comma}${format(node.rate)}${comma}${JSON.stringify(node.currency)})`;
     }
     const parts = [format(node.selector), ...node.branches.flatMap(branch => [formatCutoff(branch.cutoff), format(branch.result)]), format(node.otherwise)];
     return `${formulaOperations.range.call}(${parts.join(comma)})`;

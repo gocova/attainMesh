@@ -13,6 +13,7 @@ import { makeManifest, makeTablePreviewManifest } from '../../src/services/simul
 import { simulationLimits } from '../../src/services/simulation-protocol.ts';
 import { prepareTablePreview } from '../../src/services/table-preview-execution.ts';
 import { summarizeOutput } from '../../src/services/tiled-simulation.ts';
+import { evaluateFormulaForRow } from '../../src/ui/formula-values.ts';
 
 let serial = 0;
 const nextId = () => `world-formula-${++serial}`;
@@ -21,6 +22,7 @@ const fixed = (value, type = 'ratio', currency) => ({ kind: 'fixed', type, ...(c
 const money = value => fixed(value, 'money', 'USD');
 const global = id => ({ kind: 'global', variable: id });
 const binary = (operation, left, right) => ({ kind: 'binary', operation, left, right });
+const convert = (amount, rate, currency) => ({ kind: 'convert', amount, rate, currency });
 const calc = (id, expression, label = id) => ({
   kind: 'calculate-column', id, label, formula: { version: 1, expression },
 });
@@ -475,6 +477,111 @@ test('relaxed attainment formulas match active draw, sized simulation and captur
   const lastWorld = manifest.count - 1;
   assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId),
     summarizeOutput(revision.nodeId, references.get(lastWorld), 0));
+  const singleBatch = Array.from(handler.handle({
+    kind: 'run', manifest: { ...manifest, batchSize: 1 },
+  })).at(-1);
+  assert.equal(singleBatch.kind, 'complete');
+  assert.deepEqual(singleBatch.lastWorld, complete.lastWorld);
+});
+
+test('CONVERT with a generated ratio rate matches trace, active draw, simulation and captured replay', async () => {
+  const setup = project();
+  setup.draw();
+  // Reorder the rows before authoring so active-draw and replay checks follow stable row keys.
+  setup.apply({ kind: 'sort-rows', keys: [{ column: 'quota2', direction: 'ascending' }] });
+  setup.apply(calc('converted', convert(col('quota'), col('draw'), 'EUR')));
+  setup.apply(calc('convertedUsd', convert(col('quota'), global('share'), 'USD')));
+  setup.apply(calc('addedUsd', binary('add', col('quota'), col('convertedUsd'))));
+  setup.apply(calc('convertedByDenom', convert(col('quota'), col('denom'), 'JPY')));
+  const revision = setup.apply(calc('addedEur', binary('add', col('converted'), fixed(10, 'money', 'EUR'))));
+
+  const byId = new Map(revision.table.columns.map(column => [column.id, column]));
+  assert.equal(byId.get('converted').type, 'money');
+  assert.equal(byId.get('converted').currency, 'EUR');
+  assert.equal(byId.get('converted').worldVarying, true);
+  assert.equal(byId.get('convertedUsd').type, 'money');
+  assert.equal(byId.get('convertedUsd').currency, 'USD');
+  assert.equal(byId.get('convertedUsd').worldVarying, undefined);
+  assert.deepEqual(byId.get('convertedUsd').formulaVariables,
+    [{ id: 'share', name: 'share', type: 'percentage', value: 0.5 }]);
+  assert.equal(byId.get('addedUsd').currency, 'USD');
+  assert.equal(byId.get('convertedByDenom').currency, 'JPY');
+  assert.equal(byId.get('convertedByDenom').worldVarying, undefined);
+  assert.equal(byId.get('addedEur').currency, 'EUR');
+  assert.equal(byId.get('addedEur').worldVarying, true);
+  assert.throws(() => calculatedColumn(revision.table.columns,
+    calc('probe', binary('add', col('quota'), col('converted')))), /incompatible units or currencies/);
+
+  const expectedWarnings = [['numeric-domain', 'convertedByDenom: 1 row(s) have a numeric domain error; the result is null.']];
+  const warnings = table => calculationWarnings(table).map(({ code, message, location }) => [code, message, location.column]);
+  const attributedWarnings = [[...expectedWarnings[0], 'convertedByDenom']];
+  const service = createActiveDrawService();
+  await service.request(setup.current(), revision);
+  assert.equal(service.snapshot().status, 'ready');
+  const activeTable = service.snapshot().table;
+  assert.deepEqual(activeTable.rows.map(row => row.key), ['row-2', 'row-1', 'row-0']);
+  const activeReference = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:0']);
+  assert.deepEqual(calculationWarnings(activeReference.table).map(item => [item.code, item.message]), expectedWarnings);
+  const convertedExpression = activeTable.columns.find(column => column.id === 'converted').formula.expression;
+  for (const [index, row] of activeTable.rows.entries()) {
+    const quota = row.cells.quota;
+    const draw = row.cells.draw;
+    const expected = quota === null ? null : quota * draw;
+    assert.ok(Object.is(row.cells.converted, expected), `active converted ${row.key}`);
+    assert.ok(Object.is(row.cells.addedEur, quota === null ? null : expected + 10), `active addedEur ${row.key}`);
+    assert.ok(Object.is(row.cells.convertedUsd, quota === null ? null : quota * 0.5), `active convertedUsd ${row.key}`);
+    assert.ok(Object.is(readColumnValue(activeReference.worldColumns.get('converted'), 0, index), expected));
+    const trace = evaluateFormulaForRow({
+      expression: convertedExpression,
+      context: { columns: activeTable.columns, variables: setup.current().project.variables },
+      row, rowIndex: index,
+      activeDraw: (columnId, rowKey, rowIndex) => service.value(columnId, rowKey, rowIndex),
+    });
+    assert.equal(trace.status, 'ready');
+    assert.ok(Object.is(trace.evaluation.value, expected), `trace ${row.key}`);
+    assert.ok(Object.is(trace.evaluation.values.get(convertedExpression.amount), quota));
+    if (quota !== null) assert.ok(Object.is(trace.evaluation.values.get(convertedExpression.rate), draw));
+  }
+
+  const manifest = makeManifest(setup.current(), setup.table.id, revision.id, 4, 2, { makeJobId: () => 'convert-run' });
+  const handler = createSimulationHandler();
+  const complete = Array.from(handler.handle({ kind: 'run', manifest })).at(-1);
+  assert.equal(complete.kind, 'complete');
+  const previewManifest = makeTablePreviewManifest(setup.current(), setup.table.id, revision.id, 4, { makeJobId: () => 'convert-preview' });
+  const previewHandler = createSimulationHandler();
+  const batch = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:0', 'world:1']);
+  assert.deepEqual(batch.table.rows.map(row => row.key), ['row-2', 'row-1', 'row-0']);
+  assert.deepEqual(warnings(batch.table), attributedWarnings);
+  assert.notEqual(readColumnValue(batch.worldColumns.get('addedEur'), 0, 0),
+    readColumnValue(batch.worldColumns.get('addedEur'), 1, 0));
+  for (const world of [0, 1]) {
+    const reference = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, [`world:${world}`]);
+    assert.deepEqual(warnings(reference.table), attributedWarnings);
+    assert.deepEqual(reference.table.columns, batch.table.columns);
+    const replay = Array.from(handler.handle({ kind: 'replay', manifest, world, target: revision.nodeId })).at(-1);
+    assert.equal(replay.kind, 'replay');
+    assert.deepEqual(replay.value, summarizeOutput(revision.nodeId, reference, 0));
+    const previewReply = Array.from(previewHandler.handle({
+      kind: 'table-preview', manifest: previewManifest, requestId: world + 1,
+      context: { table: setup.table.id, revision: revision.id, target: revision.nodeId, world, page: 0 },
+    })).at(-1);
+    assert.equal(previewReply.kind, 'table-preview');
+    assert.deepEqual(previewReply.value.table.rows.map(row => row.key), batch.table.rows.map(row => row.key));
+    assert.equal(previewReply.value.table.columns.find(column => column.id === 'addedEur').currency, 'EUR');
+    assert.deepEqual(warnings(previewReply.value.table), attributedWarnings);
+    for (const [index, row] of previewReply.value.table.rows.entries()) {
+      const quota = reference.table.rows[index].cells.quota;
+      const draw = readColumnValue(reference.worldColumns.get('draw'), 0, index);
+      const expected = quota === null ? null : quota * draw + 10;
+      assert.ok(Object.is(row.cells.addedEur, expected), `preview world ${world} row ${index}`);
+      assert.ok(Object.is(replay.value.values[index], expected), `replay world ${world} row ${index}`);
+      assert.ok(Object.is(readColumnValue(batch.worldColumns.get('addedEur'), world, index), expected),
+        `batch world ${world} row ${index}`);
+    }
+  }
+  const lastWorld = manifest.count - 1;
+  assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId),
+    summarizeOutput(revision.nodeId, executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, [`world:${lastWorld}`]), 0));
   const singleBatch = Array.from(handler.handle({
     kind: 'run', manifest: { ...manifest, batchSize: 1 },
   })).at(-1);

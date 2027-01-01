@@ -5,6 +5,9 @@ import {
   allowedValueText, columnPlaceholder, describeType, focusGuidance, formatFormulaDiagnostic,
   operationExample, requirementText,
 } from '../../src/ui/formula-guidance.ts';
+import {
+  formulaOperationCategories, formulaOperationItems, groupFormulaOperations,
+} from '../../src/ui/formula-operation-groups.ts';
 
 const context = {
   columns: [
@@ -28,9 +31,14 @@ test('expectation guidance describes allowed values, placeholders and operator r
   assert.equal(requirementText('boolean'), 'requires a Boolean result');
   assert.equal(requirementText({ type: 'money', currency: 'EUR' }), 'requires a money (EUR) result');
   assert.equal(describeType({ type: 'ratio' }), 'ratio');
+  assert.equal(allowedValueText('money'), 'a money value');
+  assert.equal(focusGuidance('money'), 'Pick a money column, or enter MONEY(amount, "CODE").');
+  assert.equal(columnPlaceholder('money'), 'Pick a money column');
+  assert.equal(requirementText('money'), 'requires a money result');
   assert.equal(operationExample('multiply'), '[Revenue] * 2');
   assert.equal(operationExample('min'), 'MIN([Revenue], [Cost])');
   assert.equal(operationExample('max'), 'MAX([Revenue], [Cost])');
+  assert.equal(operationExample('convert'), 'CONVERT([Revenue], 0.92, "EUR")');
   assert.equal(operationExample('not'), 'NOT [Flag]');
   assert.equal(focusGuidance({ operation: 'add', sibling: 'ratio', side: 'right' }),
     'Pick a ratio or money column, or enter a number.');
@@ -80,6 +88,25 @@ test('comparison output is inferred as Boolean', () => {
   const prepared = prepareFormula(bound.expression, context, { numericWorldOutput: true });
   assert.equal(prepared.ok, true);
   assert.equal(prepared.prepared.type.type, 'boolean');
+});
+
+test('operation categories group every choice once and omit empty groups', () => {
+  assert.deepEqual(formulaOperationCategories, ['Arithmetic', 'Numeric functions', 'Currency', 'Comparisons', 'Logic']);
+  const values = formulaOperationItems.map(item => item.value);
+  assert.equal(new Set(values).size, values.length);
+  assert.ok(values.includes('convert'));
+  for (const item of formulaOperationItems) {
+    assert.ok(formulaOperationCategories.includes(item.category), item.value);
+    assert.ok(item.label && item.symbol, item.value);
+  }
+  const groups = groupFormulaOperations(formulaOperationItems);
+  assert.deepEqual(groups.map(group => group.category), formulaOperationCategories);
+  assert.deepEqual(groups.find(group => group.category === 'Currency').items.map(item => item.value), ['convert']);
+  assert.deepEqual(groups.find(group => group.category === 'Arithmetic').items.map(item => item.value),
+    ['negate', 'add', 'subtract', 'multiply', 'divide']);
+  const filtered = groupFormulaOperations(formulaOperationItems.filter(item => item.value === 'convert'));
+  assert.deepEqual(filtered.map(group => group.category), ['Currency']);
+  assert.equal(filtered[0].items.length, 1);
 });
 
 test('same-currency money products prepare while incompatible currencies and mixed extrema keep located corrections', () => {

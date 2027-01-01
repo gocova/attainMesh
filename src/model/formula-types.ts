@@ -32,6 +32,12 @@ export interface FormulaConditional {
   readonly then: FormulaExpression;
   readonly else: FormulaExpression;
 }
+export interface FormulaConvert {
+  readonly kind: 'convert';
+  readonly amount: FormulaExpression;
+  readonly rate: FormulaExpression;
+  readonly currency: string;
+}
 export type FormulaCutoff = (FormulaFixedRatio | FormulaFixedMoney) | FormulaGlobal;
 export interface FormulaRangeBranch { readonly cutoff: FormulaCutoff; readonly result: FormulaExpression }
 export interface FormulaRange {
@@ -41,7 +47,7 @@ export interface FormulaRange {
   readonly otherwise: FormulaExpression;
 }
 export type FormulaExpression =
-  | FormulaFixed | FormulaColumn | FormulaGlobal | FormulaUnary | FormulaBinary | FormulaConditional | FormulaRange;
+  | FormulaFixed | FormulaColumn | FormulaGlobal | FormulaUnary | FormulaBinary | FormulaConditional | FormulaConvert | FormulaRange;
 export interface FormulaPayload {
   readonly version: 1;
   readonly expression: FormulaExpression;

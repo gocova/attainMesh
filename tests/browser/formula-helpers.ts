@@ -62,6 +62,7 @@ const operationLabels: Readonly<Record<string, { readonly label: string; readonl
   divide: { label: 'Divide', symbol: '/' },
   min: { label: 'Minimum', symbol: 'MIN' },
   max: { label: 'Maximum', symbol: 'MAX' },
+  convert: { label: 'Convert currency', symbol: 'CONVERT' },
   power: { label: 'Power', symbol: 'POW' },
   root: { label: 'Root', symbol: 'ROOT' },
   gt: { label: 'Greater than', symbol: '>' },

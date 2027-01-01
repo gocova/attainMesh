@@ -269,3 +269,63 @@ test('chains generated Attainment money into Quota * Attainment in Structured an
   await expect(replay.getByText('From world replay')).toBeVisible();
   await expect(replayOutput).toContainText('null');
 });
+
+test('converts money with a generated ratio rate and replays worlds', async ({ page }) => {
+  await page.setViewportSize({ width: 2200, height: 1100 });
+  await setup(page);
+  await authorDraw(page);
+  const draws = await columnValues(page, 5, 3);
+  const quotas = await columnValues(page, 1, 3);
+  const converted = expectedProduct(draws, quotas);
+  const added = converted.map((value, index) => value === 'null' || quotas[index] === null
+    ? 'null' : String(Number(value) + 10));
+  const gridValues = values => values.map(value => value === 'null' ? null : value);
+
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
+  let form = calcForm(page);
+  await form.getByLabel('Column name').fill('Converted');
+  await setStructuredFormula(page, 'CONVERT([Quota], [Draw], "EUR")');
+  await expect(preview(form)).toContainText('money (EUR)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(converted);
+  await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(async () => columnValues(page, 6, 3)).toEqual(gridValues(converted));
+
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
+  form = calcForm(page);
+  await form.getByLabel('Column name').fill('Added EUR');
+  await setStructuredFormula(page, 'CONVERT([Quota], [Draw], "EUR") + MONEY(10, "EUR")');
+  await expect(preview(form)).toContainText('money (EUR)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(added);
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(async () => columnValues(page, 7, 3)).toEqual(gridValues(added));
+
+  await graph(page).getByRole('button', { name: /Added EUR: Formula/ }).click();
+  const reopened = calcForm(page);
+  await openTextMode(page);
+  await expect(page.locator('.cm-content')).toHaveText('CONVERT([Quota], [Draw], "EUR") + MONEY(10, "EUR")');
+  await expect(preview(reopened)).toContainText('money (EUR)');
+  await expect(preview(reopened).getByRole('listitem')).toHaveText(added);
+  await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await page.getByLabel('World count').fill('3');
+  await page.getByLabel('Batch size').fill('2');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect simulation world' }).click();
+  const replay = page.getByRole('region', { name: 'World replay' });
+  const replayOutput = replay.getByText(/^Selected node /);
+  await expect(replay.getByText('From completed batch')).toBeVisible();
+  const completedLast = await replayOutput.textContent();
+  await expect(replay.getByLabel('World index')).toHaveValue('2');
+  await replay.getByRole('button', { name: 'Replay world' }).click();
+  await expect(replay.getByText('From world replay')).toBeVisible();
+  await expect(replayOutput).toHaveText(completedLast!);
+  await replay.getByLabel('World index').fill('0');
+  await expect(replayOutput).not.toHaveText(completedLast!);
+  await expect(replay.getByText('From world replay')).toBeVisible();
+  await expect(replayOutput).toContainText('null');
+});

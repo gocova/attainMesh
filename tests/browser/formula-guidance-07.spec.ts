@@ -160,6 +160,79 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
     .toHaveAttribute('placeholder', 'Enter a number');
 });
 
+test('groups operation choices by purpose with accessible names, search pruning, disabled reasons, and keyboard selection', async ({ page }) => {
+  test.setTimeout(120000);
+  await importTable(page);
+  await openCalculated(page, 'Grouped');
+  await setStructuredFormula(page, '[Revenue] * [Units]');
+  await tokenButton(page, '*', 'Operation').click();
+  for (const name of [
+    'Arithmetic operations', 'Numeric functions operations', 'Currency operations', 'Comparisons operations', 'Logic operations',
+  ]) {
+    await expect(form(page).getByRole('group', { name, exact: true })).toBeVisible();
+  }
+  const search = form(page).getByLabel('Search operations', { exact: true });
+  await search.fill('Convert');
+  await expect(form(page).locator('.formula-operation-option')).toHaveCount(1);
+  await expect(form(page).getByRole('group', { name: 'Currency operations', exact: true })).toBeVisible();
+  await expect(form(page).getByRole('group', { name: 'Arithmetic operations', exact: true })).toHaveCount(0);
+  const convert = form(page).getByRole('button', { name: /^CONVERT Convert currency/ });
+  await expect(convert).toBeEnabled();
+  await expect(convert).toContainText('CONVERT([Revenue], 0.92, "EUR")');
+  await search.focus();
+  await page.keyboard.press('Enter');
+  await expect(compactFormula(page)).toHaveText('CONVERT([Revenue], [Units], "EUR")');
+  await expect(tokenButton(page, 'CONVERT', 'Operation')).toBeFocused();
+  await expect(formulaCanvas(page).getByLabel('Conversion direction')).toHaveText('USD → EUR · Output: money (EUR)');
+  const target = formulaCanvas(page).getByLabel('Target currency', { exact: true });
+  await expect(target).toHaveValue('EUR');
+  await target.fill('US');
+  await expect(target).toHaveAttribute('aria-invalid', 'true');
+  await expect(formulaCanvas(page).getByLabel('Conversion direction')).toBeEmpty();
+  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await target.fill('GBP');
+  await expect(formulaCanvas(page).getByLabel('Conversion direction')).toHaveText('USD → GBP · Output: money (GBP)');
+
+  await tokenButton(page, 'CONVERT', 'Operation').click();
+  await form(page).getByLabel('Search operations', { exact: true }).fill('Square');
+  const square = form(page).getByRole('button', { name: /SQUARE Square/ });
+  await expect(square).toBeDisabled();
+  await expect(square).toContainText('Square requires a ratio operand.');
+
+  await setStructuredFormula(page, '[Revenue] * [Units]');
+  await tokenButton(page, '*', 'Operation').click();
+  await search.fill('Revenue');
+  const firstOption = form(page).locator('.formula-operation-option:enabled').first();
+  await expect(firstOption).toContainText('Negate');
+  await search.press('ArrowDown');
+  await expect(firstOption).toBeFocused();
+  await search.press('Enter');
+  await expect(compactFormula(page)).toHaveText('-[Revenue]');
+  await expect(tokenButton(page, '-', 'Operation')).toBeFocused();
+
+  await setStructuredFormula(page, 'CONVERT([Revenue], [Units], "EUR") + MONEY(1, "EUR")');
+  await tokenButton(page, '(CONVERT([Revenue], [Units], "EUR"))', 'Left operand').focus();
+  await page.keyboard.type('ABS');
+  await expect(compactFormula(page)).toHaveText('(ABS((CONVERT([Revenue], [Units], "EUR")))) + MONEY(1, "EUR")');
+
+  await setStructuredFormula(page, '[Revenue] * [Units]');
+  await tokenButton(page, '[Units]', 'Right operand').click();
+  const wrapConvert = form(page).getByLabel('Wrap Right operand in operation', { exact: true })
+    .locator('optgroup[label="Currency"] option');
+  await expect(wrapConvert).toBeDisabled();
+  await expect(wrapConvert).toContainText('CONVERT amount must be money.');
+
+  await setFormulaText(page, 'CONVERT([Revenue], [], "EUR")');
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 'CONVERT([Revenue], ['.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.type('e');
+  const completions = page.locator('.cm-tooltip-autocomplete');
+  await expect(completions).toContainText('Score');
+  await expect(completions).toContainText('Rate');
+  await expect(completions).not.toContainText('Revenue');
+  await expect(completions).not.toContainText('Fee');
+});
+
 test('opens and closes the help affordance with the keyboard, lists shortcuts, and returns focus to the formula', async ({ page }) => {
   test.setTimeout(120000);
   await importTable(page);
@@ -182,6 +255,8 @@ test('opens and closes the help affordance with the keyboard, lists shortcuts, a
   ]) {
     await expect(help).toContainText(text);
   }
+  await expect(help.getByRole('group', { name: 'Currency examples', exact: true }))
+    .toContainText('CONVERT([Revenue], 0.92, "EUR")');
 
   await page.keyboard.press('Escape');
   await expect(help).toHaveCount(0);

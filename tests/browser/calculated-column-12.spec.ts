@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
-import { chooseOperation, setFormulaText, setStructuredFormula } from './formula-helpers';
+import { chooseOperation, openTextMode, setFormulaText, setStructuredFormula } from './formula-helpers';
 
 const csv = [
   'ID,quota,score,approved,override,bonus,under_perf,core,over_perf',
@@ -247,6 +247,116 @@ test('creates a range switch with fixed and global cutoffs, validates order, and
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
   await expect(reopened.getByRole('group', { name: 'Range row 2' })).toContainText('Current 70%');
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['3', '6', '7', '20', '11']);
+});
+
+test('authors fixed, global and column rate conversions in Structured and Text and applies them', async ({ page, context }) => {
+  test.setTimeout(120000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const grid = await setup(page);
+  await page.setViewportSize({ width: 3600, height: 1100 });
+  let form = await openCalculated(page, 'Fixed rate');
+
+  // Replace multiplication with CONVERT, then set the rate through the Structured controls.
+  await setStructuredFormula(page, '[quota] * [score]');
+  await token(guide(form), '*', 'Operation').click();
+  await chooseOperation(page, 'convert');
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], [score], "EUR")');
+  await expect(canvas(page).getByLabel('Conversion direction')).toHaveText('USD → EUR · Output: money (EUR)');
+  await expect(preview(form)).toContainText('money (EUR)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(['40', '90', '2', 'null', '6']);
+  await token(guide(form), '[score]', 'Rate').click();
+  await form.getByLabel('Replace Rate', { exact: true }).selectOption({ label: 'Ratio' });
+  await form.getByLabel('Rate value', { exact: true }).fill('0.5');
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], 0.5, "EUR")');
+  await expect(preview(form).getByRole('listitem')).toHaveText(['25', '50', '10', 'null', '15']);
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cell(grid, 9, 0)).toHaveText('25');
+  await expect(cell(grid, 9, 1)).toHaveText('50');
+  await expect(cell(grid, 9, 2)).toHaveText('10');
+  await expect(cell(grid, 9, 3)).toHaveText('');
+  await expect(cell(grid, 9, 4)).toHaveText('15');
+  await expect(cell(grid, 9, 5)).toHaveText('20');
+
+  // Insert a conversion and select the global rate in Structured, then apply in Text.
+  form = await openCalculated(page, 'Global rate');
+  await setStructuredFormula(page, '[quota]');
+  const wrap = form.getByLabel('Wrap Formula in operation', { exact: true });
+  await token(canvas(page), '[quota]', 'Formula').click();
+  await expect(wrap.locator('optgroup[label="Currency"] option')).toHaveText('Convert currency');
+  await wrap.selectOption('convert');
+  await token(guide(form), '1', 'Rate').click();
+  await form.getByLabel('Replace Rate', { exact: true }).selectOption({ label: 'global_ratio' });
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], {global_ratio}, "EUR")');
+  await expect(canvas(page).getByLabel('Conversion direction')).toHaveText('USD → EUR · Output: money (EUR)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(['30', '60', '12', 'null', '18']);
+  await openTextMode(page);
+  await expect(page.locator('.cm-content')).toHaveText('CONVERT([quota], {global_ratio}, "EUR")');
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cell(grid, 10, 0)).toHaveText('30');
+  await expect(cell(grid, 10, 1)).toHaveText('60');
+  await expect(cell(grid, 10, 2)).toHaveText('12');
+  await expect(cell(grid, 10, 3)).toHaveText('');
+  await expect(cell(grid, 10, 4)).toHaveText('18');
+  await expect(cell(grid, 10, 5)).toHaveText('24');
+
+  // Author a conversion with a ratio column rate in Structured.
+  form = await openCalculated(page, 'Column rate');
+  await setStructuredFormula(page, '[quota] * [score]');
+  await token(guide(form), '*', 'Operation').click();
+  await chooseOperation(page, 'convert');
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], [score], "EUR")');
+  await expect(preview(form)).toContainText('money (EUR)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(['40', '90', '2', 'null', '6']);
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cell(grid, 11, 0)).toHaveText('40');
+  await expect(cell(grid, 11, 1)).toHaveText('90');
+  await expect(cell(grid, 11, 2)).toHaveText('2');
+  await expect(cell(grid, 11, 3)).toHaveText('');
+  await expect(cell(grid, 11, 4)).toHaveText('6');
+  await expect(cell(grid, 11, 5)).toHaveText('34');
+
+  for (const [label, rate, first, last] of [
+    ['Text fixed', '0.5', '25', '20'],
+    ['Text global', '{global_ratio}', '30', '24'],
+    ['Text column', '[score]', '40', '34'],
+  ] as const) {
+    form = await openCalculated(page, label);
+    await setFormulaText(page, `CONVERT([quota], ${rate}, "EUR")`);
+    await expect(preview(form)).toContainText('money (EUR)');
+    await form.getByRole('button', { name: 'Apply', exact: true }).click();
+    const index = { 'Text fixed': 12, 'Text global': 13, 'Text column': 14 }[label];
+    await expect(cell(grid, index, 0)).toHaveText(first);
+    await expect(cell(grid, index, 3)).toHaveText('');
+    await expect(cell(grid, index, 5)).toHaveText(last);
+  }
+
+  // Reopen the saved fixed-rate conversion in Text, copy/paste it, and check currency mixing.
+  await grid.getByRole('button', { name: 'Actions Fixed rate' }).click();
+  await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
+  const reopened = page.getByRole('form', { name: 'Calculated column settings' });
+  await openTextMode(page);
+  const cm = page.locator('.cm-content');
+  await expect(cm).toHaveText('CONVERT([quota], 0.5, "EUR")');
+  await expect(preview(reopened)).toContainText('money (EUR)');
+  await cm.click();
+  await page.keyboard.press(`${modifier}+a`);
+  await page.keyboard.press(`${modifier}+c`);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('CONVERT([quota], 0.5, "EUR")');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('.cm-placeholder')).toBeVisible();
+  await page.keyboard.press(`${modifier}+v`);
+  await expect(cm).toHaveText('CONVERT([quota], 0.5, "EUR")');
+
+  await setFormulaText(page, 'CONVERT([quota], 0.5, "EUR") + MONEY(1, "EUR")');
+  await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
+  await expect(preview(reopened)).toContainText('money (EUR)');
+  await expect(preview(reopened).getByRole('listitem')).toHaveText(['26', '51', '11', 'null', '16']);
+  await setFormulaText(page, '[quota] + CONVERT([quota], 0.5, "EUR")');
+  await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
+  await expect(reopened.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
 test('materialized columns do not expose Edit calculation', async ({ page }) => {

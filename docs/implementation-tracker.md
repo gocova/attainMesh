@@ -2,9 +2,20 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_03 · Prompt 02
+
+**Status** — Implemented and independently reviewed in the working tree. Prompts 03–04 remain pending.
+
+**Source** — [Add explicit currency conversion and group formula choices](impl/270101_03-relaxed_arithmetic/02-convert-and-operator-choices.md).
+
+- Added `CONVERT(amount, rate, "EUR")` in Structured and Text. It multiplies a money amount by a ratio rate, returns money in the fixed target currency, propagates nulls, and preserves warnings and dependencies through preview, simulation, and captured replay.
+- The searchable chooser, Wrap menu, and formula help share five accessible operation groups. The review fixed keyboard order and focus, preserved nested operands during wrapping, and filtered Text reference completion by conversion argument type. The production diff contains no test-only code.
+- Typecheck, production build, diff checks, 82 affected Node tests, and 47 affected Chromium tests passed. Coverage includes fixed, global, and column rates in both editors, saved formulas, incompatible currencies, generated rates across two worlds and batch sizes, and replay after a draft global changes. [Prompt 02 review and commands](impl/270101_03-relaxed_arithmetic/02-progress.md#independent-review)
+- The 10,000-row × 8-world control was 21.74 ms median before and after Prompt 02. The equivalent conversion workload was 20.14 ms, with 2,160,000 B tracked peak backing in all three cases. Fixture A retained its 147.0× lower peak charged backing against `aef1523`. The 100× full-path speed and whole-browser memory targets remain open. [Performance comparison](impl/270101_03-relaxed_arithmetic/02-progress.md#comparative-performance)
+
 ## v0.5 · Set 270101_03 · Prompt 01
 
-**Status** — Implemented and independently reviewed in the working tree. Prompts 02–04 remain pending.
+**Status** — Implemented and independently reviewed, then committed in `ebb6afb`.
 
 **Source** — [Relax arithmetic and add formula extrema](impl/270101_03-relaxed_arithmetic/01-arithmetic-and-extrema.md).
 

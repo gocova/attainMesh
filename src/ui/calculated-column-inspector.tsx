@@ -8,7 +8,7 @@ import {
   type FormulaBinaryOperation, type FormulaCutoff, type FormulaDiagnostic, type FormulaExpression,
   type FormulaFixed, type FormulaRange, type FormulaType, type FormulaUnaryOperation, type SourceSpan,
 } from '../core/formula.ts';
-import type { FormulaBinary, FormulaConditional, FormulaUnary } from '../model/formula-types.ts';
+import type { FormulaBinary, FormulaConditional, FormulaConvert, FormulaUnary } from '../model/formula-types.ts';
 import FormulaTextField from './formula-text.tsx';
 import { findSuggestionContext, referenceText } from './formula-reference.ts';
 import type { FormulaTextModeFactory, FormulaTextModeHandle } from './formula-text-mode.tsx';
@@ -22,6 +22,9 @@ import {
   allowedValueText, columnPlaceholder, describeType, focusGuidance, formatFormulaDiagnostic,
   matchesArithmetic, operationExample, requirementText, type ArithmeticExpectation, type Expectation,
 } from './formula-guidance.ts';
+import {
+  formulaOperationItems, groupFormulaOperations, operationSymbol, type FormulaOperationChoice,
+} from './formula-operation-groups.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import {
   displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation,
@@ -99,37 +102,55 @@ const modeOptions: readonly { value: Mode; label: string }[] = [
   { value: 'range', label: 'Range switch' },
 ];
 
-const unaryOptions = Object.entries(formulaOperations.unary) as [FormulaUnaryOperation, typeof formulaOperations.unary[FormulaUnaryOperation]][];
-const binaryOptions = Object.entries(formulaOperations.binary) as [FormulaBinaryOperation, typeof formulaOperations.binary[FormulaBinaryOperation]][];
 const operatorSymbols: Readonly<Record<string, FormulaBinaryOperation | FormulaUnaryOperation>> = {
   '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide',
   '>': 'gt', '<': 'lt', '=': 'eq', '!': 'not', '^': 'power',
 };
-const operatorKeywords: Readonly<Record<string, FormulaBinaryOperation | FormulaUnaryOperation>> = {
+const operatorKeywords: Readonly<Record<string, FormulaOperationChoice>> = {
   AND: 'and', OR: 'or', NOT: 'not', ABS: 'abs', SQUARE: 'square', SQRT: 'sqrt', POW: 'power', ROOT: 'root',
-  MIN: 'min', MAX: 'max',
+  MIN: 'min', MAX: 'max', CONVERT: 'convert',
 };
-function operationText(operation: FormulaBinaryOperation | FormulaUnaryOperation): string {
-  const definition = operation in formulaOperations.unary
-    ? formulaOperations.unary[operation as FormulaUnaryOperation]
-    : formulaOperations.binary[operation as FormulaBinaryOperation];
-  if ('symbol' in definition) return definition.symbol;
-  return 'keyword' in definition ? definition.keyword : definition.call;
+const groupedOperationItems = groupFormulaOperations(formulaOperationItems);
+function defaultConvert(amount: FormulaExpression, rate: FormulaExpression | undefined, context: EditorContext): FormulaConvert {
+  const amountType = inferType(amount, context);
+  const source = amountType?.type === 'money' ? amountType.currency : 'USD';
+  return {
+    kind: 'convert',
+    amount,
+    rate: rate ?? { kind: 'fixed', type: 'ratio', value: 1 },
+    currency: source === 'USD' ? 'EUR' : 'USD',
+  };
 }
-const operationItems = [
-  ...unaryOptions.map(([value, item]) => ({ value, label: item.label, symbol: operationText(value) })),
-  ...binaryOptions.map(([value, item]) => ({ value, label: item.label, symbol: operationText(value) })),
-];
-function wrapWithOperation(node: FormulaExpression, value: string, context: EditorContext): FormulaExpression | undefined {
+function candidateForOperation(node: FormulaUnary | FormulaBinary | FormulaConvert, value: FormulaOperationChoice, context: EditorContext): FormulaExpression {
+  if (value === 'convert') {
+    if (node.kind === 'convert') return node;
+    if (node.kind === 'binary') return defaultConvert(node.left, node.right, context);
+    return defaultConvert(node.operand, undefined, context);
+  }
+  if (Object.hasOwn(formulaOperations.unary, value)) {
+    const operation = value as FormulaUnaryOperation;
+    if (node.kind === 'unary') return { ...node, operation };
+    if (node.kind === 'convert') return { kind: 'unary', operation, operand: node.amount };
+    if (node.kind === 'binary') return { kind: 'unary', operation, operand: node.left };
+  }
+  const operation = value as FormulaBinaryOperation;
+  if (node.kind === 'binary') return { ...node, operation };
+  if (node.kind === 'unary') {
+    return { kind: 'binary', operation, left: node.operand, right: defaultRightForBinary(operation, node.operand, context) };
+  }
+  return { kind: 'binary', operation, left: node.amount, right: node.rate };
+}
+function wrapWithOperation(node: FormulaExpression, value: FormulaOperationChoice, context: EditorContext): FormulaExpression {
+  if (value === 'convert') return defaultConvert(node, undefined, context);
   if (Object.hasOwn(formulaOperations.unary, value)) {
     return { kind: 'unary', operation: value as FormulaUnaryOperation, operand: node };
   }
-  if (!Object.hasOwn(formulaOperations.binary, value)) return undefined;
   const operation = value as FormulaBinaryOperation;
   return { kind: 'binary', operation, left: node, right: defaultRightForBinary(operation, node, context) };
 }
 function unwrapWithOperation(node: FormulaExpression, expectation: Expectation, context: EditorContext): FormulaExpression | undefined {
   if (node.kind === 'unary') return node.operand;
+  if (node.kind === 'convert') return node.amount;
   if (node.kind !== 'binary') return undefined;
   const leftType = inferType(node.left, context);
   if (leftType && matchesExpectation(leftType, expectation)) return node.left;
@@ -189,6 +210,7 @@ function variableType(variable: ProjectVariable): FormulaType {
 function matchesExpectation(type: FormulaType, expectation: Expectation): boolean {
   if (!expectation || expectation === 'any') return true;
   if (expectation === 'numeric') return type.type === 'ratio' || type.type === 'money';
+  if (expectation === 'money') return type.type === 'money';
   if (expectation === 'boolean') return type.type === 'boolean';
   if ('operation' in expectation) return matchesArithmetic(type, expectation);
   return sameType(type, expectation);
@@ -199,6 +221,7 @@ function fixedTypeForExpectation(expectation: Expectation): FormulaType {
   if (expectation && typeof expectation === 'object' && !matchesExpectation({ type: 'ratio' }, expectation)) {
     return { type: 'money', currency: expectation.sibling };
   }
+  if (expectation === 'money') return { type: 'money', currency: 'USD' };
   if (expectation === 'boolean') return { type: 'boolean' };
   return { type: 'ratio' };
 }
@@ -244,6 +267,12 @@ function inferType(expression: FormulaExpression, context: EditorContext): Formu
   return type;
 }
 
+function operationDisabledReason(expression: FormulaExpression, expectation: Expectation, context: EditorContext, isRoot: boolean): string {
+  const prepared = prepareFormula(expression, context, { numericWorldOutput: isRoot });
+  if (!prepared.ok) return prepared.diagnostics[0]?.message ?? 'This operation is not valid for these operands.';
+  return matchesExpectation(prepared.prepared.type, expectation) ? '' : requirementText(expectation);
+}
+
 function childExpectation(parent: FormulaExpression, slot: string, context: EditorContext): Expectation {
   if (parent.kind === 'unary') {
     if (parent.operation === 'not') return 'boolean';
@@ -270,6 +299,11 @@ function childExpectation(parent: FormulaExpression, slot: string, context: Edit
     const sibling = slot === 'then' ? parent.else : parent.then;
     return sibling.kind === 'fixed' ? 'any' : inferType(sibling, context) ?? 'any';
   }
+  if (parent.kind === 'convert') {
+    if (slot === 'amount') return 'money';
+    if (slot === 'rate') return { type: 'ratio' };
+    return 'any';
+  }
   if (parent.kind === 'range') {
     if (slot === 'selector') return 'numeric';
     const sibling = slot === 'otherwise' ? parent.branches.find(branch => branch.result.kind !== 'fixed')?.result : parent.otherwise;
@@ -278,7 +312,7 @@ function childExpectation(parent: FormulaExpression, slot: string, context: Edit
   return 'any';
 }
 
-function textArithmeticExpectation(text: string, start: number, end: number, context: EditorContext): ArithmeticExpectation | undefined {
+function textReferenceExpectation(text: string, start: number, end: number, context: EditorContext): Expectation {
   // A neutral leaf lets the parser locate the operand while its reference is still being typed.
   const probe = text.slice(0, start) + ' 0 ' + text.slice(end);
   let parsed = parseFormula(probe);
@@ -294,6 +328,10 @@ function textArithmeticExpectation(text: string, start: number, end: number, con
   const isProbe = (node: FormulaExpression) =>
     node.kind === 'fixed' && bound.spans.get(node)?.start === start + 1;
   for (const node of bound.spans.keys() as Iterable<FormulaExpression>) {
+    if (node.kind === 'convert') {
+      if (isProbe(node.amount)) return childExpectation(node, 'amount', context);
+      if (isProbe(node.rate)) return childExpectation(node, 'rate', context);
+    }
     if (node.kind !== 'binary') continue;
     const side = isProbe(node.left) ? 'left' : isProbe(node.right) ? 'right' : undefined;
     if (!side) continue;
@@ -787,15 +825,15 @@ export default function CalculatedColumnInspector(props: {
     applyGuidedTree(replaceFormulaNode(root, current, next));
   }
 
-  function wrapAtPath(path: string, operation: string) {
+  function wrapAtPath(path: string, operation: FormulaOperationChoice) {
     const root = draft().tree;
     if (!root) return;
     const current = formulaNodeAtPath(root, path);
     if (!current) return;
     const next = wrapWithOperation(current, operation, context());
-    const type = next && inferType(next, context());
+    const type = inferType(next, context());
     const slot = selectedSlot();
-    if (next && type && slot?.accepts(type)) replaceAtPath(path, next);
+    if (type && slot?.accepts(type)) replaceAtPath(path, next);
   }
 
   function visibleTokenButtons(): HTMLButtonElement[] {
@@ -1266,8 +1304,8 @@ export default function CalculatedColumnInspector(props: {
         onUndo: undoDraft, onRedo: redoDraft,
         tokenize: tokenizeFormula, findSuggestionContext, referenceText,
         completionFilter: (text, start, end) => {
-          const expectation = textArithmeticExpectation(text, start, end, context());
-          return expectation && (value => matchesArithmetic('label' in value ? columnType(value) : variableType(value), expectation));
+          const expectation = textReferenceExpectation(text, start, end, context());
+          return expectation && (value => matchesExpectation('label' in value ? columnType(value) : variableType(value), expectation));
         },
       });
     } else {
@@ -1393,19 +1431,25 @@ export default function CalculatedColumnInspector(props: {
             <li><kbd>Backspace</kbd> / <kbd>Delete</kbd> — unwrap an operator or clear a composite child, preserving its sibling</li>
             <li><kbd>[</kbd> — choose a compatible column; <kbd>{'{'}</kbd> — choose a compatible global</li>
             <li><kbd>0</kbd>–<kbd>9</kbd> — replace a focused numeric literal</li>
-            <li><kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> <kbd>&gt;</kbd> <kbd>&lt;</kbd> <kbd>=</kbd> or keywords <kbd>AND</kbd> <kbd>OR</kbd> <kbd>NOT</kbd> <kbd>ABS</kbd> <kbd>SQUARE</kbd> <kbd>SQRT</kbd> <kbd>POW</kbd> <kbd>ROOT</kbd> <kbd>MIN</kbd> <kbd>MAX</kbd> — wrap the focused operand</li>
+            <li><kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> <kbd>&gt;</kbd> <kbd>&lt;</kbd> <kbd>=</kbd> or keywords <kbd>AND</kbd> <kbd>OR</kbd> <kbd>NOT</kbd> <kbd>ABS</kbd> <kbd>SQUARE</kbd> <kbd>SQRT</kbd> <kbd>POW</kbd> <kbd>ROOT</kbd> <kbd>MIN</kbd> <kbd>MAX</kbd> <kbd>CONVERT</kbd> — wrap the focused operand</li>
             <li><kbd>{keyboardModifier()}E</kbd> (Mod+E; ⌘E on macOS, Ctrl+E elsewhere) — toggle Structured and Text mode</li>
             <li><kbd>{keyboardModifier()}Z</kbd> (Mod+Z) — undo; <kbd>{keyboardModifier()}Shift+Z</kbd> (Mod+Shift+Z) or <kbd>{keyboardModifier()}Y</kbd> (Mod+Y) — redo</li>
             <li><kbd>{keyboardModifier()}C</kbd> / <kbd>{keyboardModifier()}V</kbd> (Mod+C / Mod+V) — copy/paste the focused token or the whole formula</li>
             <li>Text mode: type <kbd>[</kbd> or <kbd>{'{'}</kbd> for completion, use <kbd>↑</kbd>/<kbd>↓</kbd> and <kbd>Enter</kbd> to choose, <kbd>Escape</kbd> to dismiss.</li>
           </ul>
           <p><strong>References:</strong> <code>[Column name]</code> or <code>{'{Global name}'}</code>; escape a closing bracket with a backslash, or use <code>COLUMN_ID("id")</code> / <code>GLOBAL_ID("id")</code> for duplicate names.</p>
+          <p><strong>Currency conversion:</strong> <code>CONVERT(amount, rate, "EUR")</code> converts a money amount with a ratio rate; the rate is target currency per source unit.</p>
           <p><strong>Operators and examples:</strong></p>
-          <ul class="formula-help-operations">
-            <For each={operationItems}>{item =>
-              <li><code>{item.symbol}</code> <strong>{item.label}</strong> — <code>{operationExample(item.value)}</code></li>}
-            </For>
-          </ul>
+          <For each={groupedOperationItems}>{group =>
+            <div class="formula-help-operation-group" role="group" aria-label={`${group.category} examples`}>
+              <p><strong>{group.category}</strong></p>
+              <ul class="formula-help-operations">
+                <For each={group.items}>{item =>
+                  <li><code>{item.symbol}</code> <strong>{item.label}</strong> — <code>{operationExample(item.value)}</code></li>}
+                </For>
+              </ul>
+            </div>
+          }</For>
           <p><strong>Preview and current row:</strong> Use <strong>Preview row</strong> to choose the input row. The value tag at the right shows that row's result, inferred type, and any skipped state or warnings. Selecting a token previews that part on its own without changing the surrounding formula's result.</p>
         </div>
       </Show>
@@ -1552,6 +1596,17 @@ function FormulaChildren(props: FormulaChildrenProps) {
   const range = () => node().kind === 'range' ? node() as FormulaRange : undefined;
   const unary = () => node().kind === 'unary' ? node() as FormulaUnary : undefined;
   const binary = () => node().kind === 'binary' ? node() as FormulaBinary : undefined;
+  const convert = () => node().kind === 'convert' ? node() as FormulaConvert : undefined;
+  const [invalidTarget, setInvalidTarget] = createSignal(false);
+  const convertDirection = () => {
+    const current = convert();
+    if (!current || invalidTarget()) return '';
+    const amountType = inferType(current.amount, props.context());
+    const output = `money (${current.currency})`;
+    return amountType?.type === 'money'
+      ? `${amountType.currency} → ${current.currency} · Output: ${output}`
+      : `Choose a money amount · Output: ${output}`;
+  };
 
   return <>
     <Show when={conditional()}>{conditional =>
@@ -1583,6 +1638,29 @@ function FormulaChildren(props: FormulaChildrenProps) {
         referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion}
         onChange={props.onChange} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
         expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+    }</Show>
+    <Show when={convert()}>{convert =>
+      <div class="formula-convert" role="group" aria-label="Convert expression">
+        <p class="formula-convert-direction" role="status" aria-label="Conversion direction">{convertDirection()}</p>
+        <FormulaRow node={convert().amount} path={childPath(props.path, 'amount')} depth={props.depth}
+          roleLabel="Amount" visibleLabel="Amount" expectation="money"
+          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={amount => props.onChange({ ...convert(), amount })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+        <OperatorRow node={convert()} path={childPath(props.path, 'operator')}
+          expectation={props.expectation} context={props.context} selection={props.selection} selectPart={props.selectPart}
+          clearSelection={props.clearSelection} onChange={props.onChange} />
+        <FormulaRow node={convert().rate} path={childPath(props.path, 'rate')} depth={props.depth}
+          roleLabel="Rate" visibleLabel="Rate" expectation={{ type: 'ratio' }}
+          context={props.context} readPreview={props.readPreview} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onChange={rate => props.onChange({ ...convert(), rate })}
+          reportInvalid={props.reportInvalid} renderTag={props.renderTag}
+          expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
+        <GuidedField label="Target currency" value={convert().currency} kind="currency"
+          reportInvalid={props.reportInvalid} placeholder="USD" onInvalidChange={setInvalidTarget}
+          onChange={currency => props.onChange({ ...convert(), currency: String(currency) })} />
+      </div>
     }</Show>
     <Show when={unary()}>{unary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
@@ -1752,7 +1830,7 @@ function FormulaRow(props: FormulaRowProps) {
 }
 
 function OperatorRow(props: {
-  readonly node: FormulaUnary | FormulaBinary;
+  readonly node: FormulaUnary | FormulaBinary | FormulaConvert;
   readonly path: string;
   readonly expectation: Expectation;
   readonly context: ContextGetter;
@@ -1767,33 +1845,15 @@ function OperatorRow(props: {
     const current = props.selection();
     return current?.kind === 'operation' && current.path === props.path;
   };
-  const operator = () => operationText(props.node.operation);
+  const operation = (): FormulaOperationChoice => props.node.kind === 'convert' ? 'convert' : props.node.operation;
+  const operator = () => operationSymbol(operation());
   const choices = createMemo(() => {
     const current = props.node;
     const context = props.context();
-    return operationItems.map(item => {
-      let candidate: FormulaExpression;
-      if (Object.hasOwn(formulaOperations.unary, item.value)) {
-        const operation = item.value as FormulaUnaryOperation;
-        candidate = current.kind === 'unary'
-          ? { ...current, operation }
-          : { kind: 'unary', operation, operand: current.left };
-      } else {
-        const operation = item.value as FormulaBinaryOperation;
-        candidate = current.kind === 'binary'
-          ? { ...current, operation }
-          : { kind: 'binary', operation, left: current.operand, right: defaultRightForBinary(operation, current.operand, context) };
-      }
-      const prepared = prepareFormula(candidate, context, { numericWorldOutput: true });
-      let reason = '';
-      if (!prepared.ok) reason = prepared.diagnostics[0]?.message ?? 'This operation is not valid for these operands.';
-      else if (!matchesExpectation(prepared.prepared.type, props.expectation)) {
-        reason = requirementText(props.expectation) || `requires ${describeType(prepared.prepared.type)}`;
-      }
-      return {
-        ...item, compatible: !reason, reason,
-        example: operationExample(item.value as FormulaBinaryOperation | FormulaUnaryOperation),
-      };
+    return formulaOperationItems.map(item => {
+      const candidate = candidateForOperation(current, item.value, context);
+      const reason = operationDisabledReason(candidate, props.expectation, context, props.path === 'operator');
+      return { ...item, compatible: !reason, reason, example: operationExample(item.value) };
     });
   });
   const filteredChoices = createMemo(() => {
@@ -1803,33 +1863,24 @@ function OperatorRow(props: {
       : choices();
     return [...matches.filter(item => item.compatible), ...matches.filter(item => !item.compatible)];
   });
-  const compatibleChoices = () => filteredChoices().filter(item => item.compatible);
-  function changeOperation(value: string) {
-    const current = props.node;
-    if (Object.hasOwn(formulaOperations.unary, value)) {
-      const operation = value as FormulaUnaryOperation;
-      if (current.kind === 'unary') props.onChange({ ...current, operation });
-      else props.onChange({ kind: 'unary', operation, operand: current.left });
-      return;
-    }
-    if (!Object.hasOwn(formulaOperations.binary, value)) return;
-    const operation = value as FormulaBinaryOperation;
-    if (current.kind === 'binary') { props.onChange({ ...current, operation }); return; }
-    props.onChange({
-      kind: 'binary', operation, left: current.operand,
-      right: defaultRightForBinary(operation, current.operand, props.context()),
-    });
-  }
+  const groupedChoices = createMemo(() => groupFormulaOperations(filteredChoices()));
   function unwrapOperation() {
     const next = unwrapWithOperation(props.node, props.expectation, props.context());
     if (next) props.onChange(next);
   }
-  function choose(value: string) {
+  function choose(value: FormulaOperationChoice) {
     const choice = choices().find(item => item.value === value);
     if (!choice?.compatible) return;
-    changeOperation(value);
+    const canvas = rowElement?.closest('.formula-canvas');
+    const path = props.path;
+    props.onChange(candidateForOperation(props.node, value, props.context()));
     setQuery('');
-    queueMicrotask(() => rowElement?.querySelector<HTMLButtonElement>('.formula-operator-button')?.focus());
+    queueMicrotask(() => {
+      const button = Array.from(canvas?.querySelectorAll<HTMLButtonElement>('.formula-operator-button') ?? [])
+        .find(candidate => candidate.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath === path
+          && candidate.closest('[hidden]') === null && candidate.getClientRects().length > 0);
+      button?.focus();
+    });
   }
 
   return <div ref={rowElement} class="formula-row formula-operator-row" role="group" aria-label="Operator slot"
@@ -1848,7 +1899,7 @@ function OperatorRow(props: {
       const operation = operatorSymbols[event.key];
       if (operation && selected()) {
         event.preventDefault();
-        changeOperation(operation);
+        choose(operation);
         return;
       }
       if (selected() && (event.key === 'Backspace' || event.key === 'Delete')) {
@@ -1883,26 +1934,31 @@ function OperatorRow(props: {
                 rowElement?.querySelector<HTMLButtonElement>('.formula-operation-option:not(:disabled)')?.focus();
               } else if (event.key === 'Enter') {
                 event.preventDefault();
-                const first = compatibleChoices()[0];
+                const first = groupedChoices().flatMap(group => group.items).find(item => item.compatible);
                 if (first) choose(first.value);
               }
             }} />
         </label>
         <Show when={filteredChoices().length} fallback={<p class="muted">No matching operations.</p>}>
           <div class="formula-operation-menu" role="group" aria-label="Operation chooser">
-            <For each={filteredChoices()}>{item =>
-              <button type="button" class="formula-operation-option" disabled={!item.compatible}
-                aria-disabled={!item.compatible ? 'true' : undefined}
-                aria-current={item.value === props.node.operation ? 'true' : undefined}
-                title={item.example}
-                onClick={() => choose(item.value)}>
-                <span class="formula-operation-symbol">{item.symbol}</span>
-                <strong>{item.label}</strong>
-                <code class="formula-operation-example">{item.example}</code>
-                <Show when={item.reason}>
-                  <span class="formula-operation-reason">{item.reason}</span>
-                </Show>
-              </button>
+            <For each={groupedChoices()}>{group =>
+              <div class="formula-operation-group" role="group" aria-label={`${group.category} operations`}>
+                <h4 class="formula-operation-group-title">{group.category}</h4>
+                <For each={group.items}>{item =>
+                  <button type="button" class="formula-operation-option" disabled={!item.compatible}
+                    aria-disabled={!item.compatible ? 'true' : undefined}
+                    aria-current={item.value === operation() ? 'true' : undefined}
+                    title={item.example}
+                    onClick={() => choose(item.value)}>
+                    <span class="formula-operation-symbol">{item.symbol}</span>
+                    <strong>{item.label}</strong>
+                    <code class="formula-operation-example">{item.example}</code>
+                    <Show when={item.reason}>
+                      <span class="formula-operation-reason">{item.reason}</span>
+                    </Show>
+                  </button>
+                }</For>
+              </div>
             }</For>
           </div>
         </Show>
@@ -2001,15 +2057,10 @@ function LeafEditor(props: {
     queueMicrotask(() => row?.querySelector<HTMLButtonElement>('.formula-token-button')?.focus());
   }
 
-  const wrapChoices = createMemo(() => {
-    const choices = new Map<string, FormulaExpression>();
-    for (const { value } of operationItems) {
-      const next = wrapWithOperation(props.node, value, context());
-      const type = next && inferType(next, context());
-      if (next && type && matchesExpectation(type, props.expectation)) choices.set(value, next);
-    }
-    return choices;
-  });
+  const wrapChoices = createMemo(() => new Map(formulaOperationItems.map(({ value }) => {
+    const next = wrapWithOperation(props.node, value, context());
+    return [value, { next, reason: operationDisabledReason(next, props.expectation, context(), props.path === '') }] as const;
+  })));
   return <Show when={props.selected || invalid()}>
     <div ref={editorElement} class="formula-inline-editor" hidden={!props.selected}>
       <Show when={props.node.kind === 'column'}>
@@ -2125,19 +2176,24 @@ function LeafEditor(props: {
         <span class="sr-only">Wrap in operation</span>
         <select aria-label={`Wrap ${props.roleLabel} in operation`} disabled={invalid()} value=""
           onChange={event => {
-            const next = wrapChoices().get(event.currentTarget.value);
-            if (!next) return;
-            props.onChange(next);
+            const choice = wrapChoices().get(event.currentTarget.value as FormulaOperationChoice);
+            if (!choice || choice.reason) return;
+            props.onChange(choice.next);
             event.currentTarget.value = '';
             restoreTokenFocus();
           }}>
           <option value="">Wrap in operation…</option>
-          <optgroup label="Unary">
-            <For each={unaryOptions}>{([value, item]) => <option value={value} disabled={!wrapChoices().has(value)}>{item.label}</option>}</For>
-          </optgroup>
-          <optgroup label="Binary">
-            <For each={binaryOptions}>{([value, item]) => <option value={value} disabled={!wrapChoices().has(value)}>{item.label}</option>}</For>
-          </optgroup>
+          <For each={groupedOperationItems}>{group =>
+            <optgroup label={group.category}>
+              <For each={group.items}>{item => {
+                const reason = () => wrapChoices().get(item.value)?.reason;
+                return <option value={item.value} disabled={!!reason()}>
+                  {item.label}{reason() ? ` — ${reason()}` : ''}
+                </option>;
+              }}
+              </For>
+            </optgroup>
+          }</For>
         </select>
       </label>
       <Show when={completion()}>{current =>

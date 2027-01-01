@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   containsFormulaNode, formatStructuredFormula, formatStructuredOperand, formulaNodeAtPath,
-  replaceFormulaNode, tokenizeFormula,
+  isCompositeFormula, replaceFormulaNode, tokenizeFormula,
 } from '../../src/ui/formula-canvas.ts';
 
 const binary = (operation, left, right) => ({ kind: 'binary', operation, left, right });
@@ -58,6 +58,23 @@ test('structured formatting keeps explicit grouping around composite operands', 
   };
   assert.equal(formatStructuredFormula(conditional, context),
     '([Units] > 0) ? ([Cost] + 1) : 0');
+});
+
+test('conversion expressions format and resolve through structured paths', () => {
+  const context = {
+    columns: [{ id: 'revenue', label: 'Revenue', type: 'money', currency: 'USD' }],
+    variables: [],
+  };
+  const conversion = { kind: 'convert', amount: column('revenue'), rate: fixed(0.92), currency: 'EUR' };
+  assert.equal(isCompositeFormula(conversion), true);
+  assert.equal(formatStructuredFormula(conversion, context), 'CONVERT([Revenue], 0.92, "EUR")');
+  assert.equal(formatStructuredOperand(conversion, context), '(CONVERT([Revenue], 0.92, "EUR"))');
+  assert.equal(formulaNodeAtPath(conversion, 'amount'), conversion.amount);
+  assert.equal(formulaNodeAtPath(conversion, 'rate'), conversion.rate);
+  assert.equal(containsFormulaNode(conversion, conversion.rate), true);
+  const nested = replaceFormulaNode(conversion, conversion.rate, binary('divide', fixed(92), fixed(100)));
+  assert.equal(formatStructuredFormula(nested, context), 'CONVERT([Revenue], (92 / 100), "EUR")');
+  assert.equal(conversion.rate.value, 0.92);
 });
 
 test('formula paths resolve the current node after immutable replacement', () => {

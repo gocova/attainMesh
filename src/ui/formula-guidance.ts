@@ -9,7 +9,7 @@ export type ArithmeticExpectation = {
   readonly sibling: string;
   readonly side: 'left' | 'right';
 };
-export type Expectation = FormulaType | ArithmeticExpectation | 'numeric' | 'boolean' | 'any' | undefined;
+export type Expectation = FormulaType | ArithmeticExpectation | 'numeric' | 'money' | 'boolean' | 'any' | undefined;
 
 export function describeType(type: FormulaType): string {
   return type.type === 'money' ? `money (${type.currency})` : type.type;
@@ -38,6 +38,7 @@ function arithmeticKinds(expectation: ArithmeticExpectation): { readonly ratio: 
 export function allowedValueText(expectation: Expectation): string {
   if (!expectation || expectation === 'any') return 'any value';
   if (expectation === 'numeric') return 'a number or money value';
+  if (expectation === 'money') return 'a money value';
   if (expectation === 'boolean') return 'a Boolean value';
   if ('type' in expectation) {
     if (expectation.type === 'money') return `money (${expectation.currency})`;
@@ -57,6 +58,7 @@ export function focusGuidance(expectation: Expectation): string {
   if (!expectation || expectation === 'any') return 'Pick a column, global, or literal value.';
   if (expectation === 'boolean') return 'Pick a Boolean column or enter TRUE or FALSE.';
   if (expectation === 'numeric') return 'Pick a number or money column, or enter a number.';
+  if (expectation === 'money') return 'Pick a money column, or enter MONEY(amount, "CODE").';
   if ('type' in expectation) {
     if (expectation.type === 'money') return `Pick a money (${expectation.currency}) column or enter a number.`;
     if (expectation.type === 'ratio') return 'Pick a ratio column or enter a number.';
@@ -78,6 +80,7 @@ export function columnPlaceholder(expectation: Expectation): string {
   if (!expectation || expectation === 'any') return 'Choose a column';
   if (expectation === 'boolean') return 'Pick a Boolean column';
   if (expectation === 'numeric') return 'Pick a number or money column';
+  if (expectation === 'money') return 'Pick a money column';
   if ('type' in expectation) {
     if (expectation.type === 'money') return `Pick a money (${expectation.currency}) column`;
     if (expectation.type === 'ratio') return 'Pick a ratio column';
@@ -96,6 +99,7 @@ export function columnPlaceholder(expectation: Expectation): string {
 export function requirementText(expectation: Expectation): string {
   if (!expectation || expectation === 'any') return '';
   if (expectation === 'numeric') return 'requires a numeric result';
+  if (expectation === 'money') return 'requires a money result';
   if (expectation === 'boolean') return 'requires a Boolean result';
   if ('type' in expectation) {
     if (expectation.type === 'money') return `requires a money (${expectation.currency}) result`;
@@ -104,7 +108,9 @@ export function requirementText(expectation: Expectation): string {
   return 'requires a compatible numeric result';
 }
 
-const operationExamples: Readonly<Record<FormulaBinaryOperation | FormulaUnaryOperation, string>> = {
+export type FormulaOperationName = FormulaBinaryOperation | FormulaUnaryOperation | 'convert';
+
+const operationExamples: Readonly<Record<FormulaOperationName, string>> = {
   negate: '-[Revenue]',
   abs: 'ABS([Revenue])',
   square: 'SQUARE([Units])',
@@ -118,6 +124,7 @@ const operationExamples: Readonly<Record<FormulaBinaryOperation | FormulaUnaryOp
   max: 'MAX([Revenue], [Cost])',
   power: 'POW([Units], 2)',
   root: 'ROOT([Units], 2)',
+  convert: 'CONVERT([Revenue], 0.92, "EUR")',
   gt: '[Score] > 0.5',
   lt: '[Score] < 0.5',
   gte: '[Score] >= 0.5',
@@ -128,7 +135,7 @@ const operationExamples: Readonly<Record<FormulaBinaryOperation | FormulaUnaryOp
   or: '[Approved] OR [Flag]',
 };
 
-export function operationExample(operation: FormulaBinaryOperation | FormulaUnaryOperation): string {
+export function operationExample(operation: FormulaOperationName): string {
   return operationExamples[operation];
 }
 
@@ -148,6 +155,7 @@ function containsExpression(root: FormulaExpression, target: FormulaExpression):
     return containsExpression(root.condition, target) || containsExpression(root.then, target)
       || containsExpression(root.else, target);
   }
+  if (root.kind === 'convert') return containsExpression(root.amount, target) || containsExpression(root.rate, target);
   if (root.kind === 'range') {
     return containsExpression(root.selector, target)
       || root.branches.some(branch => containsExpression(branch.result, target)
@@ -163,6 +171,7 @@ function parentOf(root: FormulaExpression | undefined, target: FormulaExpression
   if (root.kind === 'unary') children.push(root.operand);
   else if (root.kind === 'binary') children.push(root.left, root.right);
   else if (root.kind === 'conditional') children.push(root.condition, root.then, root.else);
+  else if (root.kind === 'convert') children.push(root.amount, root.rate);
   else if (root.kind === 'range') {
     children.push(root.selector);
     for (const branch of root.branches) children.push(branch.cutoff as FormulaExpression, branch.result);
@@ -187,6 +196,11 @@ function safeFormat(expression: FormulaExpression, context: FormulaContext): str
 function correctionFor(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('incompatible units or currencies')) return 'Use operands with compatible units or currencies for this operation.';
+  if (lower.includes('convert amount must be money')) return 'Choose a money amount for CONVERT.';
+  if (lower.includes('convert rate must be a ratio')) return 'Choose a ratio rate for CONVERT.';
+  if (lower.includes('convert requires a quoted') || lower.includes('convert target currency')) {
+    return 'Enter a three-letter uppercase target currency, for example "EUR".';
+  }
   if (lower.includes('comparison operands must have the same')) return 'Use operands with the same unit or currency.';
   if (lower.includes('same unit or currency')) return 'Use operands with the same unit or currency.';
   if (lower.includes('equality operands must have matching')) return 'Use values of the same type and currency.';
