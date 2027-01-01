@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
 import {
-  compactFormula, editorModeButton, formulaCanvas, lineTag, openStructuredMode, openTextMode, rootTag,
+  chooseOperation, compactFormula, editorModeButton, formulaCanvas, lineTag, openStructuredMode, openTextMode, rootTag,
   setStructuredFormula, tokenButton,
 } from './formula-helpers';
 
@@ -54,12 +54,27 @@ async function openCalculated(page: Page, name: string) {
   return form(page);
 }
 
+async function buildRevenuePlusCost(page: Page) {
+  const formEl = form(page);
+  await formEl.getByRole('button', { name: 'Column', exact: true }).click();
+  await formEl.getByLabel('Formula column', { exact: true }).selectOption({ label: 'Revenue' });
+  await formEl.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'add');
+  const slot = formEl.locator('.formula-slot-editor');
+  await slot.getByRole('button', { name: 'Column', exact: true }).click();
+  await slot.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Cost' });
+  await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
+}
+
 test('authors and edits a nested formula from the keyboard with completion, literals, wrapping, undo/redo and clipboard', async ({ page, context }) => {
   test.setTimeout(120000);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await importTable(page);
   await addVariable(page, 'share', 'percentage', '0.5');
   await openCalculated(page, 'Keyboard');
+  await buildRevenuePlusCost(page);
+  await formulaCanvas(page).locator('.formula-canvas-display').focus();
+  await page.keyboard.press('Escape');
 
   // There is no always-visible Formula textarea: the compact canvas is the structured surface.
   await expect(form(page).getByRole('textbox', { name: 'Formula', exact: true })).toHaveCount(0);
@@ -131,15 +146,14 @@ test('authors and edits a nested formula from the keyboard with completion, lite
   await expect(compactFormula(page)).toHaveText('[Units] * 5');
   await tokenButton(page, '[Units]', 'Left operand').focus();
   await page.keyboard.type('MAX');
-  await expect(compactFormula(page)).toHaveText('(MAX([Units], 0)) * 5');
+  await expect(compactFormula(page)).toHaveText('(MAX([Units], …)) * 5');
   await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('[Units] * 5');
   await tokenButton(page, '[Units]', 'Left operand').focus();
   await page.keyboard.press('+');
-  await expect(compactFormula(page)).toHaveText('([Units] + 0) * 5');
+  await expect(compactFormula(page)).toHaveText('([Units] + …) * 5');
 
-  // Backspace on the operator unwraps it and preserves the compatible sibling operand.
-  await form(page).getByRole('button', { name: 'Open Left operand expression', exact: true }).click();
+  // Backspace on an unambiguous binary with one unfinished input keeps its completed operand.
   const innerOperator = guide(page).getByRole('button', { name: '+ · Operation', exact: true });
   await innerOperator.focus();
   await page.keyboard.press('Backspace');
@@ -147,14 +161,14 @@ test('authors and edits a nested formula from the keyboard with completion, lite
 
   // Draft-level undo and redo cover wrapping and unwrapping.
   await page.keyboard.press(`${modifier}+z`);
-  await expect(compactFormula(page)).toHaveText('([Units] + 0) * 5');
+  await expect(compactFormula(page)).toHaveText('([Units] + …) * 5');
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(compactFormula(page)).toHaveText('[Units] * 5');
 
-  // Clearing a composite child preserves the sibling and removes only that part.
+  // Choosing an explicit retained child removes the other branch.
   await setStructuredFormula(page, '[Units] * 4');
-  await tokenButton(page, '[Units]', 'Left operand').focus();
-  await page.keyboard.press('Backspace');
+  await tokenButton(page, '*', 'Operation').click();
+  await form(page).getByRole('button', { name: /^Keep right operand: 4/ }).click();
   await expect(compactFormula(page)).toHaveText('4');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['4', '4', '4']);
 
@@ -196,12 +210,17 @@ test('authors and edits a nested formula from the keyboard with completion, lite
 
 const canvasHint = (page: Page) => formulaCanvas(page).getByRole('status').filter({ hasText: 'columns' });
 
-test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and preserves completion and explicit grouping', async ({ page, context }) => {
+test('loads CodeMirror text mode lazily, round-trips a local text session, and preserves grouping and completion', async ({ page, context }) => {
   test.setTimeout(120000);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await importTable(page);
   await addVariable(page, 'share', 'percentage', '0.5');
   await openCalculated(page, 'Text mode');
+  const canvas = formulaCanvas(page);
+  const formEl = form(page);
+
+  // Build a complete structured formula without loading CodeMirror.
+  await buildRevenuePlusCost(page);
 
   // CodeMirror is not requested until Text mode is first activated with Mod+E.
   const before = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name));
@@ -210,80 +229,79 @@ test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and
   await page.keyboard.press(`${modifier}+e`);
   await expect(page.locator('.cm-editor')).toBeVisible();
   await expect(page.getByLabel('Formula text', { exact: true })).toBeFocused();
-  await expect(compactFormula(page)).toHaveCount(0);
-  await expect(guide(page)).toHaveCount(0);
+  await expect(editorModeButton(page, 'Text')).toHaveAttribute('aria-pressed', 'true');
   const after = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name));
   expect(after.some(name => /formula-text-mode-.*\.js$/.test(name))).toBe(true);
-  await expect(editorModeButton(page, 'Text')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.cm-content .formula-token-column').first()).toHaveText('[Revenue]');
   await expect(page.locator('.cm-content .formula-token-operation').first()).toHaveText('+');
 
   // Mod+E toggles back and forth without losing the editor document.
   await page.keyboard.press(`${modifier}+e`);
   await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
-  await expect(formulaCanvas(page).locator('.formula-canvas-display')).toBeFocused();
+  await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await page.keyboard.press(`${modifier}+e`);
   await expect(editorModeButton(page, 'Text')).toHaveAttribute('aria-pressed', 'true');
 
   const cm = page.locator('.cm-content');
   await expect(cm).toHaveText('[Revenue] + [Cost]');
-  // Valid text edits update the shared draft and structured tree.
+  // Valid text edits stay local until Apply text commits the session once.
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('([Revenue] * 2) + [Cost]');
   await expect(page.locator('.cm-content .formula-token-group').first()).toHaveText('(');
   await expect(page.locator('.cm-content .formula-token-literal').first()).toHaveText('2');
+  await expect(rootTag(page)).toHaveText('120');
+  await formEl.getByRole('button', { name: 'Apply text', exact: true }).click();
   await expect(rootTag(page)).toHaveText('220');
   await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
   await expect(lineTag(page, '([Revenue] * 2)', 'Left operand')).toHaveText('200');
   await expect(lineTag(page, '[Cost]', 'Right operand')).toHaveText('20');
-  await expect(formulaCanvas(page).getByRole('button', { name: 'Open Left operand expression', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(canvas.getByRole('button', { name: 'Open Left operand expression', exact: true })).toHaveAttribute('aria-expanded', 'false');
 
-  // Invalid text stays in the Text editor, reports a located diagnostic, and does not overwrite the last valid tree.
+  // Invalid text stays editable in the local session, does not overwrite the last valid tree, and blocks Mod+E switching.
   await openTextMode(page);
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('[Revenue] +');
-  const diagnostics = form(page).getByRole('alert', { name: 'Formula diagnostics' });
+  const diagnostics = formEl.getByRole('alert', { name: 'Formula diagnostics' });
   await expect(diagnostics).toBeVisible();
   await expect(diagnostics).toContainText(/characters/);
   await expect(rootTag(page)).toHaveText('220');
-  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await formEl.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cm).toBeFocused();
+  await expect(formEl.getByRole('alert').filter({ hasText: 'Fix the text formula before applying.' })).toBeVisible();
   await expect(page.locator('.cm-content .cm-lintRange-error').first()).toBeVisible();
-  await openStructuredMode(page);
+  await page.keyboard.press(`${modifier}+e`);
+  await expect(cm).toBeVisible();
+  await expect(cm).toHaveText('[Revenue] +');
+  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
-  // The invalid Text draft stays preserved without blocking the last valid structured draft.
-  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  await openTextMode(page);
-  await expect(cm).toHaveText('[Revenue] +');
-  await page.keyboard.press(`${modifier}+z`);
-  await expect(cm).toHaveText('([Revenue] * 2) + [Cost]');
-  await page.keyboard.press(`${modifier}+Shift+z`);
-  await expect(cm).toHaveText('[Revenue] +');
-  await expect(diagnostics).toBeVisible();
 
-  // Bind-valid but type-invalid text also stays out of the structured tree.
-  await setFormulaTextInMode(page, '[Revenue] + MONEY(1, "EUR")');
+  // Bind-valid but type-invalid text also stays out of the shared structured draft.
+  await openTextMode(page);
+  await cm.click();
+  await page.keyboard.press(`${modifier}+a`);
+  await page.keyboard.type('[Revenue] + MONEY(1, "EUR")');
   await expect(diagnostics).toContainText(/incompatible units or currencies/);
   await expect(rootTag(page)).toHaveText('220');
-  await openStructuredMode(page);
+  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
-  await openTextMode(page);
-  await expect(cm).toHaveText('[Revenue] + MONEY(1, "EUR")');
 
-  // Correct the text and paste a nested formula through the real editor.
+  // Correct text and paste a nested formula through the real editor; Apply text commits once.
+  await openTextMode(page);
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.evaluate(() => navigator.clipboard.writeText('([Revenue] + [Cost]) / [Units]'));
   await page.keyboard.press(`${modifier}+v`);
   await expect(cm).toHaveText('([Revenue] + [Cost]) / [Units]');
   await page.keyboard.press(`${modifier}+z`);
-  await expect(cm).toHaveText('[Revenue] + MONEY(1, "EUR")');
+  await expect(cm).toHaveText('[Revenue] * 2 + [Cost]');
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(cm).toHaveText('([Revenue] + [Cost]) / [Units]');
   await expect(diagnostics).toHaveCount(0);
-  await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+  await expect(formEl.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
+  await formEl.getByRole('button', { name: 'Apply text', exact: true }).click();
   await expect(rootTag(page)).toHaveText('30');
   await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] + [Cost]) / [Units]');
@@ -295,7 +313,8 @@ test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and
   // Completion inside Text mode offers columns and globals.
   await openTextMode(page);
   await cm.click();
-  await setFormulaTextInMode(page, '[] + [Cost]');
+  await page.keyboard.press(`${modifier}+a`);
+  await page.keyboard.type('[] + [Cost]');
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowRight');
   await page.keyboard.type('Rev');
@@ -309,38 +328,35 @@ test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and
   await expect(cm).toHaveText('{share}');
   await expect(page.locator('.cm-content .formula-token-global').first()).toHaveText('{share}');
 
-  // Final Apply saves the last valid text formula.
-  await setFormulaTextInMode(page, '[Revenue] * [Rate]');
-  await form(page).getByRole('button', { name: 'Apply', exact: true }).click();
+  // Final Apply commits the valid text draft and saves it.
+  await cm.click();
+  await page.keyboard.press(`${modifier}+a`);
+  await page.keyboard.type('[Revenue] * [Rate]');
+  await formEl.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(cell(grid(page), 8, 0)).toHaveText('200');
   await expect(cell(grid(page), 8, 1)).toHaveText('800');
   await expect(cell(grid(page), 8, 2)).toHaveText('250');
 
-  // Cancelling an edited Text formula leaves the saved calculation untouched.
+  // Cancelling an edited Text session leaves the saved calculation untouched.
   await grid(page).getByRole('button', { name: 'Actions Text mode' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
   await openTextMode(page);
-  await setFormulaTextInMode(page, '[Revenue] * 99');
-  await form(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await cm.click();
+  await page.keyboard.press(`${modifier}+a`);
+  await page.keyboard.type('[Revenue] * 99');
+  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await formEl.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(cell(grid(page), 8, 0)).toHaveText('200');
   await grid(page).getByRole('button', { name: 'Actions Text mode' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
-  await openTextMode(page);
-  await expect(page.locator('.cm-content')).toHaveText('[Revenue] * [Rate]');
+  await expect(compactFormula(page)).toHaveText('[Revenue] * [Rate]');
 });
-
-async function setFormulaTextInMode(page: Page, text: string) {
-  const cm = page.locator('.cm-content');
-  await cm.click();
-  await page.keyboard.press(`${modifier}+a`);
-  await page.keyboard.type(text);
-  await expect(cm).toHaveText(text);
-}
 
 test('toggles Text mode with Mod+E and stays Structured with an error when the lazy chunk fails to load', async ({ page }) => {
   test.setTimeout(120000);
   await importTable(page);
   await openCalculated(page, 'Fallback');
+  await buildRevenuePlusCost(page);
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
 

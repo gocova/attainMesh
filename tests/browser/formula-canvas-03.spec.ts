@@ -92,18 +92,22 @@ test('builds a nested generated-column multiplication, folds operands independen
   await chooseOperation(page, 'multiply');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');
 
-  // Wrap the right operand from its focused editor and type the nested expression.
+  // Wrap the right operand from its focused editor, then complete the unfinished input.
   await token(page, '[Quota]', 'Right operand').click();
-  await form(page).getByLabel('Wrap Right operand in operation', { exact: true }).selectOption('multiply');
-  await expect(compact(page)).toHaveText('[Draw] * ([Quota] * 1)');
-  const rightEditor = form(page).getByRole('textbox', { name: 'Right operand expression', exact: true });
-  await expect(rightEditor).toBeVisible();
-  await rightEditor.fill('[Quota] * {share}');
-  await expect(compact(page)).toHaveText('[Draw] * ([Quota] * {share})');
+  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'multiply');
+  await expect(compact(page)).toHaveText('[Draw] * ([Quota] * …)');
+  const rightSlot = form(page).locator('.formula-slot-editor');
+  await expect(rightSlot).toBeVisible();
+  await rightSlot.getByRole('button', { name: 'Global', exact: true }).click();
+  await rightSlot.getByLabel('Right operand global', { exact: true }).selectOption({ label: 'share' });
   await expect(compact(page)).toHaveText('[Draw] * ([Quota] * {share})');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
 
   // Each chevron reveals exactly one level; opening one part leaves the sibling untouched.
+  const collapseRight = canvas(page).getByRole('button', { name: 'Collapse Right operand expression', exact: true });
+  await expect(collapseRight).toBeVisible();
+  await collapseRight.click();
   await expect(canvas(page).getByRole('button', { name: 'Open Right operand expression', exact: true })).toBeVisible();
   await expect(token(page, '([Quota] * {share})', 'Right operand')).toBeVisible();
   await expect(token(page, '[Quota]', 'Left operand')).toHaveCount(0);

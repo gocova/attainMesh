@@ -145,10 +145,16 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   await columnPicker.selectOption({ label: 'Fee' });
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 4');
   await expect(lineTag(page, '([Fee] + [Cost])', 'Left operand')).toHaveText('30');
-  await form(page).getByLabel('Replace Left operand', { exact: true }).selectOption({ label: 'Money' });
+  await form(page).getByRole('button', { name: 'Source of Left operand: Column', exact: true }).click();
+  await form(page).getByRole('menu', { name: 'Value source for Left operand', exact: true })
+    .getByRole('menuitemradio', { name: 'Fixed value', exact: true }).click();
+  await form(page).getByLabel('Left operand type', { exact: true }).selectOption('money');
   await form(page).getByLabel('Left operand value', { exact: true }).fill('10');
   await expect(compact(page)).toHaveText('(MONEY(10, "USD") + [Cost]) / 4');
-  await form(page).getByLabel('Replace Left operand', { exact: true }).selectOption({ label: 'Fee' });
+  await form(page).getByRole('button', { name: 'Source of Left operand: Fixed value', exact: true }).click();
+  await form(page).getByRole('menu', { name: 'Value source for Left operand', exact: true })
+    .getByRole('menuitemradio', { name: 'Column', exact: true }).click();
+  await form(page).getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Fee' });
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 4');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['7.5', '17.5', 'null']);
 
@@ -182,9 +188,13 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   await expect(guide(page).getByRole('button', { name: '* · Operation', exact: true })).toBeVisible();
   await expect(leftComposite.getByRole('button', { name: '([Fee] + [Cost]) · Left operand', exact: true })).toBeVisible();
 
-  // Wrap a leaf from its focused editor, then edit a composite part as text.
+  // Wrap a leaf from its focused editor, complete the unfinished input, then edit a composite part as text.
   await tokenButton(page, '5', 'Right operand').click();
-  await form(page).getByLabel('Wrap Right operand in operation', { exact: true }).selectOption('add');
+  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'add');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) * (5 + …)');
+  await form(page).getByRole('button', { name: 'Fixed value', exact: true }).click();
+  await form(page).getByLabel('Right operand value', { exact: true }).fill('0');
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) * (5 + 0)');
   await expect(visibleEditors(page)).toHaveCount(1);
   await leftComposite.getByRole('button', { name: '([Fee] + [Cost]) · Left operand', exact: true }).click();
@@ -305,21 +315,33 @@ test('edits a standalone token and replaces its source without retyping the form
   await setStructuredFormula(page, '[Units]');
   await tokenButton(page, '[Units]', 'Formula').click();
   await expect(visibleEditors(page)).toHaveCount(1);
-  await form(page).getByLabel('Replace Formula', { exact: true }).selectOption({ label: 'Ratio' });
+  await form(page).getByRole('button', { name: 'Source of Formula: Column', exact: true }).click();
+  await form(page).getByRole('menu', { name: 'Value source for Formula', exact: true })
+    .getByRole('menuitemradio', { name: 'Fixed value', exact: true }).click();
+  await expect(compact(page)).toHaveText('[Units]');
+  await form(page).getByLabel('Formula value', { exact: true }).fill('0');
   await expect(compact(page)).toHaveText('0');
   const value = form(page).getByLabel('Formula value', { exact: true });
   await value.fill('-');
   await expect(value).toHaveAttribute('aria-invalid', 'true');
   await form(page).getByLabel('Mode', { exact: true }).selectOption('conditional');
+  await expect(compact(page)).toHaveText('[Flag] ? 0 : 0');
   await form(page).getByLabel('Mode', { exact: true }).selectOption('expression');
   await tokenButton(page, '0', 'Formula').click();
   await expect(value).toHaveValue('-');
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 
   await value.fill('2');
-  await form(page).getByLabel('Replace Formula', { exact: true }).selectOption({ label: 'Units' });
+  await form(page).getByRole('button', { name: 'Source of Formula: Fixed value', exact: true }).click();
+  await form(page).getByRole('menu', { name: 'Value source for Formula', exact: true })
+    .getByRole('menuitemradio', { name: 'Column', exact: true }).click();
+  await form(page).getByLabel('Formula column', { exact: true }).selectOption({ label: 'Units' });
   await expect(rootTag(page)).toHaveText('4');
-  await form(page).getByLabel('Wrap Formula in operation', { exact: true }).selectOption('add');
+  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'add');
+  await expect(compact(page)).toHaveText('[Units] + …');
+  await form(page).getByRole('button', { name: 'Fixed value', exact: true }).click();
+  await form(page).getByLabel('Right operand value', { exact: true }).fill('0');
   await expect(compact(page)).toHaveText('[Units] + 0');
   await expect(tokenButton(page, '[Units]', 'Left operand')).toBeVisible();
   await expect(rootTag(page)).toHaveText('4');

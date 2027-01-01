@@ -58,6 +58,7 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await importTable(page);
   await addVariable(page, 'share', 'percentage', '0.5');
   await openCalculated(page, 'Guided');
+  await setStructuredFormula(page, '[Revenue] + [Cost]');
 
   // Focused token guidance explains the expected value, current type and preview value.
   await tokenButton(page, '[Revenue]', 'Left operand').focus();
@@ -65,8 +66,9 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await expect(guidance).toContainText('Pick a ratio or money (USD) column, or enter a number.');
   await expect(guidance).toContainText('Current [Revenue] is money (USD).');
   await expect(guidance).toContainText('Preview: 100.');
-  await expect(form(page).getByLabel('Left operand column', { exact: true }).locator('option').first())
-    .toHaveText('Pick a ratio or money (USD) column');
+  const leftColumn = form(page).getByLabel('Left operand column', { exact: true });
+  await expect(leftColumn.locator('option').first()).toHaveText('Revenue');
+  await expect(leftColumn.locator('option[value=""]')).toHaveCount(0);
 
   // The operator chooser is searchable and teaches each operation with a name and example.
   await tokenButton(page, '+', 'Operation').click();
@@ -199,8 +201,9 @@ test('groups operation choices by purpose with accessible names, search pruning,
   await expect(square).toBeDisabled();
   await expect(square).toContainText('Square requires a ratio operand.');
 
-  await setStructuredFormula(page, '[Revenue] * [Units]');
-  await tokenButton(page, '*', 'Operation').click();
+  await expect(square).toContainText('Keep one input before choosing a one-input operation.');
+  await setStructuredFormula(page, 'ABS([Revenue])');
+  await tokenButton(page, 'ABS', 'Operation').click();
   await search.fill('Revenue');
   const firstOption = form(page).locator('.formula-operation-option:enabled').first();
   await expect(firstOption).toContainText('Negate');
@@ -217,10 +220,10 @@ test('groups operation choices by purpose with accessible names, search pruning,
 
   await setStructuredFormula(page, '[Revenue] * [Units]');
   await tokenButton(page, '[Units]', 'Right operand').click();
-  const wrapConvert = form(page).getByLabel('Wrap Right operand in operation', { exact: true })
-    .locator('optgroup[label="Currency"] option');
-  await expect(wrapConvert).toBeDisabled();
-  await expect(wrapConvert).toContainText('CONVERT amount must be money.');
+  await form(page).getByRole('button', { name: 'Apply operation', exact: true }).click();
+  const convertOption = form(page).getByRole('button', { name: /^CONVERT Convert currency/ });
+  await expect(convertOption).toBeDisabled();
+  await expect(convertOption).toContainText('CONVERT amount must be money.');
 
   await setFormulaText(page, 'CONVERT([Revenue], [], "EUR")');
   await page.keyboard.press('Home');
@@ -261,7 +264,7 @@ test('opens and closes the help affordance with the keyboard, lists shortcuts, a
   await page.keyboard.press('Escape');
   await expect(help).toHaveCount(0);
   await expect(formulaCanvas(page).locator('.formula-canvas-display').first()).toBeFocused();
-  await expect(formulaCanvas(page).locator('.formula-keyboard-hint')).toContainText('Enter edits');
+  await expect(formulaCanvas(page).locator('.formula-keyboard-hint')).toContainText('Selected');
 
   await helpButton.focus();
   await page.keyboard.press('Enter');

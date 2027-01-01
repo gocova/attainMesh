@@ -2,6 +2,17 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_07 · Prompt 01
+
+**Status** — Prompt 01 implemented and independently reviewed in the working tree.
+
+**Source** — [Implement a unified formula editing flow](impl/270101_07-formula_editor_improvements/01-unified-formula-editor.md).
+
+- Unified formula selection across the full canvas and structured controls. Added exact grouping highlights, independent hover, keyboard and touch navigation, and preserved open branches.
+- Added explicit value-source changes, unfinished inputs, operation previews, retained-child removal and visible undo. Unfinished inputs block saving, and a Text-mode attempt offers a shortcut to the first unfinished input.
+- Made Text editing a local session. Each session starts with fresh undo history, Apply text commits one shared history step, and invalid text stays editable. Column-name validation sits at the field. Generator parameters remain in the Inspector.
+- Typecheck, production build, 23 affected unit tests and 54 affected Chromium tests passed. The 100× figure applies to page draw backing on one preview fixture. A 100× speed or total-memory gain remains unverified. [Review ledger and performance evidence](impl/270101_07-formula_editor_improvements/01-progress.md)
+
 ## v0.5 · Set 270101_03 · Prompt 04
 
 **Status** — Implemented and independently reviewed in the working tree.

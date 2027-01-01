@@ -19,8 +19,25 @@ async function closeFormulaMenu(page: Page) {
   if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
 }
 
+async function completeEmptyRootForText(page: Page) {
+  const slotEditor = formulaCanvas(page).locator('.formula-slot-editor:visible');
+  if (!(await slotEditor.count())) return;
+  const column = slotEditor.getByRole('button', { name: 'Column', exact: true });
+  if (await column.isEnabled()) {
+    await column.click();
+    const select = slotEditor.getByLabel('Formula column', { exact: true });
+    const value = await select.locator('option:not([disabled])').first().getAttribute('value');
+    if (value) await select.selectOption(value);
+    return;
+  }
+  const fixed = slotEditor.getByRole('button', { name: 'Fixed value', exact: true });
+  await fixed.click();
+  await slotEditor.getByLabel('Formula value', { exact: true }).fill('1');
+}
+
 export async function openTextMode(page: Page) {
   await closeFormulaMenu(page);
+  await completeEmptyRootForText(page);
   const button = editorModeButton(page, 'Text');
   if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
   await expect(page.locator('.cm-content')).toBeVisible();

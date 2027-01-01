@@ -41,6 +41,7 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   const form = page.getByRole('form', { name: 'Calculated column settings' });
   await form.getByLabel('Column name').fill('Result');
+  await setStructuredFormula(page, '[A] + [B]');
   const preview = form.getByRole('region', { name: 'Calculation preview' });
   await expect(preview).toContainText('money (USD)');
   await expect(preview.getByRole('listitem')).toHaveText(['12', '0', 'null']);

@@ -51,6 +51,19 @@ async function columnValues(page: Page, column: number, rows: number) {
 const expectedProduct = (draws: (string | null)[], quotas: (string | null)[]) =>
   draws.map((draw, index) => draw === null || quotas[index] === null ? 'null' : String(Number(draw) * Number(quotas[index])));
 
+async function buildQuotaAdd(page: Page) {
+  const form = calcForm(page);
+  const rootSlot = form.locator('.formula-slot-editor');
+  await rootSlot.getByRole('button', { name: 'Column', exact: true }).click();
+  await rootSlot.getByLabel('Formula column', { exact: true }).selectOption({ label: 'Quota' });
+  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'add');
+  const addSlot = form.locator('.formula-slot-editor');
+  await addSlot.getByRole('button', { name: 'Column', exact: true }).click();
+  await addSlot.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota 2' });
+  await expect(compactFormula(page)).toHaveText('[Quota] + [Quota 2]');
+}
+
 test('generated draws are formula inputs in the picker, live preview and regular table', async ({ page }) => {
   await setup(page);
   await authorDraw(page);
@@ -90,12 +103,14 @@ test('generated draws are formula inputs in the picker, live preview and regular
   // Incompatible currency is reported at the formula and blocks Apply without changing the draft.
   await setFormulaText(page, '[Quota] + [Euro]');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
-  await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
   await expect(preview(form)).toHaveText(/money \(USD\)/);
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
   await setFormulaText(page, '[Draw] > 0.5');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('must produce a ratio or money result');
-  await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
 
   await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
@@ -175,6 +190,7 @@ test('chains generated Attainment money into Quota * Attainment in Structured an
   await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   let form = calcForm(page);
   await form.getByLabel('Column name').fill('Attainment');
+  await buildQuotaAdd(page);
   await tokenButton(page, '[Quota]', 'Left operand').click();
   const leftColumn = form.getByLabel('Left operand column', { exact: true });
   await expect(leftColumn).not.toContainText('Euro');
@@ -197,6 +213,7 @@ test('chains generated Attainment money into Quota * Attainment in Structured an
   await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   form = calcForm(page);
   await form.getByLabel('Column name').fill('Amplified');
+  await buildQuotaAdd(page);
   await tokenButton(page, '+', 'Operation').click();
   await chooseOperation(page, 'multiply');
   await tokenButton(page, '[Quota 2]', 'Right operand').click();
@@ -237,13 +254,13 @@ test('chains generated Attainment money into Quota * Attainment in Structured an
     : String(Math.min(Math.max(Number(quotas[index]), Number(value)), [50, 25, 10][index])));
   await setFormulaText(page, 'MIN(MAX([Quota], [Attainment]), [Quota 2])');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
+  await openStructuredMode(page);
   await expect(preview(form)).toContainText('money (USD)');
   await expect(preview(form).getByRole('listitem')).toHaveText(nested);
-  await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('MIN((MAX([Quota], [Attainment])), [Quota 2])');
   await tokenButton(page, '[Quota 2]', 'Right operand').click();
   await expect(form.getByLabel('Right operand column', { exact: true }).locator('option')).toHaveText([
-    'Pick a money (USD) column', 'Quota', 'Quota 2', 'Attainment',
+    'Quota', 'Quota 2', 'Attainment',
   ]);
   await openTextMode(page);
   await expect(page.locator('.cm-content')).toHaveText('MIN(MAX([Quota], [Attainment]), [Quota 2])');

@@ -1,7 +1,7 @@
 import { autocompletion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
-import { defaultKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { forceLinting, linter, type Diagnostic as CodeMirrorDiagnostic } from '@codemirror/lint';
-import { EditorState, type Range } from '@codemirror/state';
+import { EditorSelection, EditorState, type Range } from '@codemirror/state';
 import {
   Decoration, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate,
 } from '@codemirror/view';
@@ -16,10 +16,9 @@ export interface FormulaTextModeOptions {
   readonly columns: readonly Column[];
   readonly variables: readonly ProjectVariable[];
   readonly diagnostics: readonly FormulaDiagnostic[];
+  readonly initialSelection?: { readonly start: number; readonly end: number };
   readonly onChange: (text: string) => void;
   readonly onToggleMode: () => void;
-  readonly onUndo: () => void;
-  readonly onRedo: () => void;
   readonly tokenize: (text: string) => readonly FormulaToken[];
   readonly findSuggestionContext: typeof findSuggestionContext;
   readonly referenceText: (kind: 'column' | 'global', id: string, name: string, duplicate: boolean) => string;
@@ -36,6 +35,7 @@ export interface FormulaTextModeUpdate {
 export interface FormulaTextModeHandle {
   update(options: FormulaTextModeUpdate): void;
   focus(): void;
+  select(selection: { readonly start: number; readonly end: number }): void;
   destroy(): void;
 }
 
@@ -124,19 +124,25 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
     return { from, to, options: choices, filter: false };
   };
 
+  const initialSelection = options.initialSelection
+    ? EditorSelection.range(
+      Math.max(0, Math.min(options.text.length, options.initialSelection.start)),
+      Math.max(0, Math.min(options.text.length, options.initialSelection.end)),
+    )
+    : undefined;
   const view = new EditorView({
     parent: options.host,
     state: EditorState.create({
       doc: options.text,
+      selection: initialSelection,
       extensions: [
+        history(),
         keymap.of([
           { key: 'Mod-e', run: () => { options.onToggleMode(); return true; } },
-          { key: 'Mod-z', run: () => { options.onUndo(); return true; } },
-          { key: 'Mod-Shift-z', run: () => { options.onRedo(); return true; } },
-          { key: 'Mod-y', run: () => { options.onRedo(); return true; } },
+          ...historyKeymap,
           ...defaultKeymap,
         ]),
-        autocompletion({ override: [complete], activateOnTyping: true }),
+        autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 0 }),
         linter(current => {
           const length = current.state.doc.length;
           return diagnostics.map(diagnostic => toCodeMirrorDiagnostic(diagnostic, length));
@@ -151,16 +157,14 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
       ],
     }),
   });
-  queueMicrotask(() => forceLinting(view));
+  let destroyed = false;
+  queueMicrotask(() => { if (!destroyed) forceLinting(view); });
 
   return {
     update(next: FormulaTextModeUpdate) {
       columns = next.columns;
       variables = next.variables;
-      if (next.diagnostics !== diagnostics) {
-        diagnostics = next.diagnostics;
-        forceLinting(view);
-      }
+      diagnostics = next.diagnostics;
       if (view.state.doc.toString() !== next.text) {
         syncing = true;
         try {
@@ -171,7 +175,15 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
       }
     },
     focus() { view.focus(); },
+    select(selection) {
+      const length = view.state.doc.length;
+      const start = Math.max(0, Math.min(length, selection.start));
+      const end = Math.max(start, Math.min(length, selection.end));
+      view.dispatch({ selection: { anchor: start, head: end } });
+      view.focus();
+    },
     destroy() {
+      destroyed = true;
       view.destroy();
     },
   };

@@ -72,9 +72,16 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
   await setStructuredFormula(page, '[score] * [quota]');
   await expect(formula).toHaveText('[score] * [quota]');
 
-  // Wrap the left operand from its focused editor and type the nested expression.
+  // Wrap the left operand from its focused editor, complete the input, and edit the composite text.
   await token(tree, '[score]', 'Left operand').click();
-  await form.getByLabel('Wrap Left operand in operation', { exact: true }).selectOption('divide');
+  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'divide');
+  await expect(formula).toHaveText('([score] / …) * [quota]');
+  const divideSlot = form.locator('.formula-slot-editor');
+  await divideSlot.getByRole('button', { name: 'Fixed value', exact: true }).click();
+  await divideSlot.getByLabel('Right operand value', { exact: true }).fill('3');
+  await expect(formula).toHaveText('([score] / 3) * [quota]');
+  await token(tree, '([score] / 3)', 'Left operand').click();
   const leftEditor = form.getByRole('textbox', { name: 'Left operand expression', exact: true });
   await expect(leftEditor).toBeVisible();
   await leftEditor.fill('{global_ratio} / 3');
@@ -83,6 +90,9 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
   await expect(preview(form).getByRole('listitem')).toHaveText(['10', '20', /^(4|3\.999)/, 'null', /^(6|5\.999)/]);
 
   // Folding keeps the compact composite row; expanding reveals only its immediate children.
+  const collapseLeft = tree.getByRole('button', { name: 'Collapse Left operand expression', exact: true });
+  await expect(collapseLeft).toBeVisible();
+  await collapseLeft.click();
   await expect(tree.getByRole('button', { name: 'Open Left operand expression', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await expect(token(tree, '({global_ratio} / 3)', 'Left operand')).toContainText('{global_ratio} / 3');
   await expect(tree.getByRole('button', { name: '[quota] · Right operand', exact: true })).toBeVisible();
@@ -148,13 +158,16 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
 test('creates conditional columns from a Boolean column and a compound Boolean formula with typing and autocomplete', async ({ page }) => {
   const grid = await setup(page);
   let form = await openCalculated(page, 'Payout');
-  await form.getByLabel('Mode').selectOption('conditional');
+  await setStructuredFormula(page, '[approved] ? [bonus] : MONEY(0, "USD")');
+  await expect(form.getByLabel('Mode')).toHaveValue('conditional');
   await expect(form.getByRole('button', { name: '[approved] · Condition', exact: true })).toBeVisible();
   await token(guide(form), '[approved]', 'Condition').click();
   await expect(form.getByLabel('Condition column', { exact: true }).locator('option:checked')).toHaveText('approved');
   await setFormulaText(page, '[approved] ? [bonus] : 0');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('Conditional results must share a type and currency.');
-  await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
+  await expect(preview(form).getByRole('listitem')).toHaveText(['10', '20', '0', 'null', '40']);
   await setStructuredFormula(page, '[approved] ? [bonus] : MONEY(0, "USD")');
   await token(guide(form), 'MONEY(0, "USD")', 'Else').click();
   await expect(form.getByLabel('Else currency', { exact: true })).toHaveValue('USD');
@@ -266,7 +279,9 @@ test('authors fixed, global and column rate conversions in Structured and Text a
   await expect(preview(form)).toContainText('money (EUR)');
   await expect(preview(form).getByRole('listitem')).toHaveText(['40', '90', '2', 'null', '6']);
   await token(guide(form), '[score]', 'Rate').click();
-  await form.getByLabel('Replace Rate', { exact: true }).selectOption({ label: 'Ratio' });
+  await form.getByRole('button', { name: 'Source of Rate: Column', exact: true }).click();
+  await form.getByRole('menu', { name: 'Value source for Rate', exact: true })
+    .getByRole('menuitemradio', { name: 'Fixed value', exact: true }).click();
   await form.getByLabel('Rate value', { exact: true }).fill('0.5');
   await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], 0.5, "EUR")');
   await expect(preview(form).getByRole('listitem')).toHaveText(['25', '50', '10', 'null', '15']);
@@ -281,12 +296,13 @@ test('authors fixed, global and column rate conversions in Structured and Text a
   // Insert a conversion and select the global rate in Structured, then apply in Text.
   form = await openCalculated(page, 'Global rate');
   await setStructuredFormula(page, '[quota]');
-  const wrap = form.getByLabel('Wrap Formula in operation', { exact: true });
   await token(canvas(page), '[quota]', 'Formula').click();
-  await expect(wrap.locator('optgroup[label="Currency"] option')).toHaveText('Convert currency');
-  await wrap.selectOption('convert');
-  await token(guide(form), '1', 'Rate').click();
-  await form.getByLabel('Replace Rate', { exact: true }).selectOption({ label: 'global_ratio' });
+  await form.getByRole('button', { name: 'Apply operation', exact: true }).click();
+  await chooseOperation(page, 'convert');
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], …, "EUR")');
+  const rateSlot = form.locator('.formula-slot-editor');
+  await rateSlot.getByRole('button', { name: 'Global', exact: true }).click();
+  await rateSlot.getByLabel('Rate global', { exact: true }).selectOption({ label: 'global_ratio' });
   await expect(canvas(page).getByLabel('Compact formula')).toHaveText('CONVERT([quota], {global_ratio}, "EUR")');
   await expect(canvas(page).getByLabel('Conversion direction')).toHaveText('USD → EUR · Output: money (EUR)');
   await expect(preview(form).getByRole('listitem')).toHaveText(['30', '60', '12', 'null', '18']);
@@ -323,6 +339,7 @@ test('authors fixed, global and column rate conversions in Structured and Text a
   ] as const) {
     form = await openCalculated(page, label);
     await setFormulaText(page, `CONVERT([quota], ${rate}, "EUR")`);
+    await form.getByRole('button', { name: 'Apply text', exact: true }).click();
     await expect(preview(form)).toContainText('money (EUR)');
     await form.getByRole('button', { name: 'Apply', exact: true }).click();
     const index = { 'Text fixed': 12, 'Text global': 13, 'Text column': 14 }[label];
@@ -351,17 +368,22 @@ test('authors fixed, global and column rate conversions in Structured and Text a
 
   await setFormulaText(page, 'CONVERT([quota], 0.5, "EUR") + MONEY(1, "EUR")');
   await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
+  await reopened.getByRole('button', { name: 'Apply text', exact: true }).click();
   await expect(preview(reopened)).toContainText('money (EUR)');
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['26', '51', '11', 'null', '16']);
   await setFormulaText(page, '[quota] + CONVERT([quota], 0.5, "EUR")');
   await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
-  await expect(reopened.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await reopened.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(cm).toBeFocused();
+  await expect(preview(reopened).getByRole('listitem')).toHaveText(['26', '51', '11', 'null', '16']);
+  await reopened.getByRole('button', { name: 'Cancel text', exact: true }).click();
   await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 
 test('materialized columns do not expose Edit calculation', async ({ page }) => {
   const grid = await setup(page, false);
   const form = await openCalculated(page, 'Quota doubled');
+  await setStructuredFormula(page, '[quota] * 2');
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(grid.getByRole('columnheader', { name: /Quota doubled/ })).toBeVisible();
   await grid.getByRole('button', { name: 'Actions Quota doubled' }).click();
