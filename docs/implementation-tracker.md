@@ -1,10 +1,21 @@
 # Implementation tracker
 
-This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
+This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
+
+## v0.5 · Set 270101_0b · Formula authoring and Inspector consistency
+
+**Status** — Specifications and prompts prepared. Implementation and affected-test results are pending. [Prompt set](impl/270101_0b/README.md)
+
+| Prompt | Planned change |
+| --- | --- |
+| [01. Reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) | Share input and operation pickers. Keep a selected value or formula as the first input. Clarify selection and row previews. |
+| [02. Simplify Text and Undo](impl/270101_0b/02-text-and-undo.md) | Use one text entry control and one contextual Undo while preserving session and draft history. |
+| [03. Align editable Inspector headers](impl/270101_0b/03-inspector-headers.md) | Use the shared sticky header for editable drafts and preserve current Inspector entry points. |
+| [04. Distinguish JSON editors in the toolbar rail](impl/270101_0b/04-json-operator-rail.md) | Use a darker rail button for the current JSON authoring flows and keep their existing destinations. |
 
 ## v0.5 · Set 270101_07 · Prompt 01
 
-**Status** — Prompt 01 implemented and independently reviewed in the working tree.
+**Status** — Prompt 01 implemented, independently reviewed, and committed in `398c1ee`.
 
 **Source** — [Implement a unified formula editing flow](impl/270101_07-formula_editor_improvements/01-unified-formula-editor.md).
 

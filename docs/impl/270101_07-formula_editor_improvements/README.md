@@ -2,6 +2,8 @@
 
 Implement the [interaction and engineering plan](01-unified-formula-editor.md). Work in the existing calculated-column inspector and preserve its typed formula language, preview and saved command contract. Record implementation decisions, exact verification results and outstanding issues in a progress file in this directory.
 
+The [270101_0b follow-up](../270101_0b/README.md) specifies shared pickers, streamlined Text and Undo, consistent Inspector headers, and the JSON editor treatment in the rail.
+
 ## Stage status
 
 - **Prompt 01 — Implemented and independently reviewed.** The formula canvas

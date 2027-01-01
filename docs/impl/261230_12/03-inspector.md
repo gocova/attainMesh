@@ -10,6 +10,8 @@ Connect the Editor to existing Inspector settings and workspace commands in `src
 
 ## Panel layout
 
+> The layouts below record this original prompt. For current placement and controls, use the [shared Inspector header](../261227_0A/OPERATOR-EDITOR-ADDENDUM.md#inspector-authoring-requirement) and [formula interaction specification](../270101_0b/formula-interaction.md). They supersede the bottom action row and earlier source and operation controls below.
+
 Put the output name, mode selector, and formula bar above the guided controls. Put the inferred output type and first five preview rows below them, followed by Cancel and Apply. Allow the formula to wrap within the Inspector. Use one input picker with the source options allowed at that position. Filled inputs can expose **Add operation** to wrap the existing operand instead of losing it.
 
 ### Expression

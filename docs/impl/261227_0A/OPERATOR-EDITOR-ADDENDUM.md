@@ -12,7 +12,9 @@ Unapplied drafts live in the current editor selection. The Inspector keeps the s
 
 ## Inspector authoring requirement
 
-Use one Inspector editor per operator for both new drafts and saved nodes. Show its input and output context, offer typed controls for supported parameters, and put the preview, validation, and Apply or Cancel next to those controls. The JSON editors described above record the Prompt 01 implementation. Prompt 02 covers the transition to typed authoring for the commercial workflow.
+Use one Inspector editor per operator for both new drafts and saved nodes. Show its input and output context, offer typed controls for supported parameters, and place preview and validation near the controls they describe. The JSON editor inventory above records the original Prompt 01 implementation.
+
+Every editable Inspector draft uses the shared sticky **Cancel | Title | Apply** header. The title identifies the active draft, including the active editing scope in Generator settings. Apply validates and commits through the editor's existing path. Cancel discards the active draft through its existing path. Editors with multiple independent drafts preserve their commit boundaries. Keep local formula editing actions, preview actions, redraw, and branch creation with the controls they affect. Read-only views and grid-local edits keep their current workflows. Existing entry points continue to open their current editors. [Header alignment prompt](../270101_0b/03-inspector-headers.md)
 
 The spreadsheet filter icon opens the Filter editor in the Inspector with the column preselected. Open or highlight the Inspector and move keyboard focus to the editor. Make the handoff clear with a visible heading and a cue that works with reduced motion. Show the input, configure the column, comparison, and value, and preview the matching row count before Apply. Selecting a saved Filter node opens the same editor with its original input and saved predicate. The column ellipsis is for column management actions. When those actions require node parameters, open the applicable Inspector editor.
 
@@ -31,6 +33,8 @@ The operator rail sits to the left of the main Table and Graph workspace. It sta
 The rail follows the supplied SVG sheet's order and colors. Its groups are **Sources and output**, **Math**, **Logic**, **Allocation and lookup**, and **Rows and columns**. The app bundles the SVG artwork as a local sprite with one symbol per operator ID. The operator catalog supplies the group, label, and color. [SVG sprite](../../../src/ui/operator-icons.svg) · [Operator catalog](../../../src/ui/operator-catalog.ts)
 
 The same symbols appear on draft and saved graph nodes, in breadcrumbs and Inspector headings, and on corresponding spreadsheet controls. The Filter funnel, for example, uses the same symbol in the rail, on a Filter node, and in the column header. Quick and the project tree also reuse the matching table and generator icons. Icons are decorative where the control or surrounding text already provides an accessible name.
+
+A rail button gets a darker background when its current creation flow exposes editable JSON parameters, including editors that also have typed controls. Classify the button by the editor reached after any required input selection. Preserve its icon, accessible name, enabled state, and route. Provide a short explanation for users who cannot distinguish the background alone. [JSON rail prompt](../270101_0b/04-json-operator-rail.md)
 
 ## Verification
 

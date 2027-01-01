@@ -1,5 +1,7 @@
 # Implement a unified formula editing flow
 
+> Follow-up design: [Formula authoring and Inspector consistency](../270101_0b/README.md) updates the picker, construction labels, row preview, Text and Undo controls, and Inspector header. Use the [follow-up formula interaction specification](../270101_0b/formula-interaction.md) for those behaviors. This prompt records the implementation of Set 270101_07.
+
 ## Outcome and design contract
 
 Users build a formula inside out or outside in, see the complete formula and its evaluation structure, and switch quickly between structured and text editing. Editing a selected node is the default; applying an operation to it is a visible, discoverable action. Do not implement recipes, a beginner wizard, or another formula language.
