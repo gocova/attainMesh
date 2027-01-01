@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
-import { useFormula, chooseOperation, openTextMode, setFormulaText, setStructuredFormula } from './formula-helpers';
+import {
+  useFormula, chooseOperation, discardTextChanges, openTextMode, setFormulaText, setStructuredFormula,
+} from './formula-helpers';
 
 const csv = [
   'ID,quota,score,approved,override,bonus,under_perf,core,over_perf',
@@ -166,7 +168,7 @@ test('creates conditional columns from a Boolean column and a compound Boolean f
   await setFormulaText(page, '[approved] ? [bonus] : 0');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('Conditional results must share a type and currency.');
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toBeFocused();
   await expect(preview(form).getByRole('listitem')).toHaveText(['10', '20', '0', 'null', '40']);
   await setStructuredFormula(page, '[approved] ? [bonus] : MONEY(0, "USD")');
   await token(guide(form), 'MONEY(0, "USD")', 'Else').click();
@@ -242,7 +244,12 @@ test('creates a range switch with fixed and global cutoffs, validates order, and
   const editForm = page.getByRole('form', { name: 'Calculated column settings' });
   const editTree = guide(editForm);
   const editRow2 = editForm.getByRole('group', { name: 'Range row 2' });
-  await token(editTree, '{core_limit}', 'Cutoff 2').click();
+  const cutoff = token(editTree, '{core_limit}', 'Cutoff 2');
+  await cutoff.click();
+  await openTextMode(page);
+  await editForm.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(cutoff).toBeFocused();
+  await expect(cutoff).toHaveAttribute('aria-pressed', 'true');
   const editSource = editRow2.getByLabel('Cutoff 2 source');
   const fixedValue = editRow2.getByLabel('Cutoff 2 value');
   await editSource.selectOption('fixed');
@@ -358,7 +365,7 @@ test('authors fixed, global and column rate conversions in Structured and Text a
   ] as const) {
     form = await openCalculated(page, label);
     await setFormulaText(page, `CONVERT([quota], ${rate}, "EUR")`);
-    await form.getByRole('button', { name: 'Apply text', exact: true }).click();
+    await form.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(preview(form)).toContainText('money (EUR)');
     await form.getByRole('button', { name: 'Apply', exact: true }).click();
     const index = { 'Text fixed': 12, 'Text global': 13, 'Text column': 14 }[label];
@@ -387,15 +394,15 @@ test('authors fixed, global and column rate conversions in Structured and Text a
 
   await setFormulaText(page, 'CONVERT([quota], 0.5, "EUR") + MONEY(1, "EUR")');
   await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
-  await reopened.getByRole('button', { name: 'Apply text', exact: true }).click();
+  await reopened.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(preview(reopened)).toContainText('money (EUR)');
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['26', '51', '11', 'null', '16']);
   await setFormulaText(page, '[quota] + CONVERT([quota], 0.5, "EUR")');
   await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
   await reopened.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(cm).toBeFocused();
+  await expect(reopened.getByRole('alert', { name: 'Formula diagnostics' })).toBeFocused();
   await expect(preview(reopened).getByRole('listitem')).toHaveText(['26', '51', '11', 'null', '16']);
-  await reopened.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await discardTextChanges(page);
   await reopened.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
 

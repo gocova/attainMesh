@@ -104,13 +104,13 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await setFormulaText(page, '[Quota] + [Euro]');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toBeFocused();
   await expect(preview(form)).toHaveText(/money \(USD\)/);
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
   await setFormulaText(page, '[Draw] > 0.5');
   await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('must produce a ratio or money result');
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Formula text' })).toBeFocused();
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toBeFocused();
 
   await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();

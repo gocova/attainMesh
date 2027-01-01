@@ -407,7 +407,7 @@ test('keeps long labels, deep nesting and value tags readable and reachable at t
   expect(deepAudit.violations).toEqual([]);
 
   // Controls stay visible and reachable.
-  for (const name of ['Formula actions', 'Formula help', 'Structured', 'Text']) {
+  for (const name of ['Formula actions', 'Formula help', 'Edit formula text', 'Undo']) {
     await expect(formulaCanvas(page).getByRole('button', { name, exact: true })).toBeVisible();
   }
   for (const name of ['Cancel', 'Apply']) {

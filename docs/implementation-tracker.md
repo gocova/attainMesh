@@ -4,20 +4,25 @@ This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl
 
 ## v0.5 · Set 270101_0b · Formula authoring and Inspector consistency
 
-**Status** — Prompt 01 is executed and independently reviewed in the working tree. Prompts 02–04 are pending.
+**Status** — Prompt 01 is committed in `f113584`. Prompt 02 is executed and independently reviewed in the working tree. Prompts 03–04 are pending.
 
-**Source** — [Prompt 01, reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md).
+**Sources** — [Prompt 01, reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) · [Prompt 02, simplify Text and Undo](impl/270101_0b/02-text-and-undo.md).
 
 - Shared input and operation pickers support inside-out and outside-in authoring. Both paths saved `([Revenue] - [Cost]) / [Units]` and produced `20`, `20`, and null. Operation previews show which inputs survive. Right-edge results keep their type and warnings, and routine guidance no longer repeats the result.
 - Review fixed source-picker focus, preservation of a cutoff during a source change, and compatibility guidance for unfinished currency conversions. The production diff contains no test-only code. Tests cover persisted values, cancellation, keyboard and emulated touch, narrow layout and captured replay.
 - Typecheck, build, 23 focused unit tests and all 50 Chromium cases passed across the suite run and touch rerun. Against `aef1523`, P-primary matched every serialized page reply, with 26.1× faster warm requests and 100× smaller page draw backing. These are existing preview-path gains. Picker speed, total browser memory and the 100× elapsed gate remain unverified by this prompt.
 
-**Evidence** — [Stage ledger](impl/270101_0b/STATUS.md) and [independent review](impl/270101_0b/01-progress.md#independent-review).
+**Prompt 02** — One pencil becomes **Done** while editing formula text. The formula actions menu offers **Discard text changes** when the session differs from its entry state. The visible Undo and overflow Redo follow the active editor. Done adds one draft undo entry for a changed session. Invalid text keeps the editor open, focuses diagnostics, and preserves the current preview.
+
+- Review restored native Undo for the column name, made menu paste undoable within the text session, fixed both Redo shortcuts across platforms, and restored focus to selected cutoffs. Final Apply validates and saves an open text session without first changing draft history.
+- Typecheck, build, 23 focused unit tests and 47 Chromium cases passed, including captured replay and a targeted rerun for cutoff focus and keyboard activation. CodeMirror remains lazy. P-primary matched the frozen page replies with 27.9× faster warm requests and 100× smaller page draw backing against `aef1523`. The benchmark does not measure editor speed or total browser memory.
+
+**Evidence** — [Stage ledger](impl/270101_0b/STATUS.md), [Prompt 01 independent review](impl/270101_0b/01-progress.md#independent-review), and [Prompt 02 independent review](impl/270101_0b/02-progress.md#independent-review).
 
 | Prompt | Planned change |
 | --- | --- |
 | [01. Reuse formula pickers and clarify guided editing](impl/270101_0b/01-shared-formula-pickers.md) | Share input and operation pickers. Keep a selected value or formula as the first input. Clarify selection and row previews. |
-| [02. Simplify Text and Undo](impl/270101_0b/02-text-and-undo.md) | Use one text entry control and one contextual Undo while preserving session and draft history. |
+| [02. Simplify Text and Undo](impl/270101_0b/02-text-and-undo.md) | Implemented. Use one text entry control and one contextual Undo while preserving session and draft history. |
 | [03. Align editable Inspector headers](impl/270101_0b/03-inspector-headers.md) | Use the shared sticky header for editable drafts and preserve current Inspector entry points. |
 | [04. Distinguish JSON editors in the toolbar rail](impl/270101_0b/04-json-operator-rail.md) | Use a darker rail button for the current JSON authoring flows and keep their existing destinations. |
 

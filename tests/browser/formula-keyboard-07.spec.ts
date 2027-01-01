@@ -2,8 +2,8 @@ import { useFormula } from './formula-helpers';
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
 import {
-  chooseOperation, compactFormula, editorModeButton, formulaCanvas, lineTag, openStructuredMode, openTextMode, rootTag,
-  setStructuredFormula, tokenButton,
+  chooseOperation, compactFormula, discardTextChanges, doneFormulaButton, editFormulaButton, formulaCanvas, lineTag,
+  openStructuredMode, openTextMode, rootTag, setStructuredFormula, tokenButton,
 } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -230,7 +230,7 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await page.keyboard.press(`${modifier}+e`);
   await expect(page.locator('.cm-editor')).toBeVisible();
   await expect(page.getByLabel('Formula text', { exact: true })).toBeFocused();
-  await expect(editorModeButton(page, 'Text')).toHaveAttribute('aria-pressed', 'true');
+  await expect(doneFormulaButton(page)).toBeVisible();
   const after = await page.evaluate(() => performance.getEntriesByType('resource').map(entry => entry.name));
   expect(after.some(name => /formula-text-mode-.*\.js$/.test(name))).toBe(true);
   await expect(page.locator('.cm-content .formula-token-column').first()).toHaveText('[Revenue]');
@@ -238,21 +238,22 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
 
   // Mod+E toggles back and forth without losing the editor document.
   await page.keyboard.press(`${modifier}+e`);
-  await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
+  await expect(doneFormulaButton(page)).toHaveCount(0);
+  await expect(editFormulaButton(page)).toBeVisible();
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await page.keyboard.press(`${modifier}+e`);
-  await expect(editorModeButton(page, 'Text')).toHaveAttribute('aria-pressed', 'true');
+  await expect(doneFormulaButton(page)).toBeVisible();
 
   const cm = page.locator('.cm-content');
   await expect(cm).toHaveText('[Revenue] + [Cost]');
-  // Valid text edits stay local until Apply text commits the session once.
+  // Valid text edits stay local until Done commits the session once.
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('([Revenue] * 2) + [Cost]');
   await expect(page.locator('.cm-content .formula-token-group').first()).toHaveText('(');
   await expect(page.locator('.cm-content .formula-token-literal').first()).toHaveText('2');
   await expect(rootTag(page)).toHaveText('120');
-  await formEl.getByRole('button', { name: 'Apply text', exact: true }).click();
+  await formEl.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(rootTag(page)).toHaveText('220');
   await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
@@ -270,13 +271,14 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await expect(diagnostics).toContainText(/characters/);
   await expect(rootTag(page)).toHaveText('220');
   await formEl.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(cm).toBeFocused();
+  await expect(diagnostics).toBeFocused();
   await expect(formEl.getByRole('alert').filter({ hasText: 'Fix the text formula before applying.' })).toBeVisible();
   await expect(page.locator('.cm-content .cm-lintRange-error').first()).toBeVisible();
   await page.keyboard.press(`${modifier}+e`);
   await expect(cm).toBeVisible();
   await expect(cm).toHaveText('[Revenue] +');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await expect(diagnostics).toBeFocused();
+  await discardTextChanges(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
 
   // Bind-valid but type-invalid text also stays out of the shared structured draft.
@@ -286,10 +288,10 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await page.keyboard.type('[Revenue] + MONEY(1, "EUR")');
   await expect(diagnostics).toContainText(/incompatible units or currencies/);
   await expect(rootTag(page)).toHaveText('220');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await discardTextChanges(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
 
-  // Correct text and paste a nested formula through the real editor; Apply text commits once.
+  // Correct text and paste a nested formula through the real editor; Done commits once.
   await openTextMode(page);
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
@@ -302,7 +304,7 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await expect(cm).toHaveText('([Revenue] + [Cost]) / [Units]');
   await expect(diagnostics).toHaveCount(0);
   await expect(formEl.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  await formEl.getByRole('button', { name: 'Apply text', exact: true }).click();
+  await formEl.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(rootTag(page)).toHaveText('30');
   await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] + [Cost]) / [Units]');
@@ -338,14 +340,14 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await expect(cell(grid(page), 8, 1)).toHaveText('800');
   await expect(cell(grid(page), 8, 2)).toHaveText('250');
 
-  // Cancelling an edited Text session leaves the saved calculation untouched.
+  // Final Inspector Cancel from an active text session leaves the saved calculation untouched.
   await grid(page).getByRole('button', { name: 'Actions Text mode' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
   await openTextMode(page);
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('[Revenue] * 99');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await expect(cm).toHaveText('[Revenue] * 99');
   await formEl.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(cell(grid(page), 8, 0)).toHaveText('200');
   await grid(page).getByRole('button', { name: 'Actions Text mode' }).click();
@@ -353,19 +355,20 @@ test('loads CodeMirror text mode lazily, round-trips a local text session, and p
   await expect(compactFormula(page)).toHaveText('[Revenue] * [Rate]');
 });
 
-test('toggles Text mode with Mod+E and stays Structured with an error when the lazy chunk fails to load', async ({ page }) => {
+test('toggles Text mode with Mod+E and stays guided with an error when the lazy chunk fails to load', async ({ page }) => {
   test.setTimeout(120000);
   await importTable(page);
   await openCalculated(page, 'Fallback');
   await buildRevenuePlusCost(page);
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
-  await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
+  await expect(editFormulaButton(page)).toBeVisible();
 
   await page.route(/formula-text-mode-.*\.js$/, route => route.abort());
   await page.keyboard.press(`${modifier}+e`);
   await expect(form(page).getByRole('alert', { name: 'Text editor error' })).toContainText(/Unable to load the text editor/i);
   await expect(page.locator('.cm-editor')).toHaveCount(0);
-  await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
+  await expect(editFormulaButton(page)).toBeVisible();
+  await expect(doneFormulaButton(page)).toHaveCount(0);
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await tokenButton(page, '[Revenue]', 'Left operand').click();
   await form(page).getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Fee' });

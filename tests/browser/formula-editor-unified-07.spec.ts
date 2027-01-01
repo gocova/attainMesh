@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
-import { useFormula, compactFormula, editorModeButton, formulaCanvas, lineTag, setStructuredFormula, tokenButton } from './formula-helpers';
+import {
+  useFormula, compactFormula, discardTextChanges, editFormulaButton, formulaCanvas, lineTag, setStructuredFormula, tokenButton,
+} from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const form = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
@@ -157,7 +159,7 @@ test('builds from an empty slot with Use formula…, keeps unfinished inputs foc
   const guide = form(page).getByRole('group', { name: 'Formula guide', exact: true });
 
   // Text is blocked while structured slots are incomplete.
-  await editorModeButton(page, 'Text').click();
+  await editFormulaButton(page).click();
   await expect(canvas.locator('[role="alert"]').filter({ hasText: 'Complete the unfinished inputs before switching to Text' })).toBeVisible();
   await expect(page.locator('.cm-content')).toHaveCount(0);
   await expect(canvas.getByRole('button', { name: 'Go to unfinished input', exact: true })).toBeFocused();
@@ -318,7 +320,7 @@ for (const direction of ['inside out', 'outside in'] as const) {
   });
 }
 
-test('keeps Text mode as a local transaction with Apply text, Cancel text, local undo, span handoff and final Apply', async ({ page }) => {
+test('keeps Text mode as a local transaction with Done, Discard text changes, local undo, span handoff and final Apply', async ({ page }) => {
   test.setTimeout(120000);
   await importTable(page);
   await openCalculated(page, 'Session');
@@ -337,7 +339,7 @@ test('keeps Text mode as a local transaction with Apply text, Cancel text, local
   await expect(cm).toHaveText('ABS([Revenue] + [Revenue])');
   await page.keyboard.type('[Cost]');
   await expect(cm).toHaveText('ABS([Revenue] + [Cost])');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await discardTextChanges(page);
 
   // Select a nested leaf, then enter Text mode; its span is selected in the editor.
   await setStructuredFormula(page, '[Revenue] + [Cost]');
@@ -346,7 +348,7 @@ test('keeps Text mode as a local transaction with Apply text, Cancel text, local
   await expect(cm).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('[Revenue]');
 
-  // Text edits remain local until Apply text.
+  // Text edits remain local until Done.
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('[Revenue] * 2');
@@ -354,20 +356,20 @@ test('keeps Text mode as a local transaction with Apply text, Cancel text, local
   await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('120');
   await expect(formEl.getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['120', '240', 'null']);
 
-  await formEl.getByRole('button', { name: 'Apply text', exact: true }).click();
+  await formEl.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('200');
   await expect(formEl.getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['200', '400', '100']);
 
-  // Text Apply ends the session; shared undo treats it as one change.
-  await expect(editorModeButton(page, 'Structured')).toHaveAttribute('aria-pressed', 'true');
+  // Done ends the session; shared undo treats it as one change.
+  await expect(formEl.getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
   await expect(compactFormula(page)).toHaveText('[Revenue] * 2');
   await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('[Revenue] + [Cost]');
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(compactFormula(page)).toHaveText('[Revenue] * 2');
 
-  // Local CodeMirror undo/redo works on the local draft; Cancel text restores the entry state.
-  await formEl.getByRole('button', { name: 'Text', exact: true }).click();
+  // Local CodeMirror undo/redo works on the local draft; Discard text changes restores the entry state.
+  await formEl.getByRole('button', { name: 'Edit formula text', exact: true }).click();
   await page.keyboard.press(`${modifier}+z`);
   await expect(cm).toHaveText('[Revenue] * 2');
   await cm.click();
@@ -378,12 +380,12 @@ test('keeps Text mode as a local transaction with Apply text, Cancel text, local
   await expect(cm).toHaveText('[Revenue] * 2');
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(cm).toHaveText('[Revenue] * 3');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await discardTextChanges(page);
   await expect(page.locator('.cm-content')).not.toBeVisible();
   await expect(compactFormula(page)).toHaveText('[Revenue] * 2');
 
-  // Invalid local text stays editable and cannot overwrite the last valid tree; Mod+E validates like Apply.
-  await formEl.getByRole('button', { name: 'Text', exact: true }).click();
+  // Invalid local text stays editable and cannot overwrite the last valid tree; Mod+E validates like Done.
+  await formEl.getByRole('button', { name: 'Edit formula text', exact: true }).click();
   await expect(cm).toBeVisible();
   await expect(cm).toHaveText('[Revenue] * 2');
   await cm.click();
@@ -394,12 +396,13 @@ test('keeps Text mode as a local transaction with Apply text, Cancel text, local
   await page.keyboard.press(`${modifier}+e`);
   await expect(cm).toBeVisible();
   await expect(cm).toHaveText('[Revenue] +');
+  await expect(formEl.getByRole('alert', { name: 'Formula diagnostics', exact: true })).toBeFocused();
   await expect(canvas.locator('.formula-canvas-display .formula-value-tag')).toHaveText('200');
-  await formEl.getByRole('button', { name: 'Cancel text', exact: true }).click();
+  await discardTextChanges(page);
   await expect(compactFormula(page)).toHaveText('[Revenue] * 2');
 
   // Final inspector Apply commits valid text first, then saves the command.
-  await formEl.getByRole('button', { name: 'Text', exact: true }).click();
+  await formEl.getByRole('button', { name: 'Edit formula text', exact: true }).click();
   await cm.click();
   await page.keyboard.press(`${modifier}+a`);
   await page.keyboard.type('[Revenue] * [Units]');
@@ -518,7 +521,7 @@ test('preserves incomplete structured drafts across mode switches and blocks sav
   await expect(guide.getByRole('group', { name: 'Right operand slot', exact: true }).locator('.formula-slot-button')).toBeVisible();
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 
-  await editorModeButton(page, 'Text').click();
+  await editFormulaButton(page).click();
   await expect(canvas.locator('[role="alert"]').filter({ hasText: 'Complete the unfinished inputs before switching to Text' })).toBeVisible();
   await expect(page.locator('.cm-editor')).toHaveCount(0);
   await expect(canvas.getByRole('button', { name: 'Go to unfinished input', exact: true })).toBeFocused();

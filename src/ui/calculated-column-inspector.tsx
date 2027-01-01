@@ -610,6 +610,9 @@ export default function CalculatedColumnInspector(props: {
   const [textDiagnosticNodes, setTextDiagnosticNodes] =
     createSignal<ReadonlyMap<FormulaDiagnostic, { node: EditorExpression; root: EditorExpression }>>(new Map());
   const [textEntry, setTextEntry] = createSignal<TextEntryState>();
+  const [textHistory, setTextHistory] = createSignal({ canUndo: false, canRedo: false });
+  const updateTextHistory = (next: { readonly canUndo: boolean; readonly canRedo: boolean }) =>
+    setTextHistory(current => current.canUndo === next.canUndo && current.canRedo === next.canRedo ? current : next);
   const [textBlocked, setTextBlocked] = createSignal('');
   const [undoStack, setUndoStack] = createSignal<readonly DraftSnapshot[]>([]);
   const [redoStack, setRedoStack] = createSignal<readonly DraftSnapshot[]>([]);
@@ -798,9 +801,11 @@ export default function CalculatedColumnInspector(props: {
       return !!node && isCompositeFormula(node);
     });
     if (!ancestors.length) return;
-    const current = expandedPaths();
-    if (ancestors.every(ancestor => current.has(ancestor))) return;
-    setExpandedPaths(new Set([...current, ...ancestors]));
+    setExpansionByMode(current => {
+      const active = current[mode()] ?? noExpandedPaths;
+      if (ancestors.every(ancestor => active.has(ancestor))) return current;
+      return { ...current, [mode()]: new Set([...active, ...ancestors]) };
+    });
   }
 
   function lastValidTree(): FormulaExpression | undefined {
@@ -952,6 +957,7 @@ export default function CalculatedColumnInspector(props: {
     const text = valid ? formatFormula(valid, context()) : layout?.text ?? '';
     const range = textSelectionRange(tree, currentSelection, text, layout);
     pendingTextSelection = range ? { start: range.start, end: range.end } : undefined;
+    setTextHistory({ canUndo: false, canRedo: false });
     setTextEntry({ tree, mode: mode(), text, selection: currentSelection });
     setTextDraft(text);
     localTextValid(text);
@@ -988,15 +994,31 @@ export default function CalculatedColumnInspector(props: {
     return state;
   }
 
-  function commitTextSession(): FormulaExpression | undefined {
+  let textDiagnosticsElement: HTMLUListElement | undefined;
+  let canvasErrorElement: HTMLParagraphElement | undefined;
+  function focusTextErrors() {
+    queueMicrotask(() => {
+      if (textDiagnosticsElement) { textDiagnosticsElement.focus(); return; }
+      if (canvasErrorElement) { canvasErrorElement.focus(); return; }
+      focusTextEditor();
+    });
+  }
+
+  function validateTextExit() {
     const state = localTextValid();
-    if (!state.valid || !state.bound.tree) {
+    if (!state.valid) {
       setCanvasError('Fix the text formula before applying.');
       setApplyError('');
-      focusTextEditor();
+      focusTextErrors();
       return undefined;
     }
-    const tree = state.bound.tree;
+    return { tree: state.valid, spans: state.bound.spans };
+  }
+
+  function commitTextSession(): FormulaExpression | undefined {
+    const validated = validateTextExit();
+    if (!validated) return undefined;
+    const { tree, spans } = validated;
     const nextMode = rootMode(tree);
     const entry = textEntry();
     const unchanged = !!entry && entry.text === textDraft() && entry.mode === mode() && draft().tree === entry.tree;
@@ -1009,7 +1031,7 @@ export default function CalculatedColumnInspector(props: {
       setRedoStack([]);
       const nextDraft: ModeDraft = {
         text: formatFormula(tree, context()), tree, lastValidTree: tree,
-        spans: state.bound.spans, diagnostics: undefined,
+        spans, diagnostics: undefined,
         guideKey: invalidByMode().get(nextMode)?.size ? {} : drafts()[nextMode]?.guideKey,
       };
       const nextDrafts = { ...drafts(), [nextMode]: nextDraft };
@@ -1026,55 +1048,80 @@ export default function CalculatedColumnInspector(props: {
     return tree;
   }
 
-  function restoreStructuredSelection(tree: EditorExpression | undefined, preferred?: CanvasSelection, reveal = true) {
-    if (!tree || !preferred) { setSelection(undefined); return; }
+  function restoreStructuredSelection(tree: EditorExpression | undefined, preferred?: CanvasSelection, reveal = true): CanvasSelection | undefined {
+    if (!tree || !preferred) { setSelection(undefined); return undefined; }
     const path = preferred.kind === 'operation' ? operationOwnerPath(preferred.path) : preferred.path;
     const node = formulaNodeAtPath(tree, path);
     if ((preferred.kind === 'operation' && node && (node.kind === 'unary' || node.kind === 'binary' || node.kind === 'convert'))
       || (preferred.kind === 'cutoff' && node?.kind === 'range' && node.branches[preferred.index])) {
       if (reveal) revealSelection(preferred);
       setSelection(preferred);
-      return;
+      return preferred;
     }
     const nearest = nearestExistingPath(tree, path) ?? '';
     if (reveal) expandForPath(nearest, tree);
-    setSelection(makeValueSelection(tree, nearest));
+    const next = makeValueSelection(tree, nearest);
+    setSelection(next);
+    return next;
   }
+
+  const textHasChanges = () => editorMode() === 'text' && !!textEntry() && textDraft() !== textEntry()?.text;
 
   function applyTextSessionAndSwitch() {
     const entry = textEntry();
     const tree = commitTextSession();
     if (!tree) return false;
     setTextEntry(undefined);
+    setTextHistory({ canUndo: false, canRedo: false });
     setEditorMode('structured');
     const preferred = entry?.selection ?? { kind: 'value' as const, path: '', accepts: () => true };
-    restoreStructuredSelection(tree, preferred);
-    focusRestoredSelection();
+    const restored = restoreStructuredSelection(tree, preferred);
+    focusRestoredSelection(restored);
     return true;
   }
 
-  function cancelTextSession() {
+  function discardTextSession() {
     const entry = textEntry();
     setTextEntry(undefined);
+    setTextHistory({ canUndo: false, canRedo: false });
     setTextDraft(entry?.text ?? draft().text);
     setTextDiagnostics([]);
     setTextDiagnosticNodes(new Map());
     setCanvasError('');
     setApplyError('');
     setEditorMode('structured');
-    restoreStructuredSelection(draft().tree, entry?.selection);
-    focusRestoredSelection();
+    const restored = restoreStructuredSelection(draft().tree, entry?.selection);
+    focusRestoredSelection(restored);
   }
 
-  function focusRestoredSelection() {
-    const current = selection();
+  const canUndoCurrent = () => editorMode() === 'text' ? textHistory().canUndo : undoStack().length > 0;
+  const canRedoCurrent = () => editorMode() === 'text' ? textHistory().canRedo : redoStack().length > 0;
+  function undoCurrent() {
+    if (editorMode() === 'text') {
+      if (textEditorHandle?.undo()) textEditorHandle.focus();
+      return;
+    }
+    undoDraft();
+  }
+  function redoCurrent() {
+    if (editorMode() === 'text') {
+      if (textEditorHandle?.redo()) textEditorHandle.focus();
+      return;
+    }
+    redoDraft();
+  }
+
+  function focusRestoredSelection(preferred?: CanvasSelection) {
+    const current = preferred ?? selection();
     if (current?.kind === 'value' || current?.kind === 'operation') focusFormulaPath(current.path);
+    else if (current?.kind === 'cutoff') focusFormulaPath(childPath(current.path, `branches/${current.index}/cutoff`));
     else queueMicrotask(focusFormulaLine);
   }
 
   function requestEditorMode(next: EditorMode) {
     wantsTextMode = next === 'text';
     if (next === editorMode()) return;
+    setClipboardMenuOpen(false);
     if (next === 'structured') {
       if (editorMode() === 'text') {
         applyTextSessionAndSwitch();
@@ -1110,13 +1157,29 @@ export default function CalculatedColumnInspector(props: {
   }
 
   function focusFormulaPath(path: string) {
-    queueMicrotask(() => {
-      if (!canvasElement) return;
-      const row = Array.from(canvasElement.querySelectorAll<HTMLElement>('[data-formula-path]'))
-        .find(element => element.dataset.formulaPath === path && element.closest('[hidden]') === null);
+    const attempt = () => {
+      if (!canvasElement?.isConnected || editorMode() !== 'structured') return false;
+      const rows = canvasElement.querySelectorAll<HTMLElement>(`[data-formula-path="${CSS.escape(path)}"]`);
+      const row = Array.from(rows).find(element => element.closest('[hidden]') === null);
       const target = row?.querySelector<HTMLElement>('.formula-token-button, button, input, select') ?? row;
-      if (target) target.focus();
-      else focusFormulaLine();
+      if (!target) return false;
+      target.focus();
+      return document.activeElement === target;
+    };
+    queueMicrotask(() => {
+      if (attempt()) return;
+      focusFormulaLine();
+      const active = document.activeElement;
+      const canRetry = active === document.body || active === document.documentElement
+        || active?.classList.contains('formula-canvas-display')
+        || active?.classList.contains('formula-edit-text-button')
+        || active?.classList.contains('formula-visible-undo');
+      if (!canRetry || !path) return;
+      requestAnimationFrame(() => {
+        const current = document.activeElement;
+        if (current !== active && current !== document.body && current !== document.documentElement) return;
+        attempt();
+      });
     });
   }
 
@@ -1588,6 +1651,7 @@ export default function CalculatedColumnInspector(props: {
     if (intoPart && !activeSelection) return;
     const startingMode = editorMode();
     const startingText = textDraft();
+    const startingEntry = textEntry();
     const startingDraft = draft();
     const startingPath = selection()?.kind === 'value' ? selection()?.path : undefined;
     try {
@@ -1595,7 +1659,7 @@ export default function CalculatedColumnInspector(props: {
       const current = selection();
       if (startingMode !== editorMode()) return;
       if (startingMode === 'text') {
-        if (startingText === textDraft()) updateTextMode(text);
+        if (startingEntry === textEntry() && startingText === textDraft()) textEditorHandle?.replaceText(text);
         return;
       }
       if (startingDraft !== draft() || (intoPart && (current?.kind !== 'value' || current.path !== startingPath))) return;
@@ -1621,6 +1685,10 @@ export default function CalculatedColumnInspector(props: {
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return;
     event.preventDefault();
+    if (editorMode() === 'text') {
+      textEditorHandle?.replaceText(text);
+      return;
+    }
     const slotPath = clipboardValuePath(target);
     const activeSelection = selectedSlot();
     if (slotPath !== undefined) {
@@ -1636,8 +1704,7 @@ export default function CalculatedColumnInspector(props: {
       pasteValue(text, pasteSelection);
       return;
     }
-    if (editorMode() === 'text') updateTextMode(text);
-    else pasteValue(text, undefined);
+    pasteValue(text, undefined);
   }
 
   function canvasCopy(event: ClipboardEvent) {
@@ -1698,13 +1765,9 @@ export default function CalculatedColumnInspector(props: {
   function apply() {
     let committedExpression: FormulaExpression | undefined;
     if (editorMode() === 'text') {
-      const name = label().trim();
-      if (!name) {
-        if (!localTextValid().valid) { focusTextEditor(); return; }
-        setNameError('Enter a column name.'); labelInput?.focus(); return;
-      }
-      committedExpression = commitTextSession();
-      if (!committedExpression) return;
+      const validated = validateTextExit();
+      if (!validated) return;
+      committedExpression = validated.tree;
     }
     if (!committedExpression) {
       if (hasIncomplete()) {
@@ -1753,10 +1816,10 @@ export default function CalculatedColumnInspector(props: {
   const keyboardHint = () => {
     const mod = keyboardModifier();
     if (editorMode() === 'text' && textDiagnostics().length) {
-      return `Text formula has ${textDiagnostics().length} error${textDiagnostics().length === 1 ? '' : 's'} · fix the formula or choose Cancel text`;
+      return `Text formula has ${textDiagnostics().length} error${textDiagnostics().length === 1 ? '' : 's'} · fix the formula or choose Discard text changes`;
     }
     if (editorMode() === 'text') {
-      return `Text editing · Apply text keeps your edits · Cancel text discards them · ${mod}E applies and returns to Structured · ${mod}Z local undo`;
+      return `Text editing · Done validates and returns to guided editing · ${mod}E validates · ${mod}Z local undo`;
     }
     const current = selection();
     if (current?.kind === 'value') {
@@ -1786,10 +1849,9 @@ export default function CalculatedColumnInspector(props: {
     if (!insideCanvas && !insideForm && active !== document.body && active !== document.documentElement) return;
     const key = event.key.toLowerCase();
     if (key === 'e') { event.preventDefault(); toggleEditorMode(); return; }
-    if (editorMode() === 'text') return;
-    if (!insideCanvas && target?.closest?.('input, textarea, select')) return;
-    if (key === 'z') { event.preventDefault(); if (event.shiftKey) redoDraft(); else undoDraft(); return; }
-    if (key === 'y') { event.preventDefault(); redoDraft(); }
+    if (!insideCanvas && target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (key === 'z') { event.preventDefault(); if (event.shiftKey) redoCurrent(); else undoCurrent(); return; }
+    if (key === 'y') { event.preventDefault(); redoCurrent(); }
   };
   window.addEventListener('keydown', windowKeyDown);
   onCleanup(() => window.removeEventListener('keydown', windowKeyDown));
@@ -1803,6 +1865,7 @@ export default function CalculatedColumnInspector(props: {
     if (!state.factory) {
       textEditorHandle?.destroy();
       textEditorHandle = undefined;
+      setTextHistory({ canUndo: false, canRedo: false });
       return;
     }
     if (!textHost) return;
@@ -1811,6 +1874,7 @@ export default function CalculatedColumnInspector(props: {
         host: textHost, text: state.text, columns: state.columns, variables: state.variables,
         diagnostics: state.diagnostics, initialSelection: pendingTextSelection,
         onChange: updateTextMode, onToggleMode: toggleEditorMode,
+        onHistoryChange: updateTextHistory,
         tokenize: tokenizeFormula, findSuggestionContext, referenceText,
         completionFilter: (text, start, end) => {
           const expectation = textReferenceExpectation(text, start, end, context());
@@ -1884,6 +1948,12 @@ export default function CalculatedColumnInspector(props: {
             onClick={() => setClipboardMenuOpen(open => !open)}>⋯</button>
           <Show when={clipboardMenuOpen()}>
             <div class="formula-overflow-menu" role="group" aria-label="Formula actions menu">
+              <Show when={textHasChanges()}>
+                <div role="group" aria-label="Text changes">
+                  <button type="button" class="formula-discard-text"
+                    onClick={() => { setClipboardMenuOpen(false); discardTextSession(); }}>Discard text changes</button>
+                </div>
+              </Show>
               <div role="group" aria-label="Formula clipboard">
                 <button type="button" disabled={editorMode() === 'structured' && (!draft().tree || hasIncomplete())}
                   onClick={() => {
@@ -1899,23 +1969,24 @@ export default function CalculatedColumnInspector(props: {
                 <button type="button" onClick={() => void pasteFromClipboard(false)}>Paste formula</button>
                 <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
               </div>
-              <Show when={editorMode() === 'structured'}><div class="formula-overflow-history" role="group" aria-label="Formula history">
-                <button type="button" disabled={!undoStack().length} onClick={undoDraft}>Undo</button>
-                <button type="button" disabled={!redoStack().length} onClick={redoDraft}>Redo</button>
-              </div></Show>
+              <div class="formula-overflow-history" role="group" aria-label="Formula history">
+                <button type="button" disabled={!canRedoCurrent()} onClick={redoCurrent}>Redo</button>
+              </div>
             </div>
           </Show>
         </div>
         <div class="formula-editor-mode" role="group" aria-label="Formula editor">
-          <button type="button" aria-pressed={editorMode() === 'structured' ? 'true' : 'false'}
-            onClick={() => { setClipboardMenuOpen(false); requestEditorMode('structured'); }}>Structured</button>
-          <button type="button" aria-pressed={editorMode() === 'text' ? 'true' : 'false'}
-            onClick={() => { setClipboardMenuOpen(false); requestEditorMode('text'); }}>Text</button>
-          <Show when={editorMode() === 'structured'}>
-            <button type="button" class="formula-edit-text-button"
-              onClick={() => { setClipboardMenuOpen(false); requestEditorMode('text'); }}>Edit formula text</button>
-            <button type="button" class="formula-visible-undo" disabled={!undoStack().length} onClick={undoDraft}>Undo</button>
-          </Show>
+          <button type="button" class="formula-edit-text-button"
+            aria-label={editorMode() === 'text' ? 'Done' : 'Edit formula text'}
+            title={editorMode() === 'text' ? 'Done' : 'Edit formula text'}
+            onClick={() => {
+              if (editorMode() === 'text') requestEditorMode('structured');
+              else requestEditorMode('text');
+            }}>
+            {editorMode() === 'text' ? 'Done' : <span class="formula-edit-text-icon" aria-hidden="true">✎</span>}
+          </button>
+          <button type="button" class="formula-visible-undo" disabled={!canUndoCurrent()}
+            onClick={undoCurrent}>Undo</button>
           <button type="button" class="formula-help-button" aria-label="Formula help"
             aria-expanded={helpOpen() ? 'true' : 'false'} aria-controls="formula-help-panel"
             onClick={() => setHelpOpen(open => !open)}>?</button>
@@ -1951,7 +2022,7 @@ export default function CalculatedColumnInspector(props: {
             <li><kbd>[</kbd> — choose a compatible column; <kbd>{'{'}</kbd> — choose a compatible global</li>
             <li><kbd>0</kbd>–<kbd>9</kbd> — replace a focused numeric literal</li>
             <li><kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> <kbd>&gt;</kbd> <kbd>&lt;</kbd> <kbd>=</kbd> or keywords <kbd>AND</kbd> <kbd>OR</kbd> <kbd>NOT</kbd> <kbd>ABS</kbd> <kbd>SQUARE</kbd> <kbd>SQRT</kbd> <kbd>POW</kbd> <kbd>ROOT</kbd> <kbd>MIN</kbd> <kbd>MAX</kbd> <kbd>CONVERT</kbd> — wrap the focused operand</li>
-            <li><kbd>{keyboardModifier()}E</kbd> (Mod+E; ⌘E on macOS, Ctrl+E elsewhere) — open Text or apply valid text and return to Structured</li>
+            <li><kbd>{keyboardModifier()}E</kbd> (Mod+E; ⌘E on macOS, Ctrl+E elsewhere) — open the text editor or validate text and return to guided editing</li>
             <li><kbd>{keyboardModifier()}Z</kbd> (Mod+Z) — undo; <kbd>{keyboardModifier()}Shift+Z</kbd> (Mod+Shift+Z) or <kbd>{keyboardModifier()}Y</kbd> (Mod+Y) — redo</li>
             <li><kbd>{keyboardModifier()}C</kbd> / <kbd>{keyboardModifier()}V</kbd> (Mod+C / Mod+V) — copy/paste the focused token or the whole formula</li>
             <li>Text mode: type <kbd>[</kbd> or <kbd>{'{'}</kbd> for completion, use <kbd>↑</kbd>/<kbd>↓</kbd> and <kbd>Enter</kbd> to choose, <kbd>Escape</kbd> to dismiss.</li>
@@ -1980,7 +2051,9 @@ export default function CalculatedColumnInspector(props: {
         <p role="status" class="formula-canvas-message">Loading text editor…</p>
       </Show>
       <Show when={canvasMessage()}><p role="status" class="formula-canvas-message">{canvasMessage()}</p></Show>
-      <Show when={canvasError()}><p role="alert" class="formula-canvas-error">{canvasError()}</p></Show>
+      <Show when={canvasError()}>{message =>
+        <p ref={canvasErrorElement} role="alert" class="formula-canvas-error" tabindex="-1">{message()}</p>
+      }</Show>
       <Show when={hasIncomplete() && textBlocked()}>{message =>
         <div class="formula-canvas-error" role="alert">
           <p>{message()}</p>
@@ -2076,14 +2149,10 @@ export default function CalculatedColumnInspector(props: {
             {renderTag(tree(), { label: 'Formula', composite: false, expanded: false, toggle: () => {} })}
           </div>
         }</Show>
-        <div class="formula-text-actions" role="group" aria-label="Text editing session">
-          <button type="button" onClick={applyTextSessionAndSwitch}>Apply text</button>
-          <button type="button" onClick={cancelTextSession}>Cancel text</button>
-          <span class="formula-text-session-status" role="status">Apply text returns to Structured with your edits. Cancel text discards these text edits.</span>
-        </div>
         <div ref={element => { textHost = element; }} class="formula-codemirror" />
         <Show when={textDiagnostics().length}>
-          <ul class="formula-diagnostics" role="alert" aria-label="Formula diagnostics">
+          <ul ref={textDiagnosticsElement} class="formula-diagnostics" role="alert"
+            aria-label="Formula diagnostics" tabindex="-1">
             <For each={textDiagnostics()}>{diagnostic => <li>{formatFormulaDiagnostic(diagnostic, {
               expression: textDiagnosticNodes().get(diagnostic)?.node as FormulaExpression | undefined,
               root: textDiagnosticNodes().get(diagnostic)?.root as FormulaExpression | undefined,
