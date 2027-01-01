@@ -1,0 +1,51 @@
+import { expect, type Page } from '@playwright/test';
+
+export const calculatedForm = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
+export const formulaCanvas = (page: Page) => page.getByRole('region', { name: 'Formula canvas' });
+export const compactFormula = (page: Page) => formulaCanvas(page).getByLabel('Compact formula');
+export const editorModeButton = (page: Page, name: 'Structured' | 'Text') =>
+  formulaCanvas(page).getByRole('button', { name, exact: true });
+export const tokenButton = (page: Page, text: string, role: string) =>
+  formulaCanvas(page).getByRole('button', { name: `${text} · ${role}`, exact: true });
+export const lineTag = (page: Page, text: string, role: string) =>
+  tokenButton(page, text, role).locator('..').locator('.formula-value-tag');
+export const visibleEditors = (page: Page) => formulaCanvas(page).locator('.formula-inline-editor:not([hidden])');
+export const rootTag = (page: Page) => formulaCanvas(page).locator('.formula-canvas-display .formula-value-tag:visible');
+
+const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+async function closeFormulaMenu(page: Page) {
+  const trigger = formulaCanvas(page).getByRole('button', { name: 'Formula actions', exact: true });
+  if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
+}
+
+export async function openTextMode(page: Page) {
+  await closeFormulaMenu(page);
+  const button = editorModeButton(page, 'Text');
+  if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
+  await expect(page.locator('.cm-content')).toBeVisible();
+}
+
+export async function openStructuredMode(page: Page) {
+  await closeFormulaMenu(page);
+  const button = editorModeButton(page, 'Structured');
+  if (await button.getAttribute('aria-pressed') !== 'true') await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+}
+
+/** Replace the complete formula through the Text mode CodeMirror editor. */
+export async function setFormulaText(page: Page, text: string) {
+  await openTextMode(page);
+  const content = page.locator('.cm-content');
+  await content.click();
+  await page.keyboard.press(`${modifier}+a`);
+  if (text) await page.keyboard.type(text);
+  else await page.keyboard.press('Backspace');
+  await expect(content).toHaveText(text);
+}
+
+/** Replace the complete formula through Text mode, then return to the structured canvas. */
+export async function setStructuredFormula(page: Page, text: string) {
+  await setFormulaText(page, text);
+  await openStructuredMode(page);
+}

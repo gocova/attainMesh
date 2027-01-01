@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
+import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const form = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
 const guide = (page: Page) => form(page).getByRole('group', { name: 'Formula guide', exact: true });
 const canvas = (page: Page) => page.getByRole('region', { name: 'Formula canvas' });
-const formulaText = (page: Page) => form(page).getByRole('textbox', { name: 'Formula', exact: true });
 const rowPicker = (page: Page) => form(page).getByLabel('Preview row', { exact: true });
 const rootTag = (page: Page) => canvas(page).locator('.formula-canvas-display .formula-value-tag');
 const token = (page: Page, text: string, role: string) =>
@@ -62,7 +62,7 @@ test('preview row and the root/child value tags follow the active draw and null 
   await authorDraw(page);
   const draws = await drawValues(page);
   const settings = await openCalculated(page, 'Preview');
-  await formulaText(page).fill('[Draw] * [Quota]');
+  await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(canvas(page).getByLabel('Compact formula')).toHaveText('[Draw] * [Quota]');
 
   expect(await rowPicker(page).locator('option').allTextContents()).toEqual(['Row 1', 'Row 2', 'Row 3']);
@@ -101,7 +101,7 @@ test('nested tags expose lazy skipped children and chevrons fold and open one le
   await authorDraw(page);
   const draws = await drawValues(page);
   await openCalculated(page, 'Branch');
-  await formulaText(page).fill('[Approved] ? [Quota] : [Draw] * ([Quota] * 2)');
+  await setStructuredFormula(page, '[Approved] ? [Quota] : [Draw] * ([Quota] * 2)');
   await expect(canvas(page).getByLabel('Compact formula')).toBeVisible();
 
   // Row 1: approved, so the else subtree is skipped.
@@ -177,7 +177,7 @@ test('pasting into a selected part refreshes only its tag while unrelated folded
   await importRoster(page);
   await authorDraw(page);
   await openCalculated(page, 'Pasted');
-  await formulaText(page).fill('[Approved] ? [Quota] : [Draw] * ([Quota] * 2)');
+  await setStructuredFormula(page, '[Approved] ? [Quota] : [Draw] * ([Quota] * 2)');
 
   const elseComposite = token(page, '([Draw] * ([Quota] * 2))', 'Else');
   await expect(elseComposite).toBeVisible();
@@ -186,7 +186,7 @@ test('pasting into a selected part refreshes only its tag while unrelated folded
   await page.evaluate(() => navigator.clipboard.writeText('[Quota] * 2'));
   await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
   await canvas(page).getByRole('button', { name: 'Paste into selected part', exact: true }).click();
-  await expect(formulaText(page)).toHaveValue('[Approved] ? [Quota] * 2 : [Draw] * ([Quota] * 2)');
+  await expect(canvas(page).getByLabel('Compact formula')).toHaveText('[Approved] ? ([Quota] * 2) : ([Draw] * ([Quota] * 2))');
   await expect(canvas(page).getByRole('button', { name: 'Open Else expression', exact: true })).toBeVisible();
   await expect(token(page, '[Draw]', 'Left operand')).toHaveCount(0);
   await expect(lineTag(page, '([Quota] * 2)', 'Then')).toHaveText('200');
@@ -208,7 +208,7 @@ test('an empty input shows an empty preview picker and lets fixed formulas still
   await openCalculated(page, 'Empty preview');
   await expect(form(page).getByRole('status').filter({ hasText: 'No rows in the input.' })).toBeVisible();
   await expect(rowPicker(page)).toHaveCount(0);
-  await formulaText(page).fill('MONEY(5, "USD")');
+  await setStructuredFormula(page, 'MONEY(5, "USD")');
   await expect(rootTag(page)).toHaveText('No rows');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
 });
@@ -218,7 +218,7 @@ test('the preview starts on the selected grid row and isolates warnings from a f
   await grid(page).getByRole('button', { name: 'Row 2', exact: true }).click();
   await openCalculated(page, 'Warnings');
   await expect(rowPicker(page).locator('option:checked')).toHaveText('Row 2');
-  await formulaText(page).fill('[Approved] ? 1 / [Score] : 1 / ([Score] - [Score])');
+  await setStructuredFormula(page, '[Approved] ? 1 / [Score] : 1 / ([Score] - [Score])');
 
   const elseText = '(1 / ([Score] - [Score]))';
   await expect(rootTag(page)).toHaveText('null');
@@ -251,7 +251,9 @@ test('the preview starts on the selected grid row and isolates warnings from a f
 test('currency diagnostics identify the incompatible operand', async ({ page }) => {
   await importRoster(page);
   await openCalculated(page, 'Currency');
-  await formulaText(page).fill('[Quota] + MONEY(1, "EUR")');
+  await setStructuredFormula(page, '[Quota] + MONEY(1, "USD")');
+  await token(page, 'MONEY(1, "USD")', 'Right operand').click();
+  await form(page).getByLabel('Right operand currency', { exact: true }).fill('EUR');
   const rightLine = token(page, 'MONEY(1, "EUR")', 'Right operand').locator('..');
   await expect(rightLine.getByRole('note')).toHaveText('Operands have incompatible units or currencies for add.');
   await expect(token(page, '[Quota]', 'Left operand').locator('..').getByRole('note')).toHaveCount(0);

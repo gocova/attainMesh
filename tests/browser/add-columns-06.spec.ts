@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { addBlankColumn, addColumnButton, cell, editCell, pasteCells } from './grid-helpers';
+import { setStructuredFormula } from './formula-helpers';
 
 async function setup(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -72,12 +73,12 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   await pasteCells(page, grid, 3, 0, '2'); await expect(page.getByRole('status', { name: 'Table updates' })).toContainText('read-only');
   await grid.getByRole('button', { name: 'Actions Result' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[A] / [B]');
+  await expect(form.getByLabel('Compact formula')).toHaveText('[A] / [B]');
   await expect(preview.getByRole('listitem')).toHaveText(['5', 'null', 'null']);
   await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Edit: calculate-column revision/ }).first().click();
   await page.getByRole('button', { name: 'Edit selected calculation' }).click();
   const editForm = page.getByRole('form', { name: 'Calculated column settings' });
-  await expect(editForm.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[A] / [B]');
+  await expect(editForm.getByLabel('Compact formula')).toHaveText('[A] / [B]');
   await editForm.getByRole('button', { name: '/ · Operation', exact: true }).click();
   await editForm.getByLabel('Operation', { exact: true }).selectOption('add');
   await expect(editForm.getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
@@ -98,13 +99,13 @@ test('preview evaluates five rows while Apply evaluates the sixth and saves its 
   const form = page.getByRole('form', { name: 'Calculated column settings' });
   const preview = form.getByRole('region', { name: 'Calculation preview' });
   await form.getByLabel('Column name').fill('A');
-  await form.getByRole('textbox', { name: 'Formula', exact: true }).fill('[A] * [R]');
+  await setStructuredFormula(page, '[A] * [R]');
   await expect(preview.getByRole('listitem')).toHaveText(['2', '4', '6', '8', '10']);
   await expect(preview).not.toContainText('non-finite');
   const path = page.getByRole('navigation', { name: 'Current path' });
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(form.getByRole('alert')).toContainText('unique');
-  await expect(form.getByRole('textbox', { name: 'Formula', exact: true })).toHaveValue('[A] * [R]');
+  await expect(form.getByLabel('Compact formula')).toHaveText('[A] * [R]');
   await form.getByLabel('Column name').fill('Overflow');
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(path.getByRole('button')).toHaveCount(2);

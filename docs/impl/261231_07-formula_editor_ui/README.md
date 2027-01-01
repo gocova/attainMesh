@@ -50,7 +50,7 @@ Opening the composite operand reveals exactly its immediate children:
 ## Stage status
 
 - **Prompt 01 — Implemented and independently reviewed.** See [verification commands and performance evidence](01-progress.md).
-- **Prompt 02 — Proposed, not started.**
+- **Prompt 02 — Implemented and independently reviewed.** Shared draft undo/redo and invalid Text recovery passed review. Cold JavaScript is 129,200 B gzip, one byte below baseline. Fixture A retains its 147.0× peak charged-backing reduction, and the 100× elapsed gate remains open. [Prompt 02 verification and performance evidence](02-progress.md)
 - **Prompt 03 — Proposed, not started.**
 
 Generator parameter editing remains in the Inspector through `GeneratorEditor` and `GenerateColumnInspector`; it is not moved into the formula canvas.

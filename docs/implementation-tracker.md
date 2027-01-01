@@ -2,9 +2,19 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_07 · Prompt 02
+
+**Status** — Implemented and independently reviewed in the working tree. Prompt 03 is still proposed.
+
+**Source** — [Add keyboard-first editing and lazy text mode](impl/261231_07-formula_editor_ui/02-keyboard-editing-and-text-mode.md).
+
+- The Calculated column Inspector supports keyboard token navigation and editing, compatible column and global completion, operator wrapping and unwrapping, clipboard actions, and one draft history across Structured and Text modes.
+- Text mode replaces the permanent textarea with a lazy CodeMirror editor and located parse, bind, and prepare diagnostics. The review fixed invalid Text preservation, shared undo/redo, keyboard focus, completion inside existing references, and immediate Apply before the preview refresh.
+- Typecheck, build, 42 affected Node tests, and 28 affected Chromium tests passed. Cold JavaScript decreased from 129,201 B to 129,200 B gzip. CodeMirror loads on first Text activation in a 104,170 B gzip chunk. Fixture A retained its 147.0× cumulative reduction in peak charged backing and matched captured replay. The 100× elapsed gate remains open. [Prompt 02 verification and performance evidence](impl/261231_07-formula_editor_ui/02-progress.md)
+
 ## v0.5 · Set 261231_07 · Prompt 01
 
-**Status** — Implemented and independently reviewed in the working tree. Prompts 02 and 03 remain proposed.
+**Status** — Implemented and independently reviewed in the working tree. Prompt 03 remains proposed.
 
 **Source** — [Build the compact token canvas](impl/261231_07-formula_editor_ui/01-compact-token-canvas.md).
 

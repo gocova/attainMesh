@@ -1,5 +1,5 @@
 import { createMemo, For } from 'solid-js';
-import { tokenizeFormula } from './formula-canvas.ts';
+import { tokenizeFormula } from './formula-tokens.ts';
 
 export function FormulaTokens(props: { text: string; label?: string }) {
   const tokens = createMemo(() => tokenizeFormula(props.text));

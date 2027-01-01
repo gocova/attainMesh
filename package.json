@@ -18,6 +18,11 @@
     "measure:bundle": "node scripts/measure-bundle.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
     "@dschz/solid-flow": "1.0.4",
     "@revolist/revogrid": "4.28.3",
     "@solidjs/web": "2.0.6",

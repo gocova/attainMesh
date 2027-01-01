@@ -11,11 +11,14 @@ import {
 import { arithmeticUnit } from '../core/units.ts';
 import type { FormulaBinary, FormulaConditional, FormulaUnary } from '../model/formula-types.ts';
 import FormulaTextField from './formula-text.tsx';
+import { findSuggestionContext, referenceText } from './formula-reference.ts';
+import type { FormulaTextModeFactory, FormulaTextModeHandle } from './formula-text-mode.tsx';
 import {
   containsFormulaNode, formatStructuredFormula, formatStructuredOperand, formulaNodeAtPath, isCompositeFormula,
   replaceFormulaNode,
 } from './formula-canvas.ts';
 import { FormulaTokens } from './formula-canvas.tsx';
+import { tokenizeFormula } from './formula-tokens.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import {
   displayFormulaValue, evaluateFormulaForRow, resolvePreviewRow, type RowEvaluation,
@@ -59,6 +62,22 @@ interface ValueSlot {
   readonly finishPaste: () => void;
 }
 type SelectPart = (selection: CanvasSelection) => void;
+type EditorMode = 'structured' | 'text';
+interface ReferenceCompletionState {
+  readonly path: string;
+  readonly opening: '[' | '{';
+  readonly query: string;
+  readonly active: number;
+}
+interface DraftState {
+  readonly mode: Mode;
+  readonly drafts: Readonly<Partial<Record<Mode, ModeDraft>>>;
+}
+
+interface DraftSnapshot extends DraftState {
+  readonly text: string;
+  readonly textDiagnostics: readonly FormulaDiagnostic[];
+}
 type RenderTag = (expression: FormulaExpression, options: {
   readonly label: string;
   readonly composite: boolean;
@@ -84,12 +103,49 @@ const modeOptions: readonly { value: Mode; label: string }[] = [
 
 const unaryOptions = Object.entries(formulaOperations.unary) as [FormulaUnaryOperation, typeof formulaOperations.unary[FormulaUnaryOperation]][];
 const binaryOptions = Object.entries(formulaOperations.binary) as [FormulaBinaryOperation, typeof formulaOperations.binary[FormulaBinaryOperation]][];
+const operatorSymbols: Readonly<Record<string, FormulaBinaryOperation | FormulaUnaryOperation>> = {
+  '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide',
+  '>': 'gt', '<': 'lt', '=': 'eq', '!': 'not', '^': 'power',
+};
+const operatorKeywords: Readonly<Record<string, FormulaBinaryOperation | FormulaUnaryOperation>> = {
+  AND: 'and', OR: 'or', NOT: 'not', ABS: 'abs', SQUARE: 'square', SQRT: 'sqrt', POW: 'power', ROOT: 'root',
+};
 function operationText(operation: FormulaBinaryOperation | FormulaUnaryOperation): string {
   const definition = operation in formulaOperations.unary
     ? formulaOperations.unary[operation as FormulaUnaryOperation]
     : formulaOperations.binary[operation as FormulaBinaryOperation];
   if ('symbol' in definition) return definition.symbol;
   return 'keyword' in definition ? definition.keyword : definition.call;
+}
+function wrapWithOperation(node: FormulaExpression, value: string, context: EditorContext): FormulaExpression | undefined {
+  if (Object.hasOwn(formulaOperations.unary, value)) {
+    return { kind: 'unary', operation: value as FormulaUnaryOperation, operand: node };
+  }
+  if (!Object.hasOwn(formulaOperations.binary, value)) return undefined;
+  const operation = value as FormulaBinaryOperation;
+  return { kind: 'binary', operation, left: node, right: defaultRightForBinary(operation, node, context) };
+}
+function unwrapWithOperation(node: FormulaExpression, expectation: Expectation, context: EditorContext): FormulaExpression | undefined {
+  if (node.kind === 'unary') return node.operand;
+  if (node.kind !== 'binary') return undefined;
+  const leftType = inferType(node.left, context);
+  if (leftType && matchesExpectation(leftType, expectation)) return node.left;
+  const rightType = inferType(node.right, context);
+  if (rightType && matchesExpectation(rightType, expectation)) return node.right;
+  return node.left;
+}
+function draftsDiffer(
+  left: Readonly<Partial<Record<Mode, ModeDraft>>>,
+  right: Readonly<Partial<Record<Mode, ModeDraft>>>,
+): boolean {
+  for (const option of modeOptions) {
+    const a = left[option.value];
+    const b = right[option.value];
+    if (a === b) continue;
+    if (!a || !b || a.text !== b.text || a.tree !== b.tree || a.lastValidTree !== b.lastValidTree
+      || a.diagnostics !== b.diagnostics) return true;
+  }
+  return false;
 }
 
 const fixedTypes = [
@@ -386,11 +442,27 @@ export default function CalculatedColumnInspector(props: {
   const [invalidByMode, setInvalidByMode] = createSignal<ReadonlyMap<Mode, ReadonlySet<HTMLElement>>>(new Map());
   let form: HTMLFormElement | undefined;
   let labelInput: HTMLInputElement | undefined;
-  let formulaArea: HTMLTextAreaElement | undefined;
   const [selection, setSelection] = createSignal<CanvasSelection>();
   const [canvasMessage, setCanvasMessage] = createSignal('');
   const [canvasError, setCanvasError] = createSignal('');
   const [clipboardMenuOpen, setClipboardMenuOpen] = createSignal(false);
+  const [editorMode, setEditorMode] = createSignal<EditorMode>('structured');
+  const [textEditorComponent, setTextEditorComponent] = createSignal<FormulaTextModeFactory>();
+  const [textLoadState, setTextLoadState] = createSignal<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [textLoadError, setTextLoadError] = createSignal('');
+  const [textDraft, setTextDraft] = createSignal(initial.draft.text);
+  const [textDiagnostics, setTextDiagnostics] = createSignal<readonly FormulaDiagnostic[]>([]);
+  const [undoStack, setUndoStack] = createSignal<readonly DraftSnapshot[]>([]);
+  const [redoStack, setRedoStack] = createSignal<readonly DraftSnapshot[]>([]);
+  const [referenceCompletion, setReferenceCompletion] = createSignal<ReferenceCompletionState>();
+  let wantsTextMode = false;
+  let textEditorHandle: FormulaTextModeHandle | undefined;
+  let textHost: HTMLDivElement | undefined;
+  let textCommitTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingTextCommit: ModeDraft | undefined;
+  let canvasElement: HTMLElement | undefined;
+  let operatorBuffer = '';
+  let operatorBufferTimer: ReturnType<typeof setTimeout> | undefined;
   const [previewSelection, setPreviewSelection] = createSignal<{ key?: RowKey; index?: number }>({
     key: props.settings.initialPreviewRow,
   });
@@ -436,7 +508,8 @@ export default function CalculatedColumnInspector(props: {
     return applyError() || (diagnostic ? formatDiagnostic(diagnostic) : '');
   };
   const hasInvalidFields = () => !!invalidByMode().get(mode())?.size;
-  const canApply = () => result().ok && !hasInvalidFields();
+  const canApply = () => result().ok && !hasInvalidFields()
+    && (editorMode() !== 'text' || textDiagnostics().length === 0);
 
   function reportInvalidIn(guideMode: Mode): ReportInvalid {
     return (element, invalid) => {
@@ -458,19 +531,66 @@ export default function CalculatedColumnInspector(props: {
   function focusFirstInvalid() {
     const field = visibleInvalidField();
     if (field) { field.focus(); return; }
-    const span = firstDiagnostic()?.span;
-    formulaArea?.focus();
-    if (span) formulaArea?.setSelectionRange(span.start, span.end);
+    const line = canvasElement?.querySelector<HTMLElement>('.formula-canvas-display[tabindex]:not([hidden])');
+    line?.focus();
   }
 
   function lastValidTree() {
     return result().ok ? draft().tree : draft().lastValidTree;
   }
 
-  function storeDraft(next: ModeDraft, nextMode = mode()) {
-    setDrafts(current => ({ ...current, [nextMode]: next }));
+  function snapshot(state: DraftState = { mode: mode(), drafts: drafts() }): DraftSnapshot {
+    const diagnostics = textDiagnostics();
+    return {
+      ...state, textDiagnostics: diagnostics,
+      text: editorMode() === 'text' || diagnostics.length ? textDraft() : state.drafts[state.mode]!.text,
+    };
+  }
+
+  function recordUndo() {
+    setUndoStack(stack => [...stack.slice(-99), snapshot()]);
+    setRedoStack([]);
+  }
+
+  function storeDraft(next: ModeDraft, nextMode = mode(), record = true) {
+    const nextDrafts = { ...drafts(), [nextMode]: next };
+    if (record && (nextMode !== mode() || draftsDiffer(drafts(), nextDrafts))) recordUndo();
+    setDrafts(nextDrafts);
     setMode(nextMode);
     setApplyError('');
+    return { mode: nextMode, drafts: nextDrafts };
+  }
+
+  function restoreSnapshot(saved: DraftSnapshot) {
+    setDrafts(saved.drafts);
+    setMode(saved.mode);
+    setSelection(undefined);
+    setReferenceCompletion(undefined);
+    setApplyError('');
+    setCanvasError('');
+    setCanvasMessage('');
+    setTextDiagnostics(saved.textDiagnostics);
+    setTextDraft(saved.text);
+  }
+
+  function undoDraft() {
+    const committed = flushTextCommit();
+    const stack = undoStack();
+    if (!stack.length) return;
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack([...redoStack(), snapshot(committed)]);
+    restoreSnapshot(stack[stack.length - 1]);
+    if (editorMode() === 'structured' && document.activeElement === document.body) focusFormulaLine();
+  }
+
+  function redoDraft() {
+    const committed = flushTextCommit();
+    const stack = redoStack();
+    if (!stack.length) return;
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack([...undoStack(), snapshot(committed)]);
+    restoreSnapshot(stack[stack.length - 1]);
+    if (editorMode() === 'structured' && document.activeElement === document.body) focusFormulaLine();
   }
 
   function applyGuidedTree(tree: FormulaExpression, resetGuide = false) {
@@ -481,23 +601,86 @@ export default function CalculatedColumnInspector(props: {
     }, nextMode);
   }
 
-  function updateText(text: string) {
-    setSelection(undefined);
-    const bound = bindText(text, context());
-    const next = { text, ...bound, lastValidTree: lastValidTree() };
-    const requestedMode = bound.tree ? rootMode(bound.tree) : mode();
-    const nextMode = requestedMode === mode() || prepareDraft(next).ok ? requestedMode : mode();
-    const guideKey = bound.tree && invalidByMode().get(nextMode)?.size ? {} : drafts()[nextMode]?.guideKey;
-    storeDraft({ ...next, guideKey }, nextMode);
-  }
-
   function changeMode(nextMode: Mode) {
     if (nextMode === mode()) return;
     setSelection(undefined);
+    setReferenceCompletion(undefined);
     const saved = drafts()[nextMode];
     if (saved) { storeDraft(saved, nextMode); return; }
     const tree = seedModeTree(nextMode, lastValidTree(), context());
     storeDraft({ text: formatFormula(tree, context()), tree }, nextMode);
+  }
+
+  async function loadTextMode() {
+    if (textLoadState() === 'loading') return;
+    if (textLoadState() !== 'ready') {
+      setTextLoadState('loading');
+      setTextLoadError('');
+      try {
+        const { createFormulaTextMode } = await import('./formula-text-mode.tsx');
+        setTextEditorComponent(() => createFormulaTextMode);
+        setTextLoadState('ready');
+      } catch {
+        setTextLoadState('error');
+        setTextLoadError('Unable to load the text editor.');
+        return;
+      }
+    }
+    if (!wantsTextMode || !form?.isConnected) return;
+    if (visibleInvalidField()) { focusFirstInvalid(); return; }
+    if (textDiagnostics().length === 0) setTextDraft(draft().text);
+    setSelection(undefined);
+    setReferenceCompletion(undefined);
+    setEditorMode('text');
+    queueMicrotask(() => { if (editorMode() === 'text') textEditorHandle?.focus(); });
+  }
+
+  function cancelTextCommit() {
+    clearTimeout(textCommitTimer);
+    textCommitTimer = undefined;
+    pendingTextCommit = undefined;
+  }
+
+  function flushTextCommit() {
+    const pending = pendingTextCommit;
+    cancelTextCommit();
+    if (!pending?.tree) return;
+    const nextMode = rootMode(pending.tree);
+    const guideKey = invalidByMode().get(nextMode)?.size ? {} : drafts()[nextMode]?.guideKey;
+    return storeDraft({ ...pending, guideKey, lastValidTree: lastValidTree() }, nextMode, false);
+  }
+
+  function requestEditorMode(next: EditorMode) {
+    wantsTextMode = next === 'text';
+    if (next === editorMode()) return;
+    if (next === 'structured') {
+      flushTextCommit();
+      setEditorMode('structured');
+      queueMicrotask(focusFormulaLine);
+      return;
+    }
+    if (visibleInvalidField()) { focusFirstInvalid(); return; }
+    void loadTextMode();
+  }
+
+  function toggleEditorMode() {
+    requestEditorMode(editorMode() === 'text' || (textLoadState() === 'loading' && wantsTextMode)
+      ? 'structured' : 'text');
+  }
+
+  function updateTextMode(value: string) {
+    if (value === textDraft()) return;
+    if (!textCommitTimer) recordUndo();
+    clearTimeout(textCommitTimer);
+    setTextDraft(value);
+    setApplyError('');
+    setCanvasError('');
+    setCanvasMessage('');
+    const next = { text: value, ...bindText(value, context()) };
+    const prepared = prepareDraft(next);
+    setTextDiagnostics(prepared.ok ? [] : prepared.diagnostics);
+    pendingTextCommit = prepared.ok ? next : undefined;
+    textCommitTimer = setTimeout(flushTextCommit, 120);
   }
 
   const selectedValue = createMemo(() => {
@@ -509,8 +692,10 @@ export default function CalculatedColumnInspector(props: {
   const selectedExpression = () => selectedValue()?.expression;
   const clearSelection = (discard = false) => {
     const invalid = discard ? undefined : visibleInvalidField();
-    if (invalid) invalid.focus();
-    else setSelection(undefined);
+    if (invalid) { invalid.focus(); return false; }
+    setSelection(undefined);
+    setReferenceCompletion(undefined);
+    return true;
   };
   function selectedSlot(): ValueSlot | undefined {
     const current = selectedValue();
@@ -522,6 +707,7 @@ export default function CalculatedColumnInspector(props: {
     if (invalid) { invalid.focus(); return; }
     setCanvasError('');
     setCanvasMessage('');
+    if (referenceCompletion()?.path !== next.path) setReferenceCompletion(undefined);
     setSelection(next);
   };
   function togglePath(path: string, close = expandedPaths().has(path)) {
@@ -542,6 +728,148 @@ export default function CalculatedColumnInspector(props: {
       setExpandedPaths(noExpandedPaths);
     }
     setRootExpanded(value => !value);
+  }
+
+  function replaceAtPath(path: string, next: FormulaExpression) {
+    const root = draft().tree;
+    if (!root) return;
+    if (!path) {
+      if (isCompositeFormula(next)) {
+        setSelection(undefined);
+        setRootExpanded(true);
+      }
+      applyGuidedTree(next);
+      return;
+    }
+    const current = formulaNodeAtPath(root, path);
+    if (!current) return;
+    applyGuidedTree(replaceFormulaNode(root, current, next));
+  }
+
+  function wrapAtPath(path: string, operation: string) {
+    const root = draft().tree;
+    if (!root) return;
+    const current = formulaNodeAtPath(root, path);
+    if (!current) return;
+    const next = wrapWithOperation(current, operation, context());
+    if (next) replaceAtPath(path, next);
+  }
+
+  function visibleTokenButtons(): HTMLButtonElement[] {
+    if (!canvasElement) return [];
+    return Array.from(canvasElement.querySelectorAll<HTMLButtonElement>('.formula-token-button'))
+      .filter(button => button.closest('[hidden]') === null && button.getClientRects().length > 0);
+  }
+
+  function moveTokenFocus(current: HTMLElement, direction: 1 | -1) {
+    const buttons = visibleTokenButtons();
+    const index = buttons.indexOf(current as HTMLButtonElement);
+    if (index < 0) return;
+    const next = buttons[(index + direction + buttons.length) % buttons.length];
+    next?.focus();
+  }
+
+  function focusFocusedEditor(token: HTMLElement) {
+    if (visibleInvalidField()) { focusFirstInvalid(); return; }
+    const row = token.closest('.formula-row');
+    const field = row?.querySelector<HTMLElement>(
+      '.formula-inline-editor:not([hidden]) input, .formula-inline-editor:not([hidden]) select, .formula-inline-editor:not([hidden]) textarea',
+    );
+    field?.focus();
+  }
+
+  function selectTokenForAction(token: HTMLButtonElement, action: (path: string) => void) {
+    const path = token.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath ?? '';
+    token.click();
+    queueMicrotask(() => {
+      const current = selection();
+      if (current?.kind === 'value' && current.path === path) action(path);
+    });
+  }
+
+  function replaceFocusedNumber(token: HTMLButtonElement, digit: string) {
+    const path = token.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath ?? '';
+    const node = formulaNodeAtPath(draft().tree, path);
+    if (!node || node.kind !== 'fixed' || (node.type !== 'ratio' && node.type !== 'money')) return;
+    selectTokenForAction(token, () => {
+      const input = token.closest('.formula-row')?.querySelector<HTMLInputElement>(
+        '.formula-inline-editor:not([hidden]) input[aria-label$=" value"]',
+      );
+      if (!input) return;
+      // Seed the focused field with the first digit so subsequent typing appends to it.
+      input.value = digit;
+      input.focus();
+      input.setSelectionRange(digit.length, digit.length);
+      replaceAtPath(path, { ...node, value: Number(digit) });
+    });
+  }
+
+  function canvasKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement;
+    const token = target.closest<HTMLButtonElement>('.formula-token-button');
+    if (!token) return;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveTokenFocus(token, 1);
+      return;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveTokenFocus(token, -1);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      token.click();
+      queueMicrotask(() => focusFocusedEditor(token));
+      return;
+    }
+    if (token.closest('.formula-cutoff-row')) return;
+    if (token.classList.contains('formula-operator-button')) return;
+    const path = token.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath ?? '';
+    const node = formulaNodeAtPath(draft().tree, path);
+    if (!node) return;
+    if (event.key === '[' || event.key === '{') {
+      if (isCompositeFormula(node)) return;
+      event.preventDefault();
+      selectTokenForAction(token, selectedPath => {
+        if (selectedPath === path) setReferenceCompletion({ path, opening: event.key as '[' | '{', query: '', active: 0 });
+      });
+      return;
+    }
+    if (/^[0-9]$/.test(event.key)) {
+      event.preventDefault();
+      replaceFocusedNumber(token, event.key);
+      return;
+    }
+    if (operatorSymbols[event.key]) {
+      event.preventDefault();
+      selectTokenForAction(token, selectedPath => {
+        if (selectedPath === path) wrapAtPath(path, operatorSymbols[event.key]);
+      });
+      return;
+    }
+    if (/^[A-Za-z]$/.test(event.key)) {
+      const candidate = `${operatorBuffer}${event.key}`.toUpperCase();
+      const prefixes = Object.keys(operatorKeywords);
+      if (!prefixes.some(keyword => keyword.startsWith(candidate))) {
+        operatorBuffer = '';
+        return;
+      }
+      event.preventDefault();
+      operatorBuffer = candidate;
+      if (operatorBufferTimer) clearTimeout(operatorBufferTimer);
+      const matched = operatorKeywords[operatorBuffer];
+      if (matched) {
+        operatorBuffer = '';
+        selectTokenForAction(token, selectedPath => {
+          if (selectedPath === path) wrapAtPath(path, matched);
+        });
+        return;
+      }
+      operatorBufferTimer = setTimeout(() => { operatorBuffer = ''; }, 1000);
+    }
   }
 
   const previewPosition = createMemo(() => {
@@ -623,10 +951,10 @@ export default function CalculatedColumnInspector(props: {
     </span>;
   };
 
-  async function copyText(expression: FormulaExpression | undefined, label: string) {
-    if (!expression) return;
+  async function copyText(text: string | undefined, label: string) {
+    if (text === undefined) return;
     try {
-      await navigator.clipboard.writeText(formatFormula(expression, context()));
+      await navigator.clipboard.writeText(text);
       setCanvasError('');
       setCanvasMessage(`${label} copied.`);
     } catch (cause) {
@@ -669,17 +997,32 @@ export default function CalculatedColumnInspector(props: {
   async function pasteFromClipboard(intoPart: boolean) {
     const activeSelection = intoPart ? selectedSlot() : undefined;
     if (intoPart && !activeSelection) return;
+    const startingMode = editorMode();
+    const startingText = textDraft();
     const startingDraft = draft();
     const startingPath = selection()?.kind === 'value' ? selection()?.path : undefined;
     try {
       const text = await navigator.clipboard.readText();
       const current = selection();
+      if (startingMode !== editorMode()) return;
+      if (startingMode === 'text') {
+        if (startingText === textDraft()) {
+          flushTextCommit();
+          updateTextMode(text);
+        }
+        return;
+      }
       if (startingDraft !== draft() || (intoPart && (current?.kind !== 'value' || current.path !== startingPath))) return;
       pasteValue(text, activeSelection);
     } catch (cause) {
       setCanvasMessage('');
       setCanvasError(cause instanceof Error ? cause.message : 'Unable to read or paste clipboard text.');
     }
+  }
+
+  function focusedTokenPath(): string | undefined {
+    const token = (document.activeElement as HTMLElement | null)?.closest('.formula-token-button');
+    return token?.closest<HTMLElement>('[data-formula-path]')?.dataset.formulaPath;
   }
 
   function canvasPaste(event: ClipboardEvent) {
@@ -689,30 +1032,49 @@ export default function CalculatedColumnInspector(props: {
     if (!text) return;
     event.preventDefault();
     const slot = target.closest<HTMLElement>('[data-formula-path]');
+    const slotPath = slot?.dataset.formulaPath ?? focusedTokenPath();
     const activeSelection = selectedSlot();
-    const activePath = selection()?.kind === 'value' ? selection()?.path : undefined;
-    if (slot && slot.dataset.formulaPath !== activePath) {
-      setCanvasMessage('');
-      setCanvasError('Complete the formula before pasting into this part.');
+    if (slotPath !== undefined) {
+      const node = formulaNodeAtPath(draft().tree, slotPath);
+      if (!node) {
+        setCanvasMessage('');
+        setCanvasError('Complete the formula before pasting into this part.');
+        return;
+      }
+      const pasteSelection: ValueSlot = activeSelection?.expression === node
+        ? activeSelection
+        : { expression: node, accepts: () => true, finishPaste: () => setSelection(undefined) };
+      pasteValue(text, pasteSelection);
       return;
     }
-    pasteValue(text, slot ? activeSelection : undefined);
+    if (editorMode() === 'text') {
+      flushTextCommit();
+      updateTextMode(text);
+    } else pasteValue(text, undefined);
   }
 
   function canvasCopy(event: ClipboardEvent) {
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (editorMode() === 'text' && event.clipboardData) {
+      event.preventDefault();
+      event.clipboardData.setData('text/plain', textDraft());
+      return;
+    }
     const activeSelection = selectedSlot();
     const slot = target.closest<HTMLElement>('[data-formula-path]');
+    const slotPath = slot?.dataset.formulaPath ?? focusedTokenPath();
     const activePath = selection()?.kind === 'value' ? selection()?.path : undefined;
-    const expression = slot
-      ? (slot.dataset.formulaPath === activePath ? activeSelection?.expression : undefined)
+    const expression = slotPath !== undefined
+      ? (activeSelection && slotPath === activePath
+        ? activeSelection.expression
+        : formulaNodeAtPath(draft().tree, slotPath))
       : draft().tree;
     if (!expression || !event.clipboardData) return;
     event.preventDefault();
     event.clipboardData.setData('text/plain', formatFormula(expression, context()));
     setCanvasError('');
-    setCanvasMessage(slot ? 'Selected part copied.' : 'Formula copied.');
+    setCanvasMessage(slotPath !== undefined ? 'Selected part copied.' : 'Formula copied.');
   }
 
   const preview = createMemo(() => {
@@ -741,7 +1103,12 @@ export default function CalculatedColumnInspector(props: {
   });
 
   function apply() {
-    const active = draft();
+    const committed = flushTextCommit();
+    if (editorMode() === 'text' && textDiagnostics().length) {
+      setCanvasError('Fix the text formula before applying.');
+      return;
+    }
+    const active = committed ? committed.drafts[committed.mode]! : draft();
     const validated = prepareDraft(active);
     if (hasInvalidFields() || !validated.ok || !active.tree) {
       focusFirstInvalid();
@@ -761,29 +1128,154 @@ export default function CalculatedColumnInspector(props: {
     }
   }
 
+  function focusFormulaLine() {
+    const line = canvasElement?.querySelector<HTMLElement>('.formula-canvas-display[tabindex]:not([hidden])');
+    line?.focus();
+  }
+  const keyboardModifier = () => {
+    if (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)) return '⌘';
+    return 'Ctrl+';
+  };
+  const keyboardHint = () => {
+    const mod = keyboardModifier();
+    if (editorMode() === 'text' && textDiagnostics().length) {
+      return `Text formula has ${textDiagnostics().length} error${textDiagnostics().length === 1 ? '' : 's'} · fix it or switch to Structured · Cancel discards changes`;
+    }
+    if (editorMode() === 'text') {
+      return `Text mode · ${mod}E returns to Structured · ${mod}Z undo · type [ for columns and { for globals`;
+    }
+    const current = selection();
+    if (current?.kind === 'value') {
+      const node = formulaNodeAtPath(draft().tree, current.path);
+      if (node) {
+        const text = formatStructuredOperand(node, context());
+        const type = inferType(node, context());
+        return `Selected ${text}${type ? ` (${typeLabel(type)})` : ''} · [ columns · { globals · number replaces · operator wraps · Backspace removes · Esc closes`;
+      }
+    }
+    if (current?.kind === 'operation') {
+      return 'Operation selected · choose or type an operator · Backspace unwraps to a compatible operand · Esc closes';
+    }
+    if (current?.kind === 'cutoff') {
+      return `Cutoff ${current.index + 1} selected · choose Fixed or Global and edit its value · Esc closes`;
+    }
+    return `Arrows or Tab select a token · Enter edits · [ columns · { globals · operator wraps · ${mod}Z undo · ${mod}E Text`;
+  };
+  const windowKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.('.cm-editor')) return;
+    const insideCanvas = !!target?.closest?.('.formula-canvas');
+    const insideForm = !!target && !!form && form.contains(target);
+    const active = document.activeElement;
+    if (!insideCanvas && !insideForm && active !== document.body && active !== document.documentElement) return;
+    const key = event.key.toLowerCase();
+    if (key === 'e') { event.preventDefault(); toggleEditorMode(); return; }
+    if (!insideCanvas && target?.closest?.('input, textarea, select')) return;
+    if (key === 'z') { event.preventDefault(); if (event.shiftKey) redoDraft(); else undoDraft(); return; }
+    if (key === 'y') { event.preventDefault(); redoDraft(); }
+  };
+  window.addEventListener('keydown', windowKeyDown);
+  onCleanup(() => window.removeEventListener('keydown', windowKeyDown));
+  createEffect(() => ({
+    factory: textEditorComponent(),
+    text: textDraft(),
+    columns: context().visible,
+    variables: context().variables,
+    diagnostics: textDiagnostics(),
+  }), state => {
+    if (!state.factory || !textHost) return;
+    if (!textEditorHandle) {
+      textEditorHandle = state.factory({
+        host: textHost, text: state.text, columns: state.columns, variables: state.variables,
+        diagnostics: state.diagnostics, onChange: updateTextMode, onToggleMode: toggleEditorMode,
+        onUndo: undoDraft, onRedo: redoDraft,
+        tokenize: tokenizeFormula, findSuggestionContext, referenceText,
+      });
+    } else {
+      textEditorHandle.update({
+        text: state.text, columns: state.columns, variables: state.variables, diagnostics: state.diagnostics,
+      });
+    }
+  });
+  onCleanup(() => {
+    cancelTextCommit();
+    if (operatorBufferTimer) clearTimeout(operatorBufferTimer);
+    textEditorHandle?.destroy();
+  });
+
   return <form ref={form} class="group-inspector calculated-column-inspector" aria-label="Calculated column settings"
     onSubmit={event => { event.preventDefault(); apply(); }} onInput={() => setApplyError('')}
-    onKeyDown={event => { if (event.key === 'Escape') props.cancel(); }}>
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      if (clipboardMenuOpen()) {
+        event.preventDefault();
+        event.stopPropagation();
+        setClipboardMenuOpen(false);
+        return;
+      }
+      if (selection()) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearSelection();
+        return;
+      }
+      if (referenceCompletion()) {
+        event.preventDefault();
+        event.stopPropagation();
+        setReferenceCompletion(undefined);
+        return;
+      }
+      if (target.closest('.formula-canvas')) {
+        event.preventDefault();
+        event.stopPropagation();
+        focusFormulaLine();
+        return;
+      }
+      props.cancel();
+    }}>
     <h3 class="operator-label"><OperatorIcon operation="table.calculate-column" />Calculated column</h3>
     {props.inputPicker ?? <p class="muted">Input: {props.settings.inputLabel}</p>}
     <label>Column name <input ref={labelInput} autofocus value={label()} onInput={event => { setLabel(event.currentTarget.value); setApplyError(''); }} /></label>
-    <label>Mode <select aria-label="Mode" value={mode()} onChange={event => changeMode(event.currentTarget.value as Mode)}>
+    <label hidden={editorMode() === 'text'}>Mode <select aria-label="Mode" value={mode()} onChange={event => changeMode(event.currentTarget.value as Mode)}>
       <For each={modeOptions}>{item => <option value={item.value}>{item.label}</option>}</For>
     </select></label>
-    <section class="formula-canvas" aria-label="Formula canvas" tabindex={-1} onPaste={canvasPaste} onCopy={canvasCopy}>
+    <section ref={element => { canvasElement = element; }} class="formula-canvas" aria-label="Formula canvas"
+      tabindex={-1} onPaste={canvasPaste} onCopy={canvasCopy} onKeyDown={canvasKeyDown}>
       <div class="formula-canvas-top">
         <div class="formula-overflow">
           <button type="button" class="formula-overflow-button" aria-label="Formula actions"
             aria-haspopup="true" aria-expanded={clipboardMenuOpen() ? 'true' : 'false'}
             onClick={() => setClipboardMenuOpen(open => !open)}>⋯</button>
           <Show when={clipboardMenuOpen()}>
-            <div class="formula-overflow-menu" role="group" aria-label="Formula clipboard">
-              <button type="button" disabled={!draft().tree} onClick={() => void copyText(draft().tree, 'Formula')}>Copy formula</button>
-              <button type="button" disabled={!selectedExpression()} onClick={() => void copyText(selectedExpression(), 'Selected part')}>Copy selected part</button>
-              <button type="button" onClick={() => void pasteFromClipboard(false)}>Paste formula</button>
-              <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
+            <div class="formula-overflow-menu" role="group" aria-label="Formula actions menu">
+              <div role="group" aria-label="Formula clipboard">
+                <button type="button" disabled={editorMode() === 'structured' && !draft().tree}
+                  onClick={() => {
+                    const tree = draft().tree;
+                    void copyText(editorMode() === 'text' ? textDraft() : tree && formatFormula(tree, context()), 'Formula');
+                  }}>Copy formula</button>
+                <button type="button" disabled={!selectedExpression()} onClick={() => {
+                  const part = selectedExpression();
+                  if (part) void copyText(formatFormula(part, context()), 'Selected part');
+                }}>Copy selected part</button>
+                <button type="button" onClick={() => void pasteFromClipboard(false)}>Paste formula</button>
+                <button type="button" disabled={!selectedExpression()} onClick={() => void pasteFromClipboard(true)}>Paste into selected part</button>
+              </div>
+              <div class="formula-overflow-history" role="group" aria-label="Formula history">
+                <button type="button" disabled={!undoStack().length} onClick={undoDraft}>Undo</button>
+                <button type="button" disabled={!redoStack().length} onClick={redoDraft}>Redo</button>
+              </div>
             </div>
           </Show>
+        </div>
+        <div class="formula-editor-mode" role="group" aria-label="Formula editor">
+          <button type="button" aria-pressed={editorMode() === 'structured' ? 'true' : 'false'}
+            onClick={() => { setClipboardMenuOpen(false); requestEditorMode('structured'); }}>Structured</button>
+          <button type="button" aria-pressed={editorMode() === 'text' ? 'true' : 'false'}
+            onClick={() => { setClipboardMenuOpen(false); requestEditorMode('text'); }}>Text</button>
         </div>
         <div class="formula-preview-row-bar">
           <Show when={props.settings.input.rows.length} fallback={<p class="muted" role="status">No rows in the input.</p>}>
@@ -800,14 +1292,23 @@ export default function CalculatedColumnInspector(props: {
           </Show>
         </div>
       </div>
-      <Show when={!draft().tree}>
-        <div class="formula-canvas-display">
+      <Show when={textLoadError()}>
+        <p role="alert" class="formula-canvas-error" aria-label="Text editor error">{textLoadError()}</p>
+      </Show>
+      <Show when={textLoadState() === 'loading'}>
+        <p role="status" class="formula-canvas-message">Loading text editor…</p>
+      </Show>
+      <Show when={canvasMessage()}><p role="status" class="formula-canvas-message">{canvasMessage()}</p></Show>
+      <Show when={canvasError()}><p role="alert" class="formula-canvas-error">{canvasError()}</p></Show>
+      <p class="formula-keyboard-hint" role="status" aria-live="polite">{keyboardHint()}</p>
+      <Show when={editorMode() === 'structured' && !draft().tree}>
+        <div class="formula-canvas-display" tabindex="0">
           <code class="formula-display" aria-label="Compact formula">{draft().text}</code>
           <span class="formula-value-tag formula-value-awaiting" data-formula-value="awaiting">Awaiting input</span>
         </div>
       </Show>
-      <Show when={draft().tree && isCompositeFormula(draft().tree!)}>
-        <div class="formula-canvas-display">
+      <Show when={editorMode() === 'structured' && draft().tree && isCompositeFormula(draft().tree!)}>
+        <div class="formula-canvas-display" tabindex="0">
           <FormulaTokens text={formatStructuredFormula(draft().tree!, context())} label="Compact formula" />
           {renderTag(draft().tree!, {
             label: 'Formula', composite: true, get expanded() { return rootExpanded(); }, toggle: toggleRoot,
@@ -815,9 +1316,12 @@ export default function CalculatedColumnInspector(props: {
         </div>
       </Show>
       <Show when={rootLeaf() && (drafts().expression?.guideKey ?? initialGuideKey)} keyed>{_key =>
-        <div class="formula-canvas-display formula-canvas-leaf" hidden={mode() !== 'expression' || !draft().tree}>
+        <div class="formula-canvas-display formula-canvas-leaf" tabindex="0" hidden={editorMode() !== 'structured' || mode() !== 'expression' || !draft().tree}>
           <FormulaRow node={rootLeaf()!} path="" depth={0} roleLabel="Formula" expectation="any"
-            context={context} selection={selection} selectPart={selectPart} clearSelection={clearSelection}
+            compactLabel={mode() === 'expression'}
+            context={context}
+            referenceCompletion={referenceCompletion} setReferenceCompletion={setReferenceCompletion}
+            selection={selection} selectPart={selectPart} clearSelection={clearSelection}
             reportInvalid={reportInvalidIn('expression')} renderTag={renderTag}
             expandedPaths={() => noExpandedPaths} togglePath={togglePath}
             onChange={next => {
@@ -829,18 +1333,11 @@ export default function CalculatedColumnInspector(props: {
             }} />
         </div>
       }</Show>
-      <Show when={canvasMessage()}><p role="status" class="formula-canvas-message">{canvasMessage()}</p></Show>
-      <Show when={canvasError()}><p role="alert" class="formula-canvas-error">{canvasError()}</p></Show>
-      <label class="formula-text-label">Formula
-        <FormulaTextField label="Formula" text={draft().text} columns={context().columns} variables={context().variables}
-          filterColumn={column => context().visible.includes(column)} invalid={!!firstDiagnostic()?.span}
-          rows={3} fieldRef={element => { formulaArea = element; }}
-          onInput={text => { setCanvasMessage(''); setCanvasError(''); updateText(text); }} />
-      </label>
-      <Show when={errorText()}>
-        <p role="alert" aria-label="Calculation error">{errorText()}</p>
-      </Show>
-      <div class="formula-guides" hidden={!rootExpanded() || !draft().tree || !isCompositeFormula(draft().tree!)}>
+      <div class="formula-structured" hidden={editorMode() !== 'structured'}>
+        <Show when={errorText()}>
+          <p role="alert" aria-label="Calculation error">{errorText()}</p>
+        </Show>
+        <div class="formula-guides" hidden={!rootExpanded() || !draft().tree || !isCompositeFormula(draft().tree!)}>
           <For each={modeOptions}>{option => {
             const initialKey = {};
             const authored = createMemo(() => drafts()[option.value]);
@@ -852,14 +1349,29 @@ export default function CalculatedColumnInspector(props: {
             return <Show when={authored() && (authored()?.guideKey ?? initialKey)} keyed>{_key =>
               <div role="group" aria-label="Formula guide" hidden={mode() !== option.value}>
                 <Show when={guideTree()} fallback={<p class="muted">Complete the formula text to edit it with the guide.</p>}>{tree =>
-                  <FormulaChildren node={tree()} path="" depth={0} context={context} selection={selection}
-                    selectPart={selectPart} clearSelection={clearSelection}
+                  <FormulaChildren node={tree()} path="" depth={0} expectation="any"
+                    context={context} selection={selection} selectPart={selectPart} clearSelection={clearSelection}
+                    referenceCompletion={referenceCompletion} setReferenceCompletion={setReferenceCompletion}
                     onChange={applyGuidedTree} reportInvalid={reportInvalid}
                     renderTag={renderTag} expandedPaths={() => expandedPaths(option.value)} togglePath={togglePath} />
                 }</Show>
               </div>
             }</Show>;
           }}</For>
+        </div>
+      </div>
+      <div class="formula-text-mode" hidden={editorMode() !== 'text'}>
+        <Show when={editorMode() === 'text' && draft().tree}>{tree =>
+          <div class="formula-canvas-display">
+            {renderTag(tree(), { label: 'Formula', composite: false, expanded: false, toggle: () => {} })}
+          </div>
+        }</Show>
+        <div ref={element => { textHost = element; }} class="formula-codemirror" />
+        <Show when={textDiagnostics().length}>
+          <ul class="formula-diagnostics" role="alert" aria-label="Formula diagnostics">
+            <For each={textDiagnostics()}>{diagnostic => <li>{formatDiagnostic(diagnostic)}</li>}</For>
+          </ul>
+        </Show>
       </div>
     </section>
     <section class="formula-preview" aria-label="Calculation preview">
@@ -893,17 +1405,20 @@ interface TreeProps {
   readonly context: ContextGetter;
   readonly selection: () => CanvasSelection | undefined;
   readonly selectPart: SelectPart;
-  readonly clearSelection: (discard?: boolean) => void;
+  readonly clearSelection: (discard?: boolean) => boolean;
   readonly reportInvalid: ReportInvalid;
   readonly renderTag: RenderTag;
   readonly expandedPaths: () => ReadonlySet<string>;
   readonly togglePath: (path: string, close?: boolean) => void;
+  readonly referenceCompletion: () => ReferenceCompletionState | undefined;
+  readonly setReferenceCompletion: (next: ReferenceCompletionState | undefined) => void;
 }
 
 interface FormulaChildrenProps extends TreeProps {
   readonly node: FormulaExpression;
   readonly path: string;
   readonly depth: number;
+  readonly expectation: Expectation;
   readonly onChange: (next: FormulaExpression) => void;
 }
 
@@ -919,19 +1434,19 @@ function FormulaChildren(props: FormulaChildrenProps) {
       <div class="formula-conditional" role="group" aria-label="If else guide">
         <FormulaRow node={conditional().condition} path={childPath(props.path, 'condition')} depth={props.depth}
           roleLabel="Condition" visibleLabel="Condition" expectation="boolean"
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={condition => props.onChange({ ...conditional(), condition })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
         <FormulaRow node={conditional().then} path={childPath(props.path, 'then')} depth={props.depth}
           roleLabel="Then" visibleLabel="Then" expectation={childExpectation(conditional(), 'then', props.context())}
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={thenExpr => props.onChange({ ...conditional(), then: thenExpr })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
         <FormulaRow node={conditional().else} path={childPath(props.path, 'else')} depth={props.depth}
           roleLabel="Else" visibleLabel="Else" expectation={childExpectation(conditional(), 'else', props.context())}
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
           onChange={elseExpr => props.onChange({ ...conditional(), else: elseExpr })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
@@ -940,20 +1455,22 @@ function FormulaChildren(props: FormulaChildrenProps) {
     <Show when={range()}>{range =>
       <RangeChildren range={range()} path={props.path} depth={props.depth} context={props.context}
         selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+        referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion}
         onChange={props.onChange} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
         expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
     }</Show>
     <Show when={unary()}>{unary =>
       <div class="formula-operation" role="group" aria-label="Expression controls">
         <OperatorRow node={unary()} path={childPath(props.path, 'operator')}
-          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          expectation={props.expectation} context={props.context} selection={props.selection} selectPart={props.selectPart}
           clearSelection={props.clearSelection} onChange={props.onChange} />
         <FormulaRow node={unary().operand} path={childPath(props.path, 'operand')} depth={props.depth}
           roleLabel="Operand"
           expectation={unary().operation === 'not' ? 'boolean'
             : unary().operation === 'square' || unary().operation === 'sqrt' ? { type: 'ratio' }
               : inferType(unary(), props.context()) ?? 'numeric'}
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onRemove={() => props.onChange(unary().operand)}
           onChange={operand => props.onChange({ ...unary(), operand })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
@@ -963,16 +1480,18 @@ function FormulaChildren(props: FormulaChildrenProps) {
       <div class="formula-operation" role="group" aria-label="Expression controls">
         <FormulaRow node={binary().left} path={childPath(props.path, 'left')} depth={props.depth}
           roleLabel="Left operand" expectation={childExpectation(binary(), 'left', props.context())}
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onRemove={() => props.onChange(binary().right)}
           onChange={left => props.onChange({ ...binary(), left })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
         <OperatorRow node={binary()} path={childPath(props.path, 'operator')}
-          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          expectation={props.expectation} context={props.context} selection={props.selection} selectPart={props.selectPart}
           clearSelection={props.clearSelection} onChange={props.onChange} />
         <FormulaRow node={binary().right} path={childPath(props.path, 'right')} depth={props.depth}
           roleLabel="Right operand" expectation={childExpectation(binary(), 'right', props.context())}
-          context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+          onRemove={() => props.onChange(binary().left)}
           onChange={right => props.onChange({ ...binary(), right })}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
@@ -988,7 +1507,9 @@ interface FormulaRowProps extends TreeProps {
   readonly roleLabel: string;
   readonly visibleLabel?: string;
   readonly expectation: Expectation;
+  readonly compactLabel?: boolean;
   readonly onChange: (next: FormulaExpression) => void;
+  readonly onRemove?: () => void;
 }
 
 function FormulaRow(props: FormulaRowProps) {
@@ -1020,7 +1541,18 @@ function FormulaRow(props: FormulaRowProps) {
       if (event.key === 'Escape' && selected()) {
         event.preventDefault();
         event.stopPropagation();
-        props.clearSelection();
+        if (!props.clearSelection()) return;
+        queueMicrotask(() => rowElement?.closest('.formula-canvas')?.querySelector<HTMLElement>('.formula-canvas-display')?.focus());
+        return;
+      }
+      if (selected() && (event.key === 'Backspace' || event.key === 'Delete') && props.onRemove
+        && (event.target as HTMLElement).closest('.formula-token-button')?.closest('.formula-row') === event.currentTarget) {
+        event.preventDefault();
+        event.stopPropagation();
+        const invalid = rowElement?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        if (invalid) { invalid.focus(); return; }
+        props.clearSelection(true);
+        props.onRemove();
       }
     }}>
     <div class="formula-row-line" onClick={event => {
@@ -1031,8 +1563,9 @@ function FormulaRow(props: FormulaRowProps) {
       <button type="button" class="formula-token-button"
         aria-label={`${rowText()} · ${props.roleLabel}`}
         aria-pressed={selected() ? 'true' : undefined}
+        onFocus={() => { if (!selected()) select(); }}
         onClick={event => { event.stopPropagation(); select(); }}>
-        <FormulaTokens text={rowText()} label={props.path === '' ? 'Compact formula' : undefined} />
+        <FormulaTokens text={rowText()} label={(props.compactLabel ?? (props.path === '')) ? 'Compact formula' : undefined} />
       </button>
       {props.renderTag(node(), {
         label: props.roleLabel,
@@ -1048,14 +1581,16 @@ function FormulaRow(props: FormulaRowProps) {
         clearSelection={props.clearSelection} diagnostics={slotDiagnostics} setDiagnostics={setSlotDiagnostics} />
     </Show>
     <Show when={!composite()}>
-      <LeafEditor node={node()} roleLabel={props.roleLabel} expectation={props.expectation}
+      <LeafEditor node={node()} path={props.path} roleLabel={props.roleLabel} expectation={props.expectation}
         selected={selected()} context={props.context}
+        referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion}
         onChange={props.onChange} reportInvalid={props.reportInvalid} />
     </Show>
     <Show when={composite() && expanded()}>
       <div class={props.depth >= 4 ? 'formula-children formula-children-deep' : 'formula-children'}>
         <FormulaChildren node={node()} path={props.path} depth={props.depth + 1}
-          context={props.context} selection={props.selection} selectPart={props.selectPart}
+          expectation={props.expectation}
+          context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart}
           clearSelection={props.clearSelection} onChange={props.onChange}
           reportInvalid={props.reportInvalid} renderTag={props.renderTag}
           expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
@@ -1067,10 +1602,11 @@ function FormulaRow(props: FormulaRowProps) {
 function OperatorRow(props: {
   readonly node: FormulaUnary | FormulaBinary;
   readonly path: string;
+  readonly expectation: Expectation;
   readonly context: ContextGetter;
   readonly selection: () => CanvasSelection | undefined;
   readonly selectPart: SelectPart;
-  readonly clearSelection: (discard?: boolean) => void;
+  readonly clearSelection: (discard?: boolean) => boolean;
   readonly onChange: (next: FormulaExpression) => void;
 }) {
   const selected = () => {
@@ -1098,17 +1634,40 @@ function OperatorRow(props: {
       right: defaultRightForBinary(operation, current.operand, props.context()),
     });
   }
+  function unwrapOperation() {
+    const next = unwrapWithOperation(props.node, props.expectation, props.context());
+    if (next) props.onChange(next);
+  }
   return <div class="formula-row formula-operator-row" role="group" aria-label="Operator slot"
+    data-formula-path={props.path}
     onKeyDown={event => {
       if (event.key === 'Escape' && selected()) {
         event.preventDefault();
         event.stopPropagation();
-        props.clearSelection();
+        const row = event.currentTarget;
+        if (!props.clearSelection()) return;
+        queueMicrotask(() => row.closest('.formula-canvas')?.querySelector<HTMLElement>('.formula-canvas-display')?.focus());
+        return;
+      }
+      const token = (event.target as HTMLElement).closest('.formula-operator-button');
+      if (!token || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      const operation = operatorSymbols[event.key];
+      if (operation && selected()) {
+        event.preventDefault();
+        changeOperation(operation);
+        return;
+      }
+      if (selected() && (event.key === 'Backspace' || event.key === 'Delete')) {
+        event.preventDefault();
+        event.stopPropagation();
+        props.clearSelection(true);
+        unwrapOperation();
       }
     }}>
     <div class="formula-row-line">
       <button type="button" class="formula-token-button formula-operator-button"
         aria-label={`${operator()} · Operation`} aria-pressed={selected() ? 'true' : undefined}
+        onFocus={() => { if (!selected()) props.selectPart({ kind: 'operation', path: props.path }); }}
         onClick={() => props.selectPart({ kind: 'operation', path: props.path })}>
         <code class="formula-token-operation">{operator()}</code>
       </button>
@@ -1129,12 +1688,15 @@ function OperatorRow(props: {
 
 function LeafEditor(props: {
   readonly node: FormulaExpression;
+  readonly path: string;
   readonly roleLabel: string;
   readonly expectation: Expectation;
   readonly selected: boolean;
   readonly context: ContextGetter;
   readonly onChange: (next: FormulaExpression) => void;
   readonly reportInvalid: ReportInvalid;
+  readonly referenceCompletion: () => ReferenceCompletionState | undefined;
+  readonly setReferenceCompletion: (next: ReferenceCompletionState | undefined) => void;
 }) {
   const [invalidValue, setInvalidValue] = createSignal(false);
   const [invalidCurrency, setInvalidCurrency] = createSignal(false);
@@ -1163,6 +1725,51 @@ function LeafEditor(props: {
   const replacementTypes = () => fixedTypes
     .map(item => ({ label: item.label, type: selectedFixedType(item.type) }))
     .filter(item => matchesExpectation(item.type, props.expectation));
+  const completion = () => {
+    const current = props.referenceCompletion();
+    return current?.path === props.path ? current : undefined;
+  };
+  const completionOptions = createMemo(() => {
+    const current = completion();
+    if (!current) return [];
+    const query = current.query.toLowerCase();
+    if (current.opening === '[') {
+      return compatibleColumns()
+        .filter(column => column.label.toLowerCase().includes(query))
+        .slice(0, 12)
+        .map(column => ({
+          id: String(column.id), label: column.label,
+          detail: `${column.type === 'money' ? `money (${column.currency})` : column.type} · ${column.id}`,
+        }));
+    }
+    return compatibleGlobals()
+      .filter(variable => variable.name.toLowerCase().includes(query))
+      .slice(0, 12)
+      .map(variable => ({
+        id: String(variable.id), label: variable.name, detail: `${variable.type} · ${variable.id}`,
+      }));
+  });
+  const activeCompletionIndex = () =>
+    Math.min(completion()?.active ?? 0, Math.max(0, completionOptions().length - 1));
+  let completionInput: HTMLInputElement | undefined;
+  createEffect(() => completion()?.opening, opening => {
+    if (opening) queueMicrotask(() => completionInput?.focus());
+  });
+  function closeCompletion() {
+    const row = completionInput?.closest('.formula-row');
+    props.setReferenceCompletion(undefined);
+    queueMicrotask(() => row?.querySelector<HTMLButtonElement>('.formula-token-button')?.focus());
+  }
+  function chooseCompletion(index: number) {
+    const current = completion();
+    const option = completionOptions()[index];
+    if (!current || !option) return;
+    const row = completionInput?.closest('.formula-row');
+    if (current.opening === '[') props.onChange({ kind: 'column', column: option.id as ColumnId });
+    else props.onChange({ kind: 'global', variable: option.id as ProjectVariable['id'] });
+    props.setReferenceCompletion(undefined);
+    queueMicrotask(() => row?.querySelector<HTMLButtonElement>('.formula-token-button')?.focus());
+  }
 
   function wrapOperation(value: string) {
     if (Object.hasOwn(formulaOperations.unary, value)) {
@@ -1302,6 +1909,47 @@ function LeafEditor(props: {
           </optgroup>
         </select>
       </label>
+      <Show when={completion()}>{current =>
+        <div class="formula-token-completion">
+          <span class="formula-completion-prefix" aria-hidden="true">{current().opening}</span>
+          <input ref={completionInput} type="text" autocomplete="off"
+            aria-label={current().opening === '[' ? 'Filter columns' : 'Filter globals'}
+            value={current().query}
+            onInput={event => props.setReferenceCompletion({
+              ...current(), query: event.currentTarget.value, active: 0,
+            })}
+            onKeyDown={event => {
+              const options = completionOptions();
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                if (!options.length) return;
+                const active = Math.min(current().active, options.length - 1);
+                const next = (active + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+                props.setReferenceCompletion({ ...current(), active: next });
+              } else if (event.key === 'Enter') {
+                event.preventDefault();
+                if (options.length) chooseCompletion(Math.min(current().active, options.length - 1));
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeCompletion();
+              }
+            }} />
+          <div class="formula-suggestions" role="listbox"
+            aria-label={current().opening === '[' ? 'Column suggestions' : 'Global suggestions'}>
+            <For each={completionOptions()}>{(item, index) =>
+              <div role="option" aria-selected={index() === activeCompletionIndex() ? 'true' : 'false'}
+                class={index() === activeCompletionIndex() ? 'formula-suggestion active' : 'formula-suggestion'}
+                onMouseDown={event => { event.preventDefault(); chooseCompletion(index()); }}>
+                <strong>{item.label}</strong><span>{item.detail}</span>
+              </div>
+            }</For>
+            <Show when={!completionOptions().length}>
+              <p class="muted">No compatible {current().opening === '[' ? 'columns' : 'globals'}.</p>
+            </Show>
+          </div>
+        </div>
+      }</Show>
     </div>
   </Show>;
 }
@@ -1315,7 +1963,7 @@ function CompositeEditor(props: {
   readonly context: ContextGetter;
   readonly onChange: (next: FormulaExpression) => void;
   readonly reportInvalid: ReportInvalid;
-  readonly clearSelection: (discard?: boolean) => void;
+  readonly clearSelection: (discard?: boolean) => boolean;
   readonly diagnostics: () => readonly FormulaDiagnostic[];
   readonly setDiagnostics: (diagnostics: readonly FormulaDiagnostic[]) => void;
 }) {
@@ -1521,7 +2169,7 @@ function RangeChildren(props: TreeProps & {
   return <div class="formula-range" role="group" aria-label="Range switch expression">
     <FormulaRow node={range().selector} path={childPath(props.path, 'selector')} depth={props.depth}
       roleLabel="Compare" visibleLabel="Compare" expectation="numeric"
-      context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
       onChange={changeSelector} reportInvalid={props.reportInvalid} renderTag={props.renderTag}
       expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
     <div class="range-rows">
@@ -1544,7 +2192,10 @@ function RangeChildren(props: TreeProps & {
               if (event.key === 'Escape' && cutoffSelected()) {
                 event.preventDefault();
                 event.stopPropagation();
+                const row = event.currentTarget;
                 props.clearSelection();
+                queueMicrotask(() =>
+                  row.closest('.formula-canvas')?.querySelector<HTMLElement>('.formula-canvas-display')?.focus());
               }
             }}>
             <div class="formula-row-line" onClick={() => props.selectPart({ kind: 'cutoff', path: props.path, index: index() })}>
@@ -1552,6 +2203,9 @@ function RangeChildren(props: TreeProps & {
               <button type="button" class="formula-token-button"
                 aria-label={`${cutoffText()} · Cutoff ${number()}`}
                 aria-pressed={cutoffSelected() ? 'true' : undefined}
+                onFocus={() => {
+                  if (!cutoffSelected()) props.selectPart({ kind: 'cutoff', path: props.path, index: index() });
+                }}
                 onClick={event => { event.stopPropagation(); props.selectPart({ kind: 'cutoff', path: props.path, index: index() }); }}>
                 <FormulaTokens text={cutoffText()} />
               </button>
@@ -1599,7 +2253,7 @@ function RangeChildren(props: TreeProps & {
           <FormulaRow node={branch().result} path={childPath(props.path, `branches/${index()}/result`)} depth={props.depth}
             roleLabel={`Return ${number()}`} visibleLabel={`Return ${number()}`}
             expectation={childExpectation(range(), 'return', context())}
-            context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+            context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
             onChange={result => updateBranch(index(), { result })}
             reportInvalid={props.reportInvalid} renderTag={props.renderTag}
             expandedPaths={props.expandedPaths} togglePath={props.togglePath} />
@@ -1611,7 +2265,7 @@ function RangeChildren(props: TreeProps & {
     <Show when={otherwiseInterval()}>{intervalText => <p class="range-interval">Otherwise {intervalText()}</p>}</Show>
     <FormulaRow node={range().otherwise} path={childPath(props.path, 'otherwise')} depth={props.depth}
       roleLabel="Otherwise" visibleLabel="Otherwise" expectation={childExpectation(range(), 'otherwise', context())}
-      context={props.context} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
+      context={props.context} referenceCompletion={props.referenceCompletion} setReferenceCompletion={props.setReferenceCompletion} selection={props.selection} selectPart={props.selectPart} clearSelection={props.clearSelection}
       onChange={otherwise => props.onChange({ ...range(), otherwise })}
       reportInvalid={props.reportInvalid} renderTag={props.renderTag}
       expandedPaths={props.expandedPaths} togglePath={props.togglePath} />

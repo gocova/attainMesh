@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
+import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const form = (page: Page) => page.getByRole('form', { name: 'Calculated column settings' });
 const guide = (page: Page) => form(page).getByRole('group', { name: 'Formula guide', exact: true });
 const canvas = (page: Page) => page.getByRole('region', { name: 'Formula canvas' });
 const compact = (page: Page) => canvas(page).getByLabel('Compact formula');
-const formulaText = (page: Page) => form(page).getByRole('textbox', { name: 'Formula', exact: true });
 const rowPicker = (page: Page) => form(page).getByLabel('Preview row', { exact: true });
 const visibleEditors = (page: Page) => canvas(page).locator('.formula-inline-editor:not([hidden])');
 const rootTag = (page: Page) => canvas(page).locator('.formula-canvas-display .formula-value-tag');
@@ -62,7 +62,7 @@ test('renders a nested formula as compact token rows with explicit grouping and 
   test.setTimeout(120000);
   await importTable(page);
   await openCalculated(page, 'Margin');
-  await formulaText(page).fill('([Revenue] + [Cost]) / [Units]');
+  await setStructuredFormula(page, '([Revenue] + [Cost]) / [Units]');
 
   await expect(compact(page)).toHaveText('([Revenue] + [Cost]) / [Units]');
   await expect(rootTag(page)).toHaveText('30');
@@ -113,7 +113,7 @@ test('renders a nested formula as compact token rows with explicit grouping and 
 
   // Explicit grouping remains visible even when precedence would allow omitting parentheses.
   await rowPicker(page).selectOption({ label: 'Row 1' });
-  await formulaText(page).fill('[Revenue] + ([Cost] * 2)');
+  await setStructuredFormula(page, '[Revenue] + ([Cost] * 2)');
   await expect(compact(page)).toHaveText('[Revenue] + ([Cost] * 2)');
   await expect(rootTag(page)).toHaveText('140');
   await expect(guide(page).getByRole('button', { name: '([Cost] * 2) · Right operand', exact: true })).toBeVisible();
@@ -130,7 +130,7 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   test.setTimeout(120000);
   await importTable(page);
   await openCalculated(page, 'Editable');
-  await formulaText(page).fill('([Revenue] + [Cost]) / 4');
+  await setStructuredFormula(page, '([Revenue] + [Cost]) / 4');
   await expect(visibleEditors(page)).toHaveCount(0);
 
   const leftComposite = rowByLabel(page, 'Left operand');
@@ -142,14 +142,13 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   const columnPicker = form(page).getByLabel('Left operand column', { exact: true });
   await expect(columnPicker.locator('option:checked')).toHaveText('Revenue');
   await columnPicker.selectOption({ label: 'Fee' });
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) / 4');
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 4');
   await expect(lineTag(page, '([Fee] + [Cost])', 'Left operand')).toHaveText('30');
   await form(page).getByLabel('Replace Left operand', { exact: true }).selectOption({ label: 'Money' });
   await form(page).getByLabel('Left operand value', { exact: true }).fill('10');
-  await expect(formulaText(page)).toHaveValue('(MONEY(10, "USD") + [Cost]) / 4');
+  await expect(compact(page)).toHaveText('(MONEY(10, "USD") + [Cost]) / 4');
   await form(page).getByLabel('Replace Left operand', { exact: true }).selectOption({ label: 'Fee' });
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) / 4');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 4');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['7.5', '17.5', 'null']);
 
   // Select and change a literal; unrelated composite stays intact.
@@ -158,7 +157,7 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   const literalInput = form(page).getByLabel('Right operand value', { exact: true });
   await expect(literalInput).toBeVisible();
   await literalInput.fill('5');
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) / 5');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 5');
   await expect(rootTag(page)).toHaveText('6');
   await expect(form(page).getByRole('region', { name: 'Calculation preview' }).getByRole('listitem')).toHaveText(['6', '14', 'null']);
 
@@ -170,7 +169,7 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   await literalInput.fill('5');
   await expect(literalInput).not.toHaveAttribute('aria-invalid', 'true');
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) / 5');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) / 5');
 
   // Select the operator; still exactly one editing placeholder.
   await guide(page).getByRole('button', { name: '/ · Operation', exact: true }).click();
@@ -178,7 +177,7 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   const operation = form(page).getByLabel('Operation', { exact: true });
   await expect(operation).toBeVisible();
   await operation.selectOption('multiply');
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) * 5');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) * 5');
   await expect(rootTag(page)).toHaveText('150');
   await expect(guide(page).getByRole('button', { name: '* · Operation', exact: true })).toBeVisible();
   await expect(leftComposite.getByRole('button', { name: '([Fee] + [Cost]) · Left operand', exact: true })).toBeVisible();
@@ -186,13 +185,13 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   // Wrap a leaf from its focused editor, then edit a composite part as text.
   await tokenButton(page, '5', 'Right operand').click();
   await form(page).getByLabel('Wrap Right operand in operation', { exact: true }).selectOption('add');
-  await expect(formulaText(page)).toHaveValue('([Fee] + [Cost]) * (5 + 0)');
+  await expect(compact(page)).toHaveText('([Fee] + [Cost]) * (5 + 0)');
   await expect(visibleEditors(page)).toHaveCount(1);
   await leftComposite.getByRole('button', { name: '([Fee] + [Cost]) · Left operand', exact: true }).click();
   const partEditor = form(page).getByRole('textbox', { name: 'Left operand expression', exact: true });
   await expect(partEditor).toBeVisible();
   await partEditor.fill('[Revenue] + [Cost]');
-  await expect(formulaText(page)).toHaveValue('([Revenue] + [Cost]) * (5 + 0)');
+  await expect(compact(page)).toHaveText('([Revenue] + [Cost]) * (5 + 0)');
   await expect(visibleEditors(page)).toHaveCount(1);
 });
 
@@ -201,7 +200,7 @@ test('keeps Condition, Then, Else and range branches with cutoffs, returns and O
   await importTable(page);
   await addVariable(page, 'limit', 'percentage', '0.8');
   await openCalculated(page, 'Branch');
-  await formulaText(page).fill('[Flag] ? [Revenue] : [Cost] * 2');
+  await setStructuredFormula(page, '[Flag] ? [Revenue] : [Cost] * 2');
 
   await expect(compact(page)).toHaveText('[Flag] ? [Revenue] : ([Cost] * 2)');
   await expect(guide(page).getByText('Condition', { exact: true })).toBeVisible();
@@ -221,7 +220,7 @@ test('keeps Condition, Then, Else and range branches with cutoffs, returns and O
 
   // Range switch keeps meaningful labels, resolved intervals, cutoffs and Otherwise.
   await rowPicker(page).selectOption({ label: 'Row 1' });
-  await formulaText(page).fill('RANGE([Score], 0.2, 1, {limit}, 2, 3)');
+  await setStructuredFormula(page, 'RANGE([Score], 0.2, 1, {limit}, 2, 3)');
   await expect(rootTag(page)).toHaveText('1');
   await expect(guide(page).getByText('Compare', { exact: true })).toBeVisible();
   await expect(guide(page).getByText('Cutoff 1', { exact: true })).toBeVisible();
@@ -248,12 +247,12 @@ test('keeps Condition, Then, Else and range branches with cutoffs, returns and O
   await expect(visibleEditors(page)).toHaveCount(1);
   await form(page).getByLabel('Cutoff 2 source', { exact: true }).selectOption('fixed');
   await form(page).getByLabel('Cutoff 2 value', { exact: true }).fill('0.6');
-  await expect(formulaText(page)).toHaveValue('RANGE([Score], 0.2, 1, 0.6, 2, 3)');
+  await expect(compact(page)).toHaveText('RANGE([Score], 0.2, 1, 0.6, 2, 3)');
   await expect(guide(page).getByText('> 0.2 and ≤ 0.6', { exact: true })).toBeVisible();
   await expect(guide(page).getByText('Otherwise > 0.6', { exact: true })).toBeVisible();
   await form(page).getByRole('button', { name: 'Remove cutoff 2', exact: true }).click();
   await expect(visibleEditors(page)).toHaveCount(0);
-  await expect(formulaText(page)).toHaveValue('RANGE([Score], 0.2, 1, 3)');
+  await expect(compact(page)).toHaveText('RANGE([Score], 0.2, 1, 3)');
 });
 
 test('keeps clipboard actions in an overflow menu and preserves Cancel and final Apply', async ({ page, context }) => {
@@ -261,7 +260,7 @@ test('keeps clipboard actions in an overflow menu and preserves Cancel and final
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await importTable(page);
   await openCalculated(page, 'Saved');
-  await formulaText(page).fill('[Revenue] * 2');
+  await setStructuredFormula(page, '[Revenue] * 2');
 
   await expect(canvas(page).getByRole('button', { name: 'Copy formula', exact: true })).toHaveCount(0);
   await canvas(page).getByRole('button', { name: 'Formula actions', exact: true }).click();
@@ -276,13 +275,12 @@ test('keeps clipboard actions in an overflow menu and preserves Cancel and final
 
   await page.evaluate(() => navigator.clipboard.writeText('[Revenue] * 5'));
   await canvas(page).getByRole('button', { name: 'Paste formula', exact: true }).click();
-  await expect(formulaText(page)).toHaveValue('[Revenue] * 5');
   await expect(compact(page)).toHaveText('[Revenue] * 5');
 
   await tokenButton(page, '5', 'Right operand').click();
   await page.evaluate(() => navigator.clipboard.writeText('2'));
   await canvas(page).getByRole('button', { name: 'Paste into selected part', exact: true }).click();
-  await expect(formulaText(page)).toHaveValue('[Revenue] * 2');
+  await expect(compact(page)).toHaveText('[Revenue] * 2');
 
   await form(page).getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(cell(grid(page), 7, 0)).toHaveText('200');
@@ -291,24 +289,24 @@ test('keeps clipboard actions in an overflow menu and preserves Cancel and final
 
   await grid(page).getByRole('button', { name: 'Actions Saved' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
-  await formulaText(page).fill('[Revenue] * 99');
+  await setStructuredFormula(page, '[Revenue] * 99');
   await form(page).getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(cell(grid(page), 7, 0)).toHaveText('200');
 
   await grid(page).getByRole('button', { name: 'Actions Saved' }).click();
   await page.getByRole('button', { name: 'Edit calculation', exact: true }).click();
-  await expect(formulaText(page)).toHaveValue('[Revenue] * 2');
+  await expect(compact(page)).toHaveText('[Revenue] * 2');
 });
 
 
 test('edits a standalone token and replaces its source without retyping the formula', async ({ page }) => {
   await importTable(page);
   await openCalculated(page, 'Standalone');
-  await formulaText(page).fill('[Units]');
+  await setStructuredFormula(page, '[Units]');
   await tokenButton(page, '[Units]', 'Formula').click();
   await expect(visibleEditors(page)).toHaveCount(1);
   await form(page).getByLabel('Replace Formula', { exact: true }).selectOption({ label: 'Ratio' });
-  await expect(formulaText(page)).toHaveValue('0');
+  await expect(compact(page)).toHaveText('0');
   const value = form(page).getByLabel('Formula value', { exact: true });
   await value.fill('-');
   await expect(value).toHaveAttribute('aria-invalid', 'true');
@@ -322,7 +320,7 @@ test('edits a standalone token and replaces its source without retyping the form
   await form(page).getByLabel('Replace Formula', { exact: true }).selectOption({ label: 'Units' });
   await expect(rootTag(page)).toHaveText('4');
   await form(page).getByLabel('Wrap Formula in operation', { exact: true }).selectOption('add');
-  await expect(formulaText(page)).toHaveValue('[Units] + 0');
+  await expect(compact(page)).toHaveText('[Units] + 0');
   await expect(tokenButton(page, '[Units]', 'Left operand')).toBeVisible();
   await expect(rootTag(page)).toHaveText('4');
 });

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
+import { setFormulaText, setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const graph = (page: Page) => page.getByRole('region', { name: 'Node editor' });
@@ -63,7 +64,6 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   const form = calcForm(page);
   await form.getByLabel('Column name').fill('Scaled');
-  const formula = form.getByRole('textbox', { name: 'Formula', exact: true });
 
   // The guided picker offers the generated column when the sibling operand shape permits it.
   await form.getByRole('button', { name: '+ · Operation', exact: true }).click();
@@ -74,31 +74,33 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await leftColumn.selectOption({ label: 'Draw' });
   await form.getByRole('button', { name: '[Quota 2] · Right operand', exact: true }).click();
   await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota' });
-  await expect(formula).toHaveValue('[Draw] * [Quota]');
+  await expect(form.getByLabel('Compact formula')).toHaveText('[Draw] * [Quota]');
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
 
-  // The generated column is available in text suggestions.
-  await formula.fill('[Dr');
+  // The generated column is available in structured token completion.
+  await form.getByRole('button', { name: '[Draw] · Left operand', exact: true }).focus();
+  await page.keyboard.press('[');
   await expect(form.getByRole('listbox', { name: 'Column suggestions' })).toContainText('Draw');
-  await formula.fill('[Draw] * [Quota]');
+  await page.keyboard.press('Escape');
   await expect(preview(form)).toContainText('money (USD)');
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
 
   // Both operand orders produce the same currency and preview values.
-  await formula.fill('[Quota] * [Draw]');
+  await setStructuredFormula(page, '[Quota] * [Draw]');
   await expect(preview(form)).toContainText('money (USD)');
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
 
   // Incompatible currency is reported at the formula and blocks Apply without changing the draft.
-  await formula.fill('[Quota] + [Euro]');
-  await expect(form.getByRole('alert', { name: 'Calculation error' })).toContainText('incompatible units or currencies');
+  await setFormulaText(page, '[Quota] + [Euro]');
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('incompatible units or currencies');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
-  await expect(preview(form)).not.toContainText('money (USD)');
-  await formula.fill('[Draw] > 0.5');
-  await expect(form.getByRole('alert', { name: 'Calculation error' })).toContainText('must produce a ratio or money result');
+  await expect(preview(form)).toHaveText(/money \(USD\)/);
+  await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
+  await setFormulaText(page, '[Draw] > 0.5');
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toContainText('must produce a ratio or money result');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 
-  await formula.fill('[Draw] * [Quota]');
+  await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(form.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(cell(grid(page), 6, 0)).toHaveText(String(Number(draws[0]) * 100));
@@ -123,7 +125,7 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await page.getByRole('button', { name: 'Add column', exact: true }).click();
   await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   await page.getByLabel('Input revision').selectOption({ label: 'plans · Revision 3' });
-  await calcForm(page).getByRole('textbox', { name: 'Formula', exact: true }).fill('[Scaled] * 2');
+  await setStructuredFormula(page, '[Scaled] * 2');
   await expect(preview(calcForm(page)).getByRole('listitem')).toHaveText(expectedProduct(redrawn, quotas)
     .map(value => value === 'null' ? value : String(Number(value) * 2)));
   await calcForm(page).getByRole('button', { name: 'Cancel', exact: true }).click();

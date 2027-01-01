@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
 import { createPhaseProbe, type PhaseProbe } from './worker-benchmark-probe';
+import { setStructuredFormula } from './formula-helpers';
 
 async function setup(page: Page) {
   await page.setViewportSize({ width: 2200, height: 1100 });
@@ -38,7 +39,7 @@ async function setup(page: Page) {
   await page.getByRole('group', { name: 'Add column options' }).getByRole('button', { name: 'Calculated column' }).click();
   const calculated = page.getByRole('form', { name: 'Calculated column settings' });
   await calculated.getByLabel('Column name').fill('Score');
-  await calculated.getByRole('textbox', { name: 'Formula', exact: true }).fill('[Expected] * {Factor}');
+  await setStructuredFormula(page, '[Expected] * {Factor}');
   await expect(calculated.getByRole('button', { name: 'Apply', exact: true })).toBeEnabled();
   await calculated.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Score: Formula/ })).toBeVisible();
