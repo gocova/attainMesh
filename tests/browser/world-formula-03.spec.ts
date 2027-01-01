@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
-import { setFormulaText, setStructuredFormula } from './formula-helpers';
+import { chooseOperation, setFormulaText, setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const graph = (page: Page) => page.getByRole('region', { name: 'Node editor' });
@@ -66,14 +66,11 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await form.getByLabel('Column name').fill('Scaled');
 
   // The guided picker offers the generated column when the sibling operand shape permits it.
-  await form.getByRole('button', { name: '+ · Operation', exact: true }).click();
-  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
-  await form.getByRole('button', { name: '[Quota] · Left operand', exact: true }).click();
+  await setStructuredFormula(page, '[Denom] * [Quota]');
+  await form.getByRole('button', { name: '[Denom] · Left operand', exact: true }).click();
   const leftColumn = form.getByLabel('Left operand column', { exact: true });
   await expect(leftColumn).toContainText('Draw');
   await leftColumn.selectOption({ label: 'Draw' });
-  await form.getByRole('button', { name: '[Quota 2] · Right operand', exact: true }).click();
-  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota' });
   await expect(form.getByLabel('Compact formula')).toHaveText('[Draw] * [Quota]');
   await expect(preview(form).getByRole('listitem')).toHaveText(expectedProduct(draws, quotas));
 

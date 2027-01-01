@@ -3,7 +3,7 @@ import { defaultKeymap } from '@codemirror/commands';
 import { forceLinting, linter, type Diagnostic as CodeMirrorDiagnostic } from '@codemirror/lint';
 import { EditorState, type Range } from '@codemirror/state';
 import {
-  Decoration, EditorView, keymap, ViewPlugin, type DecorationSet, type ViewUpdate,
+  Decoration, EditorView, keymap, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate,
 } from '@codemirror/view';
 import type { FormulaDiagnostic } from '../core/formula.ts';
 import type { Column, ProjectVariable } from '../model/project.ts';
@@ -140,6 +140,7 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
         }, { delay: 0 }),
         highlightExtension(options.tokenize),
         EditorView.lineWrapping,
+        placeholder('Type a formula, for example ([Revenue] + [Cost]) / [Units]'),
         EditorView.contentAttributes.of({ 'aria-label': 'Formula text', spellcheck: 'false' }),
         EditorView.updateListener.of(update => {
           if (update.docChanged && !syncing) options.onChange(update.state.doc.toString());

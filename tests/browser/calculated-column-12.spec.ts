@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell } from './grid-helpers';
-import { setFormulaText, setStructuredFormula } from './formula-helpers';
+import { chooseOperation, setFormulaText, setStructuredFormula } from './formula-helpers';
 
 const csv = [
   'ID,quota,score,approved,override,bonus,under_perf,core,over_perf',
@@ -69,12 +69,7 @@ test('builds the nested quota expression with the guide, edits a slot text, and 
   const formula = canvas(page).getByLabel('Compact formula');
   const tree = guide(form);
 
-  await token(tree, '+', 'Operation').click();
-  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
-  await token(tree, '[quota]', 'Left operand').click();
-  await form.getByLabel('Left operand column', { exact: true }).selectOption({ label: 'score' });
-  await token(tree, '[bonus]', 'Right operand').click();
-  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'quota' });
+  await setStructuredFormula(page, '[score] * [quota]');
   await expect(formula).toHaveText('[score] * [quota]');
 
   // Wrap the left operand from its focused editor and type the nested expression.

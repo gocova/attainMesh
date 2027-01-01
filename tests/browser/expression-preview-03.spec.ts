@@ -255,7 +255,8 @@ test('currency diagnostics identify the incompatible operand', async ({ page }) 
   await token(page, 'MONEY(1, "USD")', 'Right operand').click();
   await form(page).getByLabel('Right operand currency', { exact: true }).fill('EUR');
   const rightLine = token(page, 'MONEY(1, "EUR")', 'Right operand').locator('..');
-  await expect(rightLine.getByRole('note')).toHaveText('Operands have incompatible units or currencies for add.');
-  await expect(token(page, '[Quota]', 'Left operand').locator('..').getByRole('note')).toHaveCount(0);
+  await expect(rightLine.getByRole('alert')).toContainText('Operands have incompatible units or currencies for add.');
+  await expect(rightLine.getByRole('alert')).toContainText('Use operands with the same unit or currency.');
+  await expect(token(page, '[Quota]', 'Left operand').locator('..').getByRole('alert')).toHaveCount(0);
   await expect(form(page).getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
 });

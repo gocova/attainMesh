@@ -49,3 +49,44 @@ export async function setStructuredFormula(page: Page, text: string) {
   await setFormulaText(page, text);
   await openStructuredMode(page);
 }
+
+const operationLabels: Readonly<Record<string, { readonly label: string; readonly symbol: string }>> = {
+  negate: { label: 'Negate', symbol: '-' },
+  abs: { label: 'Absolute value', symbol: 'ABS' },
+  square: { label: 'Square', symbol: 'SQUARE' },
+  sqrt: { label: 'Square root', symbol: 'SQRT' },
+  not: { label: 'Not', symbol: 'NOT' },
+  add: { label: 'Add', symbol: '+' },
+  subtract: { label: 'Subtract', symbol: '-' },
+  multiply: { label: 'Multiply', symbol: '*' },
+  divide: { label: 'Divide', symbol: '/' },
+  power: { label: 'Power', symbol: 'POW' },
+  root: { label: 'Root', symbol: 'ROOT' },
+  gt: { label: 'Greater than', symbol: '>' },
+  lt: { label: 'Less than', symbol: '<' },
+  gte: { label: 'Greater than or equal', symbol: '>=' },
+  lte: { label: 'Less than or equal', symbol: '<=' },
+  eq: { label: 'Equal', symbol: '==' },
+  ne: { label: 'Not equal', symbol: '<>' },
+  and: { label: 'And', symbol: 'AND' },
+  or: { label: 'Or', symbol: 'OR' },
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Choose an operation from the searchable teaching menu of the selected operator row. */
+export async function chooseOperation(page: Page, operation: string) {
+  const entry = operationLabels[operation];
+  if (!entry) throw new Error(`Unknown operation: ${operation}`);
+  const form = calculatedForm(page);
+  const search = form.getByLabel('Search operations', { exact: true });
+  await expect(search).toBeVisible();
+  await search.fill(entry.label);
+  const option = form.getByRole('button', {
+    name: new RegExp(`^${escapeRegExp(entry.symbol)} ${escapeRegExp(entry.label)}(?: |$)`),
+  });
+  await expect(option).toHaveCount(1);
+  await option.click();
+}

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { addBlankColumn, addColumnButton, cell, editCell, pasteCells } from './grid-helpers';
-import { setStructuredFormula } from './formula-helpers';
+import { chooseOperation, setStructuredFormula } from './formula-helpers';
 
 async function setup(page: import('@playwright/test').Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -45,14 +45,9 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   await expect(preview).toContainText('money (USD)');
   await expect(preview.getByRole('listitem')).toHaveText(['12', '0', 'null']);
   await form.getByRole('button', { name: '+ · Operation', exact: true }).click();
-  await form.getByLabel('Operation', { exact: true }).selectOption('subtract'); await expect(preview.getByRole('listitem')).toHaveText(['8', '0', 'null']);
-  await form.getByLabel('Operation', { exact: true }).selectOption('multiply');
-  await form.getByRole('button', { name: '[B] · Right operand', exact: true }).click();
-  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'R' }); await expect(preview.getByRole('listitem')).toHaveText(['5', '0', 'null']);
-  await form.getByRole('button', { name: '* · Operation', exact: true }).click();
-  await form.getByLabel('Operation', { exact: true }).selectOption('divide');
-  await form.getByRole('button', { name: '[R] · Right operand', exact: true }).click();
-  await form.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'B' });
+  await chooseOperation(page, 'subtract'); await expect(preview.getByRole('listitem')).toHaveText(['8', '0', 'null']);
+  await setStructuredFormula(page, '[A] * [R]'); await expect(preview.getByRole('listitem')).toHaveText(['5', '0', 'null']);
+  await setStructuredFormula(page, '[A] / [B]');
   await expect(preview).toContainText('ratio'); await expect(preview).toContainText('division by zero');
   await expect(preview.getByRole('listitem')).toHaveText(['5', 'null', 'null']);
   await form.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -80,7 +75,7 @@ test('calculated column previews, rejects mixed paste and revises as a sibling',
   const editForm = page.getByRole('form', { name: 'Calculated column settings' });
   await expect(editForm.getByLabel('Compact formula')).toHaveText('[A] / [B]');
   await editForm.getByRole('button', { name: '/ · Operation', exact: true }).click();
-  await editForm.getByLabel('Operation', { exact: true }).selectOption('add');
+  await chooseOperation(page, 'add');
   await expect(editForm.getByRole('region', { name: 'Calculation preview' })).toContainText('money (USD)');
   await expect(editForm.getByRole('region', { name: 'Calculation preview' })).toContainText('12');
   await editForm.getByRole('button', { name: 'Apply', exact: true }).click();

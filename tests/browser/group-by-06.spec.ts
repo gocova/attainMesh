@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addColumnButton, cell, editCell, pasteCells } from './grid-helpers';
+import { setStructuredFormula } from './formula-helpers';
 
 async function setup(page: Page) {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -101,12 +102,8 @@ test('integrated source, filter, calculation and grouping share revisions', asyn
   await addColumnButton(page).click(); await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
   const calc = page.getByRole('form', { name: 'Calculated column settings' });
   await calc.getByLabel('Column name').fill('Weighted');
-  await calc.getByRole('button', { name: '[Amount] · Left operand', exact: true }).click();
-  await calc.getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Amount' });
-  await calc.getByRole('button', { name: '+ · Operation', exact: true }).click();
-  await calc.getByLabel('Operation', { exact: true }).selectOption('multiply');
-  await calc.getByRole('button', { name: '[Amount] · Right operand', exact: true }).click();
-  await calc.getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Factor' });
+  await setStructuredFormula(page, '[Amount] * [Factor]');
+  await expect(calc.getByLabel('Compact formula')).toHaveText('[Amount] * [Factor]');
   await calc.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.getByRole('button', { name: 'Add group by', exact: true }).click();
   const form = page.getByRole('region', { name: 'Group by settings' }); await form.getByLabel('Team', { exact: true }).check(); await form.getByLabel('Zone', { exact: true }).check(); await aggregate(page, 2, 'Weighted sum', 'sum', 'Weighted'); await aggregate(page, 3, 'Amount mean', 'average', 'Amount');

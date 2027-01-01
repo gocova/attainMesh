@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
+import { chooseOperation } from './formula-helpers';
 import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -78,21 +79,16 @@ test('builds a nested generated-column multiplication, folds operands independen
   expect(draws.every(value => /^\d/.test(value))).toBe(true);
 
   await openCalculated(page, 'Nested');
-  await token(page, '+', 'Operation').click();
-  await form(page).getByLabel('Operation', { exact: true }).selectOption('multiply');
-  await token(page, '[Quota]', 'Left operand').click();
-  await form(page).getByLabel('Left operand column', { exact: true }).selectOption({ label: 'Draw' });
-  await token(page, '[Bonus]', 'Right operand').click();
-  await form(page).getByLabel('Right operand column', { exact: true }).selectOption({ label: 'Quota' });
-  await expect(compact(page)).toHaveText('[Draw] * [Quota]');
+  await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');
 
   // Editing the operator in place keeps both operands and reports the resulting incompatibility.
   await token(page, '*', 'Operation').click();
-  await form(page).getByLabel('Operation', { exact: true }).selectOption('divide');
+  await page.keyboard.press('/');
   await expect(compact(page)).toHaveText('[Draw] / [Quota]');
   await expect(form(page).getByRole('alert', { name: 'Calculation error' })).toContainText('incompatible units or currencies');
-  await form(page).getByLabel('Operation', { exact: true }).selectOption('multiply');
+  await token(page, '/', 'Operation').click();
+  await chooseOperation(page, 'multiply');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');
 
   // Wrap the right operand from its focused editor and type the nested expression.

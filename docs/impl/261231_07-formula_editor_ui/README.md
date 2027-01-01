@@ -51,6 +51,6 @@ Opening the composite operand reveals exactly its immediate children:
 
 - **Prompt 01 — Implemented and independently reviewed.** See [verification commands and performance evidence](01-progress.md).
 - **Prompt 02 — Implemented and independently reviewed.** Shared draft undo/redo and invalid Text recovery passed review. Cold JavaScript is 129,200 B gzip, one byte below baseline. Fixture A retains its 147.0× peak charged-backing reduction, and the 100× elapsed gate remains open. [Prompt 02 verification and performance evidence](02-progress.md)
-- **Prompt 03 — Proposed, not started.**
+- **Prompt 03 — Implemented and independently reviewed (uncommitted).** Added focused type-aware guidance, a searchable teaching operator chooser with disabled incompatibility reasons, enriched per-token diagnostics with corrections and spans, keyboard-accessible help with focus restoration, and narrow/deep layout coverage. Keyboard-only preview-row selection remains unverified. Cold JavaScript remains 129,200 B gzip; CodeMirror stays in the lazy 104,494 B gzip chunk. [Prompt 03 verification, browser/replay and bundle evidence](03-progress.md)
 
 Generator parameter editing remains in the Inspector through `GeneratorEditor` and `GenerateColumnInspector`; it is not moved into the formula canvas.

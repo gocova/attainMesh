@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { cell } from './grid-helpers';
+import { chooseOperation } from './formula-helpers';
 import { setStructuredFormula } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -174,9 +175,8 @@ test('keeps one editing placeholder open and updates leaves, columns, literals a
   // Select the operator; still exactly one editing placeholder.
   await guide(page).getByRole('button', { name: '/ · Operation', exact: true }).click();
   await expect(visibleEditors(page)).toHaveCount(1);
-  const operation = form(page).getByLabel('Operation', { exact: true });
-  await expect(operation).toBeVisible();
-  await operation.selectOption('multiply');
+  await expect(form(page).getByLabel('Search operations', { exact: true })).toBeVisible();
+  await chooseOperation(page, 'multiply');
   await expect(compact(page)).toHaveText('([Fee] + [Cost]) * 5');
   await expect(rootTag(page)).toHaveText('150');
   await expect(guide(page).getByRole('button', { name: '* · Operation', exact: true })).toBeVisible();

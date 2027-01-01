@@ -2,9 +2,22 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 261231_07 · Prompt 03
+
+**Status** — Implemented and independently reviewed in the working tree; uncommitted.
+
+**Source** — [Add just-in-time guidance and accessibility](impl/261231_07-formula_editor_ui/03-inline-guidance-and-accessibility.md).
+
+- Focused tokens now show type-aware guidance with allowed input, inferred type/currency, and selected-row preview value; empty inputs and focused controls get matching placeholders.
+- The operator chooser is a searchable teaching menu with symbols, plain-language names, examples, and disabled incompatibility reasons. Completion lists filter by focused-slot compatibility and keep existing incompatible references visible.
+- Diagnostics now name the offending reference/value, add concrete corrections, and retain character spans; Text mode maps prepare diagnostics to their expression nodes.
+- A single `?` help button opens a dismissible panel with the full keyboard map, reference syntax, operator examples, and preview/current-row debugging; Escape/Close restore focus to the formula line.
+- Focus restoration, `:focus-visible` styles, status/alert announcements, and narrow-width long-label/deep-nesting layout checks were added.
+- The implementation reported 266 Node tests and 49 affected Chromium tests (including captured replay). Review fixed stale Text diagnostic context and misleading unit advice; typecheck, build, 5 affected unit tests and 8 affected Chromium tests passed. Keyboard-only preview-row selection remains unverified. Cold JS gzip remains 129,200 B; the lazy CodeMirror chunk is 104,494 B gzip (`cold: false`). The previous Fixture A review measured 147.0× lower tracked peak backing; the 100× elapsed gate remains open, and Prompt 03 did not remeasure performance. Generator parameter editing remains in the Inspector through `GeneratorEditor` and `GenerateColumnInspector`. [Prompt 03 evidence](impl/261231_07-formula_editor_ui/03-progress.md)
+
 ## v0.5 · Set 261231_07 · Prompt 02
 
-**Status** — Implemented and independently reviewed in the working tree. Prompt 03 is still proposed.
+**Status** — Implemented and independently reviewed in the working tree. Prompt 03 has since been executed.
 
 **Source** — [Add keyboard-first editing and lazy text mode](impl/261231_07-formula_editor_ui/02-keyboard-editing-and-text-mode.md).
 
@@ -14,7 +27,7 @@ This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-26122
 
 ## v0.5 · Set 261231_07 · Prompt 01
 
-**Status** — Implemented and independently reviewed in the working tree. Prompt 03 remains proposed.
+**Status** — Implemented and independently reviewed in the working tree. Prompt 03 has since been executed.
 
 **Source** — [Build the compact token canvas](impl/261231_07-formula_editor_ui/01-compact-token-canvas.md).
 
