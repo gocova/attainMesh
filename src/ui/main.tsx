@@ -32,6 +32,12 @@ type GeneratorInspection = { kind: 'asset'; id: GeneratorId } | { kind: 'binding
 type SimulationResult = { manifest: SimulationManifest; elapsed: number; peakBytes: number; lastWorld: readonly ReplayValue[] };
 type WorldPreview = { value: ReplayValue; origin: 'batch' | 'replay' };
 
+const INSPECTOR_MIN_WIDTH = 280;
+const INSPECTOR_DEFAULT_WIDTH = 360;
+const INSPECTOR_MAX_WIDTH = 720;
+const INSPECTOR_MIN_MAIN_WIDTH = 520;
+const INSPECTOR_RESIZE_STEP = 16;
+
 function App() {
   // Presentation state only: navigation, dialogs, panels, and run results.
   const [workspaceState, setWorkspaceState] = createSignal<WorkspaceState>({ selection: { revisions: {}, tips: {} } });
@@ -53,6 +59,36 @@ function App() {
   const [treeOpen, setTreeOpen] = createSignal(false);
   const [generatorInspection, setGeneratorInspection] = createSignal<GeneratorInspection>();
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
+  const [requestedInspectorWidth, setRequestedInspectorWidth] = createSignal(INSPECTOR_DEFAULT_WIDTH);
+  const [inspectorMaxWidth, setInspectorMaxWidth] = createSignal(INSPECTOR_MAX_WIDTH);
+  let workspaceShell!: HTMLDivElement;
+  let inspectorRail!: HTMLDivElement;
+  let mainContent!: HTMLElement;
+  let inspectorDivider!: HTMLDivElement;
+  const clampInspectorWidth = (value: number) =>
+    Math.max(INSPECTOR_MIN_WIDTH, Math.min(inspectorMaxWidth(), Math.round(value)));
+  const inspectorWidth = () => clampInspectorWidth(requestedInspectorWidth());
+  let inspectorGesture: { pointer: number; startX: number; startWidth: number } | undefined;
+  function startInspectorResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    inspectorGesture = { pointer: event.pointerId, startX: event.clientX, startWidth: inspectorWidth() };
+  }
+  function moveInspectorResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (!inspectorGesture || inspectorGesture.pointer !== event.pointerId || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    event.preventDefault();
+    setRequestedInspectorWidth(clampInspectorWidth(inspectorGesture.startWidth + inspectorGesture.startX - event.clientX));
+  }
+  function endInspectorResize(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (inspectorGesture?.pointer !== event.pointerId) return;
+    inspectorGesture = undefined;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+  function resizeInspectorBy(delta: number) {
+    const width = clampInspectorWidth(inspectorWidth() + delta);
+    if (width !== inspectorWidth()) setRequestedInspectorWidth(width);
+  }
   const [resultsOpen, setResultsOpen] = createSignal(false);
   const [response, setResponse] = createSignal<RunResponse>();
   const [running, setRunning] = createSignal(false);
@@ -774,6 +810,25 @@ function App() {
   };
   createEffect(() => ({ result: inspectorOpen() ? simulation() : undefined, target: replayTarget(), selectedWorld: world() }),
     ({ result, target, selectedWorld }) => showWorld(result, target, selectedWorld));
+  createEffect(() => ({ open: inspectorOpen(), tree: treeOpen(), operators: !quick() && !variablesOpen() }), ({ open }) => {
+    if (!open) {
+      inspectorGesture = undefined;
+      return;
+    }
+    function updateInspectorBounds() {
+      const handleWidth = inspectorDivider.offsetWidth;
+      if (!handleWidth) return;
+      const available = inspectorRail.getBoundingClientRect().left - mainContent.getBoundingClientRect().left - handleWidth;
+      setInspectorMaxWidth(Math.max(INSPECTOR_MIN_WIDTH, Math.min(INSPECTOR_MAX_WIDTH,
+        Math.floor(available - INSPECTOR_MIN_MAIN_WIDTH))));
+    }
+    // Main and Inspector widths change during a drag, so observe the tracks that constrain them.
+    const observer = new ResizeObserver(updateInspectorBounds);
+    observer.observe(workspaceShell);
+    for (const panel of workspaceShell.querySelectorAll(':scope > .tree, :scope > .operator-rail')) observer.observe(panel);
+    updateInspectorBounds();
+    onCleanup(() => observer.disconnect());
+  });
 
   const canEditCells = () => {
     const table = simulationInput()?.table;
@@ -818,9 +873,9 @@ function App() {
       <span class="top-project">{draft()?.project.label ?? 'No project loaded'}</span>
       <span class="local-badge">Local workspace</span>
     </header>
-    <div class="workspace">
+    <div ref={workspaceShell} class="workspace" style={{ "--inspector-width": `${inspectorWidth()}px` }}>
       <div class="panel-rail"><button aria-label={treeOpen() ? 'Collapse project tree' : 'Expand project tree'} aria-expanded={treeOpen() ? 'true' : 'false'} aria-controls="project-tree" onClick={() => setTreeOpen(!treeOpen())}><span aria-hidden="true">{treeOpen() ? '‹' : '›'}</span></button></div>
-      <div class="panel-rail inspector-rail"><button aria-label={inspectorOpen() ? 'Collapse inspector' : 'Expand inspector'} aria-expanded={inspectorOpen() ? 'true' : 'false'} aria-controls="inspector" onClick={() => setInspectorOpen(!inspectorOpen())}><span aria-hidden="true">{inspectorOpen() ? '›' : '‹'}</span></button></div>
+      <div ref={inspectorRail} class="panel-rail inspector-rail"><button aria-label={inspectorOpen() ? 'Collapse inspector' : 'Expand inspector'} aria-expanded={inspectorOpen() ? 'true' : 'false'} aria-controls="inspector" onClick={() => setInspectorOpen(!inspectorOpen())}><span aria-hidden="true">{inspectorOpen() ? '›' : '‹'}</span></button></div>
       <Show when={treeOpen()}><aside id="project-tree" class="side-panel tree" aria-label="Project tree">
         <div class="panel-title"><strong>Project</strong></div>
         <Show when={draft()} fallback={<p class="muted">No project assets yet.</p>}>{loaded => <>
@@ -849,7 +904,7 @@ function App() {
         </>}</Show>
       </aside></Show>
       <Show when={!quick() && !variablesOpen()}><OperatorToolbar newTable={openNewTable} enabled={!!simulationInput()} canEditCells={canEditCells()} create={operation => afterBatch(() => createOperator(operation))} /></Show>
-      <main class={quick() ? 'content' : 'content authoring-content'}>
+      <main ref={mainContent} class={quick() ? 'content' : 'content authoring-content'}>
         <Show when={quick()}>
           <div class="breadcrumbs" aria-label="Current path">Workspace <span> / </span> {draft()?.project.label ?? 'No project'} <span> / </span> Quick</div>
           <section class="intro">
@@ -931,10 +986,26 @@ function App() {
           </div>
         </section>
       </main>
-      <Show when={inspectorOpen()}><Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
-        assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} calculation={calculationSettings()} tableTransform={tableTransformSettings()} generate={generateSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
-        simulation={simulation()?.manifest} draftRevision={draft()?.revision} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
-        replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} /></Show>
+      <Show when={inspectorOpen()}>
+        <div ref={inspectorDivider} class="inspector-resize" role="separator" aria-label="Resize inspector" aria-controls="inspector"
+          aria-orientation="vertical" aria-valuemin={INSPECTOR_MIN_WIDTH} aria-valuemax={inspectorMaxWidth()}
+          aria-valuenow={inspectorWidth()} aria-valuetext={`${inspectorWidth()} pixels`} tabindex={0}
+          onPointerDown={startInspectorResize}
+          onPointerMove={moveInspectorResize}
+          onPointerUp={endInspectorResize}
+          onPointerCancel={endInspectorResize}
+          onLostPointerCapture={endInspectorResize}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft') { event.preventDefault(); resizeInspectorBy(INSPECTOR_RESIZE_STEP); }
+            else if (event.key === 'ArrowRight') { event.preventDefault(); resizeInspectorBy(-INSPECTOR_RESIZE_STEP); }
+            else if (event.key === 'Home') { event.preventDefault(); setRequestedInspectorWidth(INSPECTOR_MIN_WIDTH); }
+            else if (event.key === 'End') { event.preventDefault(); setRequestedInspectorWidth(inspectorMaxWidth()); }
+          }} />
+        <Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
+          assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} calculation={calculationSettings()} tableTransform={tableTransformSettings()} generate={generateSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
+          simulation={simulation()?.manifest} draftRevision={draft()?.revision} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
+          replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} />
+      </Show>
     </div>
   </div>;
 }

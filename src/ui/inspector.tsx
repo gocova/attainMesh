@@ -160,7 +160,7 @@ export default function Inspector(props: {
       </>}</Show>
     </section>}</Show>;
   const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.calculation || props.tableInputPicker;
-  return <aside id="inspector" class={`side-panel inspector${props.asset ? ' generator-inspector' : ''}${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
+  return <aside id="inspector" class={`side-panel inspector${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
     <Show when={!props.tableTransform}>
     <div class="panel-title"><strong>Inspector</strong></div>
     {worldReplay()}

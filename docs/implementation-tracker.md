@@ -2,9 +2,20 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_03 · Prompt 04
+
+**Status** — Implemented and independently reviewed in the working tree.
+
+**Source** — [Resize the Inspector](impl/270101_03-relaxed_arithmetic/04-inspector-resize.md).
+
+- Added a desktop separator with captured pointer drag, keyboard resizing, visible focus and accessible width values. The workspace remembers the chosen width across Inspector content changes and collapse and reopen. The stacked layout removes the handle from the tab order, and the node/table height divider retains its own split.
+- Review corrected the width cap to account for space occupied by the project tree and operator palette. At 1280 px with the tree open, the Inspector caps at 350 px and leaves 520 px for the editors. The browser journey checks that constraint, keyboard navigation, draft and selection preservation, and the committed formula result. The production diff contains no test-only code. [Prompt 04 review](impl/270101_03-relaxed_arithmetic/04-progress.md)
+- Typecheck, production build, 56 affected Chromium tests and `git diff --check` passed. [Verification commands](impl/270101_03-relaxed_arithmetic/04-progress.md#verification)
+- The 100× full-path speed and whole-browser memory targets remain open. This prompt changes workspace layout, and the review collected no comparative timing or browser memory measurements. [Performance evidence](impl/270101_03-relaxed_arithmetic/04-progress.md#performance-evidence)
+
 ## v0.5 · Set 270101_03 · Prompt 03
 
-**Status** — Implemented and independently reviewed in the working tree. Prompt 04 remains pending.
+**Status** — Implemented and independently reviewed, then committed in `c6fd58f`.
 
 **Source** — [Add Group by minimum and maximum](impl/270101_03-relaxed_arithmetic/03-group-by-extrema.md).
 
