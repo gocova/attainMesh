@@ -2,6 +2,14 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## Current simulation performance review
+
+**Status** — Benchmarked against frozen cumulative baseline `aef1523`; the 100× full-path speed and whole-browser memory targets remain open.
+
+- Streamed Fixture A retained its 147.0× reduction in tracked peak backing, but its warm handler was 14.505 ms versus 14.109 ms cumulative and 12.319 ms at the stage baseline. A direct scratch-read change improved cold time against the incoming commit; warm timings overlap and the stage-baseline warm regression remains.
+- Dense Fixture S retained a 787.5× reduction in cumulative scratch allocation, but only a 1.99× peak reduction and no 100× speed gain. Formula preview P was 28.5× faster warm and used 100× less page-draw backing; total retained heap did not fall comparably.
+- On an indicative 230-row browser journey, current elapsed and sampled peak footprint were 12.3% and 3.6% higher than baseline. Formula editor workflows differ, so this does not isolate the cause. Typecheck, build, 47 affected Node tests, 11 browser tests, and fixture replay checks passed. [Methods, ranges, limitations, and reproduction](impl/261230_16-memory_perf/current-performance-review.md).
+
 ## v0.5 · Set 261231_07 · Prompt 03
 
 **Status** — Implemented and independently reviewed in the working tree; uncommitted.

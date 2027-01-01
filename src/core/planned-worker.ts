@@ -126,11 +126,13 @@ export function createPlannedWorker(
   let rowCapacity = 0;
   let values: Float64Array;
   let validity: Uint8Array;
-  const readAt = (index: number) => validity[index] ? values[index] : null;
   const readOperand = (operand: Operand, row: number): Value => {
     if (operand.kind === 'scalar') return operand.value;
-    if (operand.kind === 'row') return readAt(operand.offset + row);
-    if (operand.kind === 'cell') return readAt(operand.slot);
+    if (operand.kind === 'row') {
+      const index = operand.offset + row;
+      return validity[index] ? values[index] : null;
+    }
+    if (operand.kind === 'cell') return validity[operand.slot] ? values[operand.slot] : null;
     return readColumnValue(operand.column, 0, row);
   };
   const writeAt = (index: number, value: Value) => {
