@@ -1,7 +1,7 @@
 import { findRowPositions, indexRows, markRowsValidated, storeSparseRows, type IndexedRows } from './sparse-rows.ts';
 import type { GenerateColumn } from './generated-column.ts';
 import type { Calculation, Cell, Column, ColumnId, Diagnostic, Draft, InputTable, ProjectVariable, Revision, RowKey, TableId, ValueType, VariableId } from './project.ts';
-import { arithmeticUnit } from '../core/units.ts';
+import { calculationUnit } from '../core/units.ts';
 import { allocateColumnBuffers, readColumnValue, type Axis, type ColumnSchema, type ColumnView } from '../core/columnar.ts';
 import {
   createFormulaWarningCollector, evaluateFormula, formulaDependencies, formulaEquals,
@@ -589,7 +589,7 @@ export function calculatedColumn(columns: readonly Column[], command: CalculateC
     if (!left || !right || !['money', 'ratio'].includes(left.type) || !['money', 'ratio'].includes(right.type)) throw new Error('Choose two numeric input columns.');
     if (!['add', 'subtract', 'multiply', 'divide'].includes(legacy.operation)) throw new Error('Choose a valid calculation.');
     const leftUnit = left.type === 'money' ? left.currency : 'ratio', rightUnit = right.type === 'money' ? right.currency : 'ratio';
-    const unit = arithmeticUnit(legacy.operation, leftUnit, rightUnit);
+    const unit = calculationUnit(legacy.operation, leftUnit, rightUnit);
     if (!unit) throw new Error('These units cannot be combined by this operation.');
     const calculation = { left: legacy.left, right: legacy.right, operation: legacy.operation };
     const worldVarying = left.worldVarying || right.worldVarying;

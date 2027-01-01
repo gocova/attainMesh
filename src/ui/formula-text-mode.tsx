@@ -23,6 +23,7 @@ export interface FormulaTextModeOptions {
   readonly tokenize: (text: string) => readonly FormulaToken[];
   readonly findSuggestionContext: typeof findSuggestionContext;
   readonly referenceText: (kind: 'column' | 'global', id: string, name: string, duplicate: boolean) => string;
+  readonly completionFilter: (text: string, start: number, end: number) => ((value: Column | ProjectVariable) => boolean) | undefined;
 }
 
 export interface FormulaTextModeUpdate {
@@ -87,15 +88,17 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
   let syncing = false;
 
   const complete = (context: CompletionContext): CompletionResult | null => {
-    const match = options.findSuggestionContext(context.state.doc.toString(), context.pos);
+    const text = context.state.doc.toString();
+    const match = options.findSuggestionContext(text, context.pos);
     if (!match) return null;
     const { opening, start: from, end: to } = match;
     const query = match.query.toLowerCase();
+    const accepts = options.completionFilter(text, from, to);
     if (opening === '[') {
       const counts = new Map<string, number>();
       for (const column of columns) counts.set(column.label, (counts.get(column.label) ?? 0) + 1);
       const choices = columns
-        .filter(column => column.label.toLowerCase().includes(query))
+        .filter(column => column.label.toLowerCase().includes(query) && (!accepts || accepts(column)))
         .map(column => {
           const insert = options.referenceText('column', String(column.id), column.label, (counts.get(column.label) ?? 0) > 1);
           return {
@@ -109,7 +112,7 @@ export function createFormulaTextMode(options: FormulaTextModeOptions): FormulaT
     const counts = new Map<string, number>();
     for (const variable of variables) counts.set(variable.name, (counts.get(variable.name) ?? 0) + 1);
     const choices = variables
-      .filter(variable => variable.name.toLowerCase().includes(query))
+      .filter(variable => variable.name.toLowerCase().includes(query) && (!accepts || accepts(variable)))
       .map(variable => {
         const insert = options.referenceText('global', String(variable.id), variable.name, (counts.get(variable.name) ?? 0) > 1);
         return {

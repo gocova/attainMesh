@@ -86,13 +86,18 @@ test('generated ratio inputs support both multiplication orders, chained formula
     setup.apply(calc('value', binary('multiply', col('draw'), col('quota'))));
     setup.apply(calc('reversed', binary('multiply', col('quota'), col('draw'))));
     setup.apply(calc('divided', binary('divide', col('quota'), col('draw'))));
+    setup.apply(calc('ratioDivided', binary('divide', col('draw'), col('quota'))));
     setup.apply(calc('moneyRatio', binary('divide', col('quota'), col('quota2'))));
     setup.apply(calc('added', binary('add', col('quota'), col('quota2'))));
     setup.apply(calc('literal', binary('add', col('quota'), money(10))));
+    setup.apply(calc('attainment', binary('multiply', col('draw'), col('quota'))));
+    setup.apply(calc('amplified', binary('multiply', col('quota'), col('attainment'))));
     setup.apply(calc('nested', binary('multiply', binary('add', col('draw'), fixed(1)), col('quota'))));
     setup.apply(calc('chained', binary('add', col('value'), money(5))));
     setup.apply(calc('discounted', binary('multiply', col('value'), global('share'))));
     setup.apply(calc('invariant', binary('multiply', col('quota'), fixed(2))));
+    setup.apply(calc('minRatio', binary('min', col('draw'), fixed(1))));
+    setup.apply(calc('maxMoney', binary('max', col('quota'), col('quota2'))));
     setup.apply(calc('lazy', {
       kind: 'conditional', condition: binary('gt', col('draw'), fixed(0.5)),
       then: col('quota'),
@@ -108,14 +113,16 @@ test('generated ratio inputs support both multiplication orders, chained formula
     }));
   })();
   const byId = new Map(revision.table.columns.map(column => [column.id, column]));
-  for (const id of ['value', 'reversed', 'divided', 'nested', 'chained', 'discounted', 'lazy']) {
+  for (const id of ['value', 'reversed', 'divided', 'attainment', 'amplified', 'nested', 'chained', 'discounted', 'lazy']) {
     assert.equal(byId.get(id).type, 'money', id);
     assert.equal(byId.get(id).currency, 'USD', id);
     assert.equal(byId.get(id).worldVarying, true, id);
   }
-  assert.equal(byId.get('range').type, 'ratio');
-  assert.equal(byId.get('range').worldVarying, true);
-  for (const id of ['moneyRatio', 'added', 'literal', 'invariant']) {
+  for (const id of ['range', 'ratioDivided', 'minRatio']) {
+    assert.equal(byId.get(id).type, 'ratio', id);
+    assert.equal(byId.get(id).worldVarying, true, id);
+  }
+  for (const id of ['moneyRatio', 'added', 'literal', 'invariant', 'maxMoney']) {
     assert.equal(byId.get(id).worldVarying, undefined, id);
   }
   assert.equal(byId.get('moneyRatio').type, 'ratio');
@@ -125,12 +132,14 @@ test('generated ratio inputs support both multiplication orders, chained formula
   assert.equal(byId.get('literal').currency, 'USD');
   assert.equal(byId.get('invariant').type, 'money');
   assert.equal(byId.get('invariant').currency, 'USD');
+  assert.equal(byId.get('maxMoney').type, 'money');
+  assert.equal(byId.get('maxMoney').currency, 'USD');
 
   const worlds = ['world:0', 'world:1', 'world:2', 'world:3', 'world:4'];
   const output = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, worlds);
   assert.deepEqual(calculationWarnings(output.table), []);
-  assert.deepEqual([...output.worldColumns.keys()].filter(id => ['value', 'reversed', 'divided', 'moneyRatio', 'added', 'literal', 'nested', 'chained', 'lazy', 'range', 'invariant'].includes(id)).sort(),
-    ['chained', 'divided', 'lazy', 'nested', 'range', 'reversed', 'value']);
+  assert.deepEqual([...output.worldColumns.keys()].filter(id => ['value', 'reversed', 'divided', 'ratioDivided', 'moneyRatio', 'added', 'literal', 'attainment', 'amplified', 'nested', 'chained', 'lazy', 'range', 'invariant', 'minRatio', 'maxMoney'].includes(id)).sort(),
+    ['amplified', 'attainment', 'chained', 'divided', 'lazy', 'minRatio', 'nested', 'range', 'ratioDivided', 'reversed', 'value']);
   for (let world = 0; world < worlds.length; world++) {
     for (let row = 0; row < 3; row++) {
       const draw = readColumnValue(output.worldColumns.get('draw'), world, row);
@@ -140,13 +149,17 @@ test('generated ratio inputs support both multiplication orders, chained formula
         value: quota === null ? null : draw * quota,
         reversed: quota === null ? null : quota * draw,
         divided: quota === null ? null : quota / draw,
+        ratioDivided: quota === null ? null : draw / quota,
         moneyRatio: quota === null ? null : quota / quota2,
         added: quota === null ? null : quota + quota2,
         literal: quota === null ? null : quota + 10,
+        attainment: quota === null ? null : draw * quota,
+        amplified: quota === null ? null : quota * (draw * quota),
         nested: quota === null ? null : (draw + 1) * quota,
         chained: quota === null ? null : draw * quota + 5,
         discounted: quota === null ? null : draw * quota * 0.5,
         lazy: draw > 0.5 ? quota : 0,
+        minRatio: Math.min(draw, 1),
         range: draw <= 0.3 ? 1 : draw <= 0.6 ? 2 : 3,
       };
       for (const [id, value] of Object.entries(expected)) {
@@ -156,6 +169,8 @@ test('generated ratio inputs support both multiplication orders, chained formula
       }
       assert.equal(output.worldColumns.has('invariant'), false);
       assert.ok(Object.is(output.table.rows[row].cells.invariant, quota === null ? null : quota * 2));
+      assert.equal(output.worldColumns.has('maxMoney'), false);
+      assert.ok(Object.is(output.table.rows[row].cells.maxMoney, quota === null ? null : Math.max(quota, quota2)));
     }
   }
 });
@@ -178,7 +193,16 @@ test('numeric compatibility rules are shared by formula validation and calculate
   }
   assert.equal(typeOf(binary('divide', col('quota'), col('quota2'))).type, 'ratio');
   assert.equal(typeOf(binary('add', col('quota'), col('quota2'))).type, 'money');
+  assert.equal(typeOf(binary('multiply', col('quota'), col('quota2'))).type, 'money');
+  assert.equal(typeOf(binary('multiply', col('quota'), col('quota2'))).currency, 'USD');
   assert.equal(typeOf(binary('add', col('quota'), money(10))).currency, 'USD');
+  assert.equal(typeOf(binary('add', col('quota'), fixed(10))).currency, 'USD');
+  assert.equal(typeOf(binary('subtract', fixed(10), col('quota'))).currency, 'USD');
+  assert.equal(typeOf(binary('min', col('quota'), col('quota2'))).type, 'money');
+  assert.equal(typeOf(binary('max', col('quota'), col('quota2'))).currency, 'USD');
+  assert.equal(typeOf(binary('min', col('draw'), fixed(0.5))).type, 'ratio');
+  assert.equal(typeOf(binary('divide', col('draw'), col('quota'))).type, 'ratio');
+  assert.equal(typeOf(binary('divide', col('draw'), col('quota'))).worldVarying, true);
   assert.equal(typeOf(binary('add', col('draw'), fixed(1))).worldVarying, true);
   const legacy = calculatedColumn(columns, {
     kind: 'calculate-column', id: 'legacy', label: 'Legacy',
@@ -187,13 +211,22 @@ test('numeric compatibility rules are shared by formula validation and calculate
   assert.equal(legacy.type, 'money');
   assert.equal(legacy.currency, 'USD');
   assert.equal(legacy.worldVarying, true);
+  const legacyProduct = calculatedColumn(columns, {
+    kind: 'calculate-column', id: 'legacyProduct', label: 'Legacy product',
+    operation: 'multiply', left: 'quota', right: 'quota2',
+  });
+  assert.equal(legacyProduct.type, 'money');
+  assert.equal(legacyProduct.currency, 'USD');
+  assert.equal(legacyProduct.worldVarying, undefined);
 
   const rejected = [
     [binary('add', col('quota'), col('eur')), /incompatible units or currencies/],
-    [binary('add', col('quota'), fixed(10)), /incompatible units or currencies/],
-    [binary('multiply', col('quota'), col('quota2')), /incompatible units or currencies/],
-    [binary('divide', col('draw'), col('quota')), /incompatible units or currencies/],
-    [binary('add', fixed(10), col('quota')), /incompatible units or currencies/],
+    [binary('subtract', col('quota'), col('eur')), /incompatible units or currencies/],
+    [binary('multiply', col('quota'), col('eur')), /incompatible units or currencies/],
+    [binary('divide', col('quota'), col('eur')), /incompatible units or currencies/],
+    [binary('min', col('quota'), col('draw')), /same unit or currency/],
+    [binary('max', col('quota'), fixed(1)), /same unit or currency/],
+    [binary('min', col('quota'), col('eur')), /same unit or currency/],
     [{ kind: 'binary', operation: 'power', left: col('quota'), right: fixed(2) }, /ratio operands/],
     [{ kind: 'binary', operation: 'root', left: col('quota'), right: fixed(2) }, /ratio operands/],
     [{ kind: 'binary', operation: 'gt', left: col('quota'), right: fixed(1) }, /same unit or currency/],
@@ -356,4 +389,95 @@ test('active draw redraw refreshes world-varying formula cells without changing 
   assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId).values, expected);
   assert.deepEqual(replay.value.values, expected);
   assert.notDeepEqual(expected, service.snapshot().table.rows.map(row => row.cells.value));
+});
+
+test('relaxed attainment formulas match active draw, sized simulation and captured replay across worlds', async () => {
+  const setup = project();
+  setup.draw();
+  setup.apply(calc('attainment', binary('multiply', col('draw'), col('quota'))));
+  setup.apply(calc('ratioOut', binary('divide', col('attainment'), col('denom'))));
+  setup.apply(calc('ratioShare', binary('divide', col('draw'), col('quota'))));
+  const revision = setup.apply(calc('amplified', binary('multiply', col('quota'), col('attainment'))));
+  const columns = new Map(revision.table.columns.map(column => [column.id, column]));
+  assert.equal(columns.get('attainment').type, 'money');
+  assert.equal(columns.get('attainment').currency, 'USD');
+  assert.equal(columns.get('attainment').worldVarying, true);
+  assert.equal(columns.get('amplified').type, 'money');
+  assert.equal(columns.get('amplified').currency, 'USD');
+  assert.equal(columns.get('amplified').worldVarying, true);
+  assert.equal(columns.get('ratioOut').type, 'money');
+  assert.equal(columns.get('ratioOut').currency, 'USD');
+  assert.equal(columns.get('ratioOut').worldVarying, true);
+  assert.equal(columns.get('ratioShare').type, 'ratio');
+  assert.equal(columns.get('ratioShare').worldVarying, true);
+
+  const expectedWarnings = [['division-by-zero', 'ratioOut: 1 row(s) have a zero denominator; the result is null.']];
+  const service = createActiveDrawService();
+  await service.request(setup.current(), revision);
+  assert.equal(service.snapshot().status, 'ready');
+  const activeTable = service.snapshot().table;
+  const activeReference = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:0']);
+  assert.deepEqual(calculationWarnings(activeReference.table).map(item => [item.code, item.message]), expectedWarnings);
+  for (let row = 0; row < activeTable.rows.length; row++) {
+    const draw = activeTable.rows[row].cells.draw;
+    const quota = activeTable.rows[row].cells.quota;
+    const denom = activeTable.rows[row].cells.denom;
+    const attainment = quota === null ? null : draw * quota;
+    const amplified = quota === null ? null : quota * attainment;
+    const ratioShare = quota === null ? null : draw / quota;
+    const ratioOut = attainment === null || denom === null || denom === 0 ? null : attainment / denom;
+    for (const [id, expected] of Object.entries({ attainment, amplified, ratioShare, ratioOut })) {
+      assert.ok(Object.is(activeTable.rows[row].cells[id], expected), `active ${id} row ${row}`);
+      const referenceColumn = activeReference.worldColumns.get(id);
+      assert.ok(Object.is(activeTable.rows[row].cells[id], readColumnValue(referenceColumn, 0, row)), `active/recalc ${id} row ${row}`);
+    }
+  }
+
+  const manifest = makeManifest(setup.current(), setup.table.id, revision.id, 4, 2, { makeJobId: () => 'relaxed-attainment-run' });
+  const handler = createSimulationHandler();
+  const complete = Array.from(handler.handle({ kind: 'run', manifest })).at(-1);
+  assert.equal(complete.kind, 'complete');
+  const references = new Map([0, 1, 3].map(world => [
+    world, executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, [`world:${world}`]),
+  ]));
+  const batch = executeWorlds(setup.current(), setup.table.id, revision.id, revision.nodeId, ['world:0', 'world:1']);
+  const warnings = table => calculationWarnings(table).map(({ code, message, location }) => [code, message, location.column]);
+  assert.deepEqual(warnings(batch.table), [[...expectedWarnings[0], 'ratioOut']]);
+  const columnIds = ['attainment', 'amplified', 'ratioOut', 'ratioShare'];
+  const outputValues = (column, world) => column.schema.entity.keys.map((_, row) => readColumnValue(column, world, row));
+  assert.notDeepEqual(outputValues(batch.worldColumns.get('amplified'), 0), outputValues(batch.worldColumns.get('amplified'), 1));
+
+  // Check execution metadata and values before the worker reduces replay to a summary.
+  for (const world of [0, 1]) {
+    const reference = references.get(world);
+    assert.deepEqual(warnings(reference.table), warnings(batch.table));
+    assert.deepEqual(reference.table.rows.map(row => row.key), setup.table.rows.map(row => row.key));
+    assert.deepEqual(reference.table.columns, batch.table.columns);
+    for (const id of columnIds) {
+      const replayColumn = reference.worldColumns.get(id);
+      const batchColumn = batch.worldColumns.get(id);
+      assert.deepEqual(replayColumn.schema.entity.keys, batchColumn.schema.entity.keys, id);
+      assert.equal(replayColumn.schema.unit, batchColumn.schema.unit, id);
+      assert.deepEqual(outputValues(replayColumn, 0), outputValues(batchColumn, world), id);
+    }
+    const replay = Array.from(handler.handle({ kind: 'replay', manifest, world, target: revision.nodeId })).at(-1);
+    assert.equal(replay.kind, 'replay');
+    assert.deepEqual(replay.value, summarizeOutput(revision.nodeId, reference, 0));
+    const worldColumn = reference.worldColumns.get('amplified');
+    for (let row = 0; row < 3; row++) {
+      const draw = readColumnValue(reference.worldColumns.get('draw'), 0, row);
+      const quota = reference.table.rows[row].cells.quota;
+      const expected = quota === null ? null : quota * (draw * quota);
+      assert.ok(Object.is(replay.value.values[row], expected), `replay world ${world} row ${row}`);
+      assert.ok(Object.is(readColumnValue(worldColumn, 0, row), expected), `world column world ${world} row ${row}`);
+    }
+  }
+  const lastWorld = manifest.count - 1;
+  assert.deepEqual(complete.lastWorld.find(item => item.node === revision.nodeId),
+    summarizeOutput(revision.nodeId, references.get(lastWorld), 0));
+  const singleBatch = Array.from(handler.handle({
+    kind: 'run', manifest: { ...manifest, batchSize: 1 },
+  })).at(-1);
+  assert.equal(singleBatch.kind, 'complete');
+  assert.deepEqual(singleBatch.lastWorld, complete.lastWorld);
 });

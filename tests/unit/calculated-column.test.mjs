@@ -40,7 +40,14 @@ test('typed blank columns validate currency and preserve legacy replay', () => {
 
 test('calculation units, nulls, zero denominator, replay, storage and branching', () => {
   const { seeded, table, root } = sample();
-  const expectations = [['add', 'a', 'b', [12, 0, null], 'money'], ['subtract', 'a', 'b', [8, 0, null], 'money'], ['multiply', 'a', 'ratio', [5, 0, null], 'money'], ['divide', 'a', 'b', [5, null, null], 'ratio'], ['divide', 'a', 'ratio', [20, null, null], 'money']];
+  const expectations = [
+    ['add', 'a', 'b', [12, 0, null], 'money'], ['subtract', 'a', 'b', [8, 0, null], 'money'],
+    ['multiply', 'a', 'b', [20, 0, null], 'money'],
+    ['add', 'a', 'ratio', [10.5, 0, null], 'money'], ['subtract', 'ratio', 'a', [-9.5, 0, null], 'money'],
+    ['multiply', 'a', 'ratio', [5, 0, null], 'money'],
+    ['divide', 'a', 'b', [5, null, null], 'ratio'], ['divide', 'a', 'ratio', [20, null, null], 'money'],
+    ['divide', 'ratio', 'a', [0.05, null, null], 'ratio'],
+  ];
   for (const [operation, left, right, expected, type] of expectations) {
     const command = { kind: 'calculate-column', id: 'out', label: 'Output', operation, left, right };
     const draft = commitTableCommand(seeded, table.id, root.id, command, id), view = getTableRevision(draft, table.id);
@@ -65,12 +72,17 @@ test('calculation units, nulls, zero denominator, replay, storage and branching'
     assert.deepEqual([...projectedOutput.validity], expected.map(value => value === null ? 0 : 1));
     assert.deepEqual([...projectedOutput.values], expected.map(value => value ?? 0));
   }
-  assert.throws(() => calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'multiply', left: 'a', right: 'b' }), /units/);
+  const multipliedMoney = calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'multiply', left: 'a', right: 'b' });
+  assert.equal(multipliedMoney.type, 'money');
+  assert.equal(multipliedMoney.currency, 'USD');
+  assert.equal(calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'add', left: 'ratio', right: 'a' }).type, 'money');
+  assert.equal(calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'divide', left: 'ratio', right: 'a' }).type, 'ratio');
   const eur = table.columns.map(col => col.id === 'b' ? { ...col, currency: 'EUR' } : col);
   assert.throws(() => calculatedColumn(eur, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'add', left: 'a', right: 'b' }), /units/);
+  assert.throws(() => calculatedColumn(eur, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'subtract', left: 'a', right: 'b' }), /units/);
+  assert.throws(() => calculatedColumn(eur, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'multiply', left: 'a', right: 'b' }), /units/);
   assert.throws(() => calculatedColumn(eur, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'divide', left: 'a', right: 'b' }), /units/);
   assert.equal(calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'divide', left: 'ratio', right: 'ratio' }).type, 'ratio');
-  assert.throws(() => calculatedColumn(table.columns, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'divide', left: 'ratio', right: 'a' }), /units/);
   const huge = { ...table, rows: [{ ...table.rows[0], cells: { ...table.rows[0].cells, a: Number.MAX_VALUE, ratio: 2 } }] };
   assert.throws(() => applyTableCommand(huge, { kind: 'calculate-column', id: 'x', label: 'X', operation: 'multiply', left: 'a', right: 'ratio' }), /non-finite/);
   const original = { kind: 'calculate-column', id: 'out', label: 'Output', operation: 'add', left: 'a', right: 'b' };
@@ -117,4 +129,40 @@ test('division warnings describe evaluated rows and survive unrelated table edit
   const cleared = commitTableCommand(edited, table.id, divided.id, { kind: 'range', row: 1, column: 1, values: [[null]] }, id);
   assert.equal(getTableRevision(cleared, table.id).table.rows[1].cells.div, null);
   assert.deepEqual(cleared.diagnostics, []);
+});
+
+test('relaxed legacy money arithmetic matches saved formula payloads and replays', () => {
+  const { seeded, table, root } = sample();
+  const legacy = commitTableCommand(seeded, table.id, root.id, {
+    kind: 'calculate-column', id: 'legacySquare', label: 'Legacy square',
+    operation: 'multiply', left: 'a', right: 'b',
+  }, id);
+  const legacyView = getTableRevision(legacy, table.id);
+  const legacyColumn = legacyView.table.columns.at(-1);
+  assert.equal(legacyColumn.type, 'money');
+  assert.equal(legacyColumn.currency, 'USD');
+  assert.deepEqual(legacyView.table.rows.map(row => row.cells.legacySquare), [20, 0, null]);
+  const legacyLineage = compileTableLineage(legacy.project.tableGraph, table.id, legacyView.id);
+  const legacyReplay = executeUnified(legacyLineage.plan, new Map([[legacyLineage.sourceId, { kind: 'table', table: legacyLineage.sourceTable }]]));
+  assert.deepEqual(legacyReplay.outputs.get(legacyLineage.outputNode).table, legacyView.table);
+
+  for (const [expression, expected, type, currency] of [
+    [{ kind: 'binary', operation: 'multiply', left: { kind: 'column', column: 'a' }, right: { kind: 'column', column: 'b' } },
+      [20, 0, null], 'money', 'USD'],
+    [{ kind: 'binary', operation: 'min', left: { kind: 'column', column: 'a' }, right: { kind: 'column', column: 'b' } },
+      [2, 0, null], 'money', 'USD'],
+  ]) {
+    const command = {
+      kind: 'calculate-column', id: 'saved', label: 'Saved',
+      formula: { version: 1, expression },
+    };
+    const draft = commitTableCommand(seeded, table.id, root.id, command, id);
+    const view = getTableRevision(draft, table.id);
+    assert.equal(view.table.columns.at(-1).type, type);
+    assert.equal(view.table.columns.at(-1).currency, currency);
+    assert.deepEqual(view.table.rows.map(row => row.cells.saved), expected);
+    const lineage = compileTableLineage(draft.project.tableGraph, table.id, view.id);
+    const replay = executeUnified(lineage.plan, new Map([[lineage.sourceId, { kind: 'table', table: lineage.sourceTable }]]));
+    assert.deepEqual(replay.outputs.get(lineage.outputNode).table, view.table);
+  }
 });

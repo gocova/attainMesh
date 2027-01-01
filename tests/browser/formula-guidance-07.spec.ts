@@ -62,11 +62,11 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   // Focused token guidance explains the expected value, current type and preview value.
   await tokenButton(page, '[Revenue]', 'Left operand').focus();
   const guidance = formulaCanvas(page).locator('.formula-token-guidance');
-  await expect(guidance).toContainText('Pick a money (USD) column or enter a number.');
+  await expect(guidance).toContainText('Pick a ratio or money (USD) column, or enter a number.');
   await expect(guidance).toContainText('Current [Revenue] is money (USD).');
   await expect(guidance).toContainText('Preview: 100.');
   await expect(form(page).getByLabel('Left operand column', { exact: true }).locator('option').first())
-    .toHaveText('Pick a money (USD) column');
+    .toHaveText('Pick a ratio or money (USD) column');
 
   // The operator chooser is searchable and teaches each operation with a name and example.
   await tokenButton(page, '+', 'Operation').click();
@@ -75,10 +75,16 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   const multiply = form(page).getByRole('button', { name: /^\* Multiply/ });
   await expect(multiply).toContainText('Multiply');
   await expect(multiply).toContainText('[Revenue] * 2');
-  await expect(multiply).toBeDisabled();
+  await expect(multiply).toBeEnabled();
   const square = form(page).getByRole('button', { name: /SQUARE Square/ });
   await expect(square).toBeDisabled();
   await expect(square).toContainText('Square requires a ratio operand.');
+  const minimum = form(page).getByRole('button', { name: /MIN Minimum/ });
+  await expect(minimum).toBeEnabled();
+  await expect(minimum).toContainText('MIN([Revenue], [Cost])');
+  const maximum = form(page).getByRole('button', { name: /MAX Maximum/ });
+  await expect(maximum).toBeEnabled();
+  await expect(maximum).toContainText('MAX([Revenue], [Cost])');
   await search.fill('Subtract');
   await expect(form(page).locator('.formula-operation-option')).toHaveCount(1);
   await form(page).getByRole('button', { name: /^- Subtract/ }).click();
@@ -120,7 +126,7 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await tokenButton(page, 'MONEY(1, "EUR")', 'Right operand').focus();
   await page.keyboard.press('{');
   const globals = form(page).getByRole('listbox', { name: 'Global suggestions' });
-  await expect(globals).not.toContainText('share');
+  await expect(globals).toContainText('share');
   await page.keyboard.press('Escape');
 
   // The incompatible reference remains visible and can be corrected to a compatible currency.
@@ -138,8 +144,8 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await expect(compatibleColumns).toContainText('Revenue');
   await expect(compatibleColumns).toContainText('Cost');
   await expect(compatibleColumns).toContainText('Fee');
-  await expect(compatibleColumns).not.toContainText('Units');
-  await expect(compatibleColumns).not.toContainText('Score');
+  await expect(compatibleColumns).toContainText('Units');
+  await expect(compatibleColumns).toContainText('Score');
   await page.keyboard.type('Fee');
   await page.keyboard.press('Enter');
   await expect(compactFormula(page)).toHaveText('[Fee] + MONEY(1, "USD")');
@@ -149,7 +155,7 @@ test('shows type-aware focused guidance, a teaching operator chooser, and a loca
   await setStructuredFormula(page, '[Units] * 4');
   await tokenButton(page, '4', 'Right operand').focus();
   await expect(formulaCanvas(page).locator('.formula-token-guidance'))
-    .toContainText('Pick a ratio column or enter a number.');
+    .toContainText('Pick a ratio or money column, or enter a number.');
   await expect(form(page).getByLabel('Right operand value', { exact: true }))
     .toHaveAttribute('placeholder', 'Enter a number');
 });

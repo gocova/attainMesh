@@ -4,7 +4,7 @@ import type {
   FormulaFixed, FormulaFixedBoolean, FormulaFixedMoney, FormulaFixedRatio, FormulaFixedText, FormulaGlobal, FormulaPayload,
   FormulaRange, FormulaRangeBranch, FormulaType, FormulaUnary, FormulaUnaryOperation,
 } from '../model/formula-types.ts';
-import { arithmeticUnit } from './units.ts';
+import { calculationUnit } from './units.ts';
 export type {
   FormulaBinary, FormulaBinaryOperation, FormulaColumn, FormulaConditional, FormulaCutoff, FormulaExpression,
   FormulaFixed, FormulaFixedBoolean, FormulaFixedMoney, FormulaFixedRatio, FormulaFixedText, FormulaGlobal, FormulaPayload,
@@ -39,6 +39,8 @@ export const formulaOperations = Object.freeze({
     subtract: Object.freeze({ precedence: 6, symbol: '-', label: 'Subtract', associativity: 'left' }),
     multiply: Object.freeze({ precedence: 7, symbol: '*', label: 'Multiply', associativity: 'left' }),
     divide: Object.freeze({ precedence: 7, symbol: '/', label: 'Divide', associativity: 'left' }),
+    min: Object.freeze({ call: 'MIN', label: 'Minimum' }),
+    max: Object.freeze({ call: 'MAX', label: 'Maximum' }),
     power: Object.freeze({ call: 'POW', label: 'Power', accepts: ['ratio', 'ratio'] as const }),
     root: Object.freeze({ call: 'ROOT', label: 'Root', accepts: ['ratio', 'ratio'] as const, degree: 'positive-integer' }),
     gt: Object.freeze({ precedence: 5, symbol: '>', label: 'Greater than' }),
@@ -1015,8 +1017,15 @@ export function prepareFormula(expression: FormulaExpression, context: FormulaCo
       if (op === 'add' || op === 'subtract' || op === 'multiply' || op === 'divide') {
         if (left.type.type !== 'ratio' && left.type.type !== 'money') return failNode('formula-type', `Operator ${op} requires numeric operands.`, node.left);
         if (right.type.type !== 'ratio' && right.type.type !== 'money') return failNode('formula-type', `Operator ${op} requires numeric operands.`, node.right);
-        const unit = arithmeticUnit(op, unitOf(left.type), unitOf(right.type));
+        const unit = calculationUnit(op, unitOf(left.type), unitOf(right.type));
         if (!unit) return failNode('formula-type', `Operands have incompatible units or currencies for ${op}.`, node.right);
+        return { kind: 'binary', type: typeFromUnit(unit), operation: op, left, right };
+      }
+      if (op === 'min' || op === 'max') {
+        if (left.type.type !== 'ratio' && left.type.type !== 'money') return failNode('formula-type', `${op.toUpperCase()} requires numeric operands.`, node.left);
+        if (right.type.type !== 'ratio' && right.type.type !== 'money') return failNode('formula-type', `${op.toUpperCase()} requires numeric operands.`, node.right);
+        const unit = calculationUnit(op, unitOf(left.type), unitOf(right.type));
+        if (!unit) return failNode('formula-type', `${op.toUpperCase()} requires operands with the same unit or currency.`, node.right);
         return { kind: 'binary', type: typeFromUnit(unit), operation: op, left, right };
       }
       if (op === 'power' || op === 'root') {
@@ -1203,7 +1212,7 @@ function evaluateNode(node: EvalNode, read: FormulaColumnReader, warnings?: Form
     }
     const right = evaluateNode(node.right, read, warnings, row, trace);
     if (right == null) return recordNode(node, null, trace);
-    if (op === 'add' || op === 'subtract' || op === 'multiply' || op === 'divide' || op === 'power' || op === 'root') {
+    if (op === 'add' || op === 'subtract' || op === 'multiply' || op === 'divide' || op === 'min' || op === 'max' || op === 'power' || op === 'root') {
       if (typeof left !== 'number' || typeof right !== 'number') return recordNode(node, null, trace);
       if (op === 'divide') {
         if (right === 0) { warnAt(node, 'division-by-zero', warnings, row, trace); return recordNode(node, null, trace); }
@@ -1211,8 +1220,9 @@ function evaluateNode(node: EvalNode, read: FormulaColumnReader, warnings?: Form
         if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
         return recordNode(node, result, trace);
       }
-      if (op === 'add' || op === 'subtract' || op === 'multiply') {
-        const result = op === 'add' ? left + right : op === 'subtract' ? left - right : left * right;
+      if (op === 'add' || op === 'subtract' || op === 'multiply' || op === 'min' || op === 'max') {
+        const result = op === 'add' ? left + right : op === 'subtract' ? left - right : op === 'multiply' ? left * right
+          : op === 'min' ? Math.min(left, right) : Math.max(left, right);
         if (!Number.isFinite(result)) { warnAt(node, 'non-finite', warnings, row, trace); return recordNode(node, null, trace); }
         return recordNode(node, result, trace);
       }

@@ -60,6 +60,8 @@ const operationLabels: Readonly<Record<string, { readonly label: string; readonl
   subtract: { label: 'Subtract', symbol: '-' },
   multiply: { label: 'Multiply', symbol: '*' },
   divide: { label: 'Divide', symbol: '/' },
+  min: { label: 'Minimum', symbol: 'MIN' },
+  max: { label: 'Maximum', symbol: 'MAX' },
   power: { label: 'Power', symbol: 'POW' },
   root: { label: 'Root', symbol: 'ROOT' },
   gt: { label: 'Greater than', symbol: '>' },

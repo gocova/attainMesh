@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { cell, editCell } from './grid-helpers';
-import { chooseOperation, setFormulaText, setStructuredFormula } from './formula-helpers';
+import { chooseOperation, compactFormula, openStructuredMode, openTextMode, setFormulaText, setStructuredFormula, tokenButton } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
 const graph = (page: Page) => page.getByRole('region', { name: 'Node editor' });
@@ -156,4 +156,116 @@ test('generated draws are formula inputs in the picker, live preview and regular
   await editCell(grid(page), 1, 0, '150');
   await expect(cell(grid(page), 1, 0)).toHaveText('150');
   await expect(cell(grid(page), 6, 0)).toHaveText(String(Number(redrawn[0]) * 150));
+});
+
+test('chains generated Attainment money into Quota * Attainment in Structured and Text and replays worlds', async ({ page }) => {
+  await page.setViewportSize({ width: 2200, height: 1100 });
+  await setup(page);
+  await authorDraw(page);
+  // Columns: Employee, Quota, Quota 2, Euro, Denom, Draw (5).
+  const draws = await columnValues(page, 5, 3);
+  const quotas = await columnValues(page, 1, 3);
+  expect(quotas[2]).toBeNull();
+  const attainment = expectedProduct(draws, quotas);
+  const amplified = attainment.map((value, index) =>
+    value === 'null' || quotas[index] === null ? 'null' : String(Number(quotas[index]) * Number(value)));
+  const gridValues = values => values.map(value => value === 'null' ? null : value);
+
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
+  let form = calcForm(page);
+  await form.getByLabel('Column name').fill('Attainment');
+  await tokenButton(page, '[Quota]', 'Left operand').click();
+  const leftColumn = form.getByLabel('Left operand column', { exact: true });
+  await expect(leftColumn).not.toContainText('Euro');
+  await leftColumn.selectOption({ label: 'Draw' });
+  await tokenButton(page, '+', 'Operation').click();
+  await expect(form.getByRole('button', { name: /^MIN Minimum/ })).toBeDisabled();
+  await chooseOperation(page, 'multiply');
+  await tokenButton(page, '[Quota 2]', 'Right operand').click();
+  const rightColumn = form.getByLabel('Right operand column', { exact: true });
+  await expect(rightColumn).toContainText('Euro');
+  await expect(rightColumn).toContainText('Denom');
+  await rightColumn.selectOption({ label: 'Quota' });
+  await expect(compactFormula(page)).toHaveText('[Draw] * [Quota]');
+  await expect(preview(form)).toContainText('money (USD)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(attainment);
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(async () => columnValues(page, 6, 3)).toEqual(gridValues(attainment));
+
+  await page.getByRole('button', { name: 'Add column', exact: true }).click();
+  await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
+  form = calcForm(page);
+  await form.getByLabel('Column name').fill('Amplified');
+  await tokenButton(page, '+', 'Operation').click();
+  await chooseOperation(page, 'multiply');
+  await tokenButton(page, '[Quota 2]', 'Right operand').click();
+  await rightColumn.selectOption({ label: 'Attainment' });
+  await expect(compactFormula(page)).toHaveText('[Quota] * [Attainment]');
+  await expect(preview(form)).toContainText('money (USD)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(amplified);
+  await form.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(async () => columnValues(page, 7, 3)).toEqual(gridValues(amplified));
+
+  // Reopen the saved money-times-money formula in Text mode without a diagnostic.
+  await graph(page).getByRole('button', { name: /Amplified: Formula/ }).click();
+  form = calcForm(page);
+  await openTextMode(page);
+  await expect(page.locator('.cm-content')).toHaveText('[Quota] * [Attainment]');
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
+  await expect(preview(form)).toContainText('money (USD)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(amplified);
+
+  const suggestions = page.locator('.cm-tooltip-autocomplete');
+  await setFormulaText(page, '[Draw] * [');
+  await expect(suggestions).toContainText('Euro');
+  await expect(suggestions).toContainText('Denom');
+  await page.keyboard.press('Escape');
+  await setFormulaText(page, '[Quota] * [');
+  await expect(suggestions).toContainText('Denom');
+  await expect(suggestions).not.toContainText('Euro');
+  await page.keyboard.press('Escape');
+  await setFormulaText(page, 'MIN([Quota], [');
+  await expect(suggestions).toContainText('Attainment');
+  await expect(suggestions).not.toContainText('Denom');
+  await expect(suggestions).not.toContainText('Euro');
+  await page.keyboard.press('Escape');
+
+  // Nested extrema work in Text and render back in Structured without changing the saved draft.
+  const nested = attainment.map((value, index) => value === 'null' || quotas[index] === null
+    ? 'null'
+    : String(Math.min(Math.max(Number(quotas[index]), Number(value)), [50, 25, 10][index])));
+  await setFormulaText(page, 'MIN(MAX([Quota], [Attainment]), [Quota 2])');
+  await expect(form.getByRole('alert', { name: 'Formula diagnostics' })).toHaveCount(0);
+  await expect(preview(form)).toContainText('money (USD)');
+  await expect(preview(form).getByRole('listitem')).toHaveText(nested);
+  await openStructuredMode(page);
+  await expect(compactFormula(page)).toHaveText('MIN((MAX([Quota], [Attainment])), [Quota 2])');
+  await tokenButton(page, '[Quota 2]', 'Right operand').click();
+  await expect(form.getByLabel('Right operand column', { exact: true }).locator('option')).toHaveText([
+    'Pick a money (USD) column', 'Quota', 'Quota 2', 'Attainment',
+  ]);
+  await openTextMode(page);
+  await expect(page.locator('.cm-content')).toHaveText('MIN(MAX([Quota], [Attainment]), [Quota 2])');
+  await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  // Capture and replay the authored chain across distinct worlds.
+  await page.getByRole('link', { name: /attainMesh/ }).click();
+  await page.getByLabel('World count').fill('3');
+  await page.getByLabel('Batch size').fill('2');
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  await expect(page.getByText('Simulation complete.')).toBeVisible();
+  await page.getByRole('button', { name: 'Inspect simulation world' }).click();
+  const replay = page.getByRole('region', { name: 'World replay' });
+  const replayOutput = replay.getByText(/^Selected node /);
+  await expect(replay.getByText('From completed batch')).toBeVisible();
+  const completedLast = await replayOutput.textContent();
+  await expect(replay.getByLabel('World index')).toHaveValue('2');
+  await replay.getByRole('button', { name: 'Replay world' }).click();
+  await expect(replay.getByText('From world replay')).toBeVisible();
+  await expect(replayOutput).toHaveText(completedLast!);
+  await replay.getByLabel('World index').fill('0');
+  await expect(replayOutput).not.toHaveText(completedLast!);
+  await expect(replay.getByText('From world replay')).toBeVisible();
+  await expect(replayOutput).toContainText('null');
 });

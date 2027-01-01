@@ -2,10 +2,10 @@ import {
   formatFormula, prepareFormula, type FormulaBinaryOperation, type FormulaContext, type FormulaDiagnostic,
   type FormulaExpression, type FormulaType, type FormulaUnaryOperation,
 } from '../core/formula.ts';
-import { arithmeticUnit } from '../core/units.ts';
+import { calculationUnit, type CalculationOperation } from '../core/units.ts';
 
 export type ArithmeticExpectation = {
-  readonly operation: Parameters<typeof arithmeticUnit>[0];
+  readonly operation: CalculationOperation;
   readonly sibling: string;
   readonly side: 'left' | 'right';
 };
@@ -15,12 +15,23 @@ export function describeType(type: FormulaType): string {
   return type.type === 'money' ? `money (${type.currency})` : type.type;
 }
 
-function matchesArithmetic(type: FormulaType, expectation: ArithmeticExpectation): boolean {
+export function matchesArithmetic(type: FormulaType, expectation: ArithmeticExpectation): boolean {
   if (type.type !== 'ratio' && type.type !== 'money') return false;
   const unit = type.type === 'money' ? type.currency : 'ratio';
   return !!(expectation.side === 'left'
-    ? arithmeticUnit(expectation.operation, unit, expectation.sibling)
-    : arithmeticUnit(expectation.operation, expectation.sibling, unit));
+    ? calculationUnit(expectation.operation, unit, expectation.sibling)
+    : calculationUnit(expectation.operation, expectation.sibling, unit));
+}
+
+/** Return whether a ratio and a money value match this arithmetic slot. */
+function arithmeticKinds(expectation: ArithmeticExpectation): { readonly ratio: boolean; readonly money: boolean } {
+  // A ratio sibling accepts every money currency for arithmetic and none for MIN/MAX;
+  // probing USD is therefore representative for that case.
+  const money = expectation.sibling === 'ratio' ? 'USD' : expectation.sibling;
+  return {
+    ratio: matchesArithmetic({ type: 'ratio' }, expectation),
+    money: matchesArithmetic({ type: 'money', currency: money }, expectation),
+  };
 }
 
 /** Short description of what this slot accepts, for guidance and placeholders. */
@@ -32,14 +43,12 @@ export function allowedValueText(expectation: Expectation): string {
     if (expectation.type === 'money') return `money (${expectation.currency})`;
     return expectation.type;
   }
-  const ratioOk = matchesArithmetic({ type: 'ratio' }, expectation);
-  const moneyOk = expectation.sibling !== 'ratio'
-    && matchesArithmetic({ type: 'money', currency: expectation.sibling }, expectation);
-  if (ratioOk && moneyOk) {
-    return expectation.sibling === 'ratio' ? 'a number' : `a number or money (${expectation.sibling})`;
+  const { ratio, money } = arithmeticKinds(expectation);
+  if (ratio && money) {
+    return expectation.sibling === 'ratio' ? 'a number or money in any currency' : `a number or money (${expectation.sibling})`;
   }
-  if (moneyOk) return `money (${expectation.sibling})`;
-  if (ratioOk) return 'a number';
+  if (money) return `money (${expectation.sibling})`;
+  if (ratio) return 'a number';
   return 'a compatible value';
 }
 
@@ -54,12 +63,14 @@ export function focusGuidance(expectation: Expectation): string {
     if (expectation.type === 'boolean') return 'Pick a Boolean column or enter TRUE or FALSE.';
     return 'Pick a text column or enter quoted text.';
   }
-  const ratioOk = matchesArithmetic({ type: 'ratio' }, expectation);
-  const moneyOk = expectation.sibling !== 'ratio'
-    && matchesArithmetic({ type: 'money', currency: expectation.sibling }, expectation);
-  if (moneyOk && ratioOk) return `Pick a money (${expectation.sibling}) column or enter a number.`;
-  if (moneyOk) return `Pick a money (${expectation.sibling}) column or enter a number.`;
-  if (ratioOk) return 'Pick a ratio column or enter a number.';
+  const { ratio, money } = arithmeticKinds(expectation);
+  if (ratio && money) {
+    return expectation.sibling === 'ratio'
+      ? 'Pick a ratio or money column, or enter a number.'
+      : `Pick a ratio or money (${expectation.sibling}) column, or enter a number.`;
+  }
+  if (money) return `Pick a money (${expectation.sibling}) column.`;
+  if (ratio) return 'Pick a ratio column or enter a number.';
   return 'Pick a compatible value for this operation.';
 }
 
@@ -73,9 +84,13 @@ export function columnPlaceholder(expectation: Expectation): string {
     if (expectation.type === 'boolean') return 'Pick a Boolean column';
     return 'Pick a text column';
   }
-  const moneyOk = expectation.sibling !== 'ratio'
-    && matchesArithmetic({ type: 'money', currency: expectation.sibling }, expectation);
-  return moneyOk ? `Pick a money (${expectation.sibling}) column` : 'Pick a compatible column';
+  const { ratio, money } = arithmeticKinds(expectation);
+  if (ratio && money) return expectation.sibling === 'ratio'
+    ? 'Pick a ratio or money column'
+    : `Pick a ratio or money (${expectation.sibling}) column`;
+  if (money) return `Pick a money (${expectation.sibling}) column`;
+  if (ratio) return 'Pick a ratio column';
+  return 'Pick a compatible column';
 }
 
 export function requirementText(expectation: Expectation): string {
@@ -99,6 +114,8 @@ const operationExamples: Readonly<Record<FormulaBinaryOperation | FormulaUnaryOp
   subtract: '[Revenue] - [Cost]',
   multiply: '[Revenue] * 2',
   divide: '[Revenue] / [Units]',
+  min: 'MIN([Revenue], [Cost])',
+  max: 'MAX([Revenue], [Cost])',
   power: 'POW([Units], 2)',
   root: 'ROOT([Units], 2)',
   gt: '[Score] > 0.5',
@@ -171,6 +188,7 @@ function correctionFor(message: string): string {
   const lower = message.toLowerCase();
   if (lower.includes('incompatible units or currencies')) return 'Use operands with compatible units or currencies for this operation.';
   if (lower.includes('comparison operands must have the same')) return 'Use operands with the same unit or currency.';
+  if (lower.includes('same unit or currency')) return 'Use operands with the same unit or currency.';
   if (lower.includes('equality operands must have matching')) return 'Use values of the same type and currency.';
   if (lower.includes('requires numeric operands') || lower.includes('requires a numeric operand')
     || lower.includes('comparisons require numeric operands')) return 'Use a numeric or money value.';
@@ -193,7 +211,7 @@ function correctionFor(message: string): string {
   if (lower.includes('positive integer degree')) return 'Enter a positive whole number for the degree.';
   if (lower.includes('unknown column')) return 'Choose an existing column from the input table.';
   if (lower.includes('unknown global')) return 'Add it in Project variables or choose an existing global.';
-  if (lower.includes('unknown function')) return 'Use a supported function such as IF, RANGE, MONEY, POW, ROOT, ABS, SQUARE, or SQRT.';
+  if (lower.includes('unknown function')) return 'Use a supported function such as IF, RANGE, MONEY, MIN, MAX, POW, ROOT, ABS, SQUARE, or SQRT.';
   if (lower.includes('ambiguous')) return 'Use COLUMN_ID("...") or GLOBAL_ID("...") to identify the value explicitly.';
   if (lower.includes('unterminated column reference')) return 'Close the column name with ].';
   if (lower.includes('unterminated global reference')) return 'Close the global name with }.';

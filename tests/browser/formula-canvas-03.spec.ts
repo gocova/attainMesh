@@ -82,11 +82,12 @@ test('builds a nested generated-column multiplication, folds operands independen
   await setStructuredFormula(page, '[Draw] * [Quota]');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');
 
-  // Editing the operator in place keeps both operands and reports the resulting incompatibility.
+  // Editing the operator in place keeps both operands and follows the relaxed ratio/money rule.
   await token(page, '*', 'Operation').click();
   await page.keyboard.press('/');
   await expect(compact(page)).toHaveText('[Draw] / [Quota]');
-  await expect(form(page).getByRole('alert', { name: 'Calculation error' })).toContainText('incompatible units or currencies');
+  await expect(form(page).getByRole('alert', { name: 'Calculation error' })).toHaveCount(0);
+  await expect(form(page).getByRole('region', { name: 'Calculation preview' })).toContainText('ratio');
   await token(page, '/', 'Operation').click();
   await chooseOperation(page, 'multiply');
   await expect(compact(page)).toHaveText('[Draw] * [Quota]');

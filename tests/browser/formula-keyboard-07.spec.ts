@@ -94,7 +94,7 @@ test('authors and edits a nested formula from the keyboard with completion, lite
   await expect(columnSuggestions).toBeVisible();
   await expect(columnSuggestions).toContainText('Revenue');
   await expect(columnSuggestions).toContainText('Fee');
-  await expect(columnSuggestions).not.toContainText('Units');
+  await expect(columnSuggestions).toContainText('Units');
   await expect(form(page).getByLabel('Filter columns', { exact: true })).toBeFocused();
   await page.keyboard.type('Fee');
   await expect(columnSuggestions.locator('[role="option"]')).toHaveCount(1);
@@ -127,6 +127,11 @@ test('authors and edits a nested formula from the keyboard with completion, lite
   await tokenButton(page, '[Units]', 'Left operand').focus();
   await page.keyboard.type('ABS');
   await expect(compactFormula(page)).toHaveText('(ABS([Units])) * 5');
+  await page.keyboard.press(`${modifier}+z`);
+  await expect(compactFormula(page)).toHaveText('[Units] * 5');
+  await tokenButton(page, '[Units]', 'Left operand').focus();
+  await page.keyboard.type('MAX');
+  await expect(compactFormula(page)).toHaveText('(MAX([Units], 0)) * 5');
   await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('[Units] * 5');
   await tokenButton(page, '[Units]', 'Left operand').focus();
@@ -168,6 +173,19 @@ test('authors and edits a nested formula from the keyboard with completion, lite
   await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('[Units] * [Score]');
   await page.keyboard.press(`${modifier}+Shift+z`);
+  await expect(compactFormula(page)).toHaveText('[Units] * [Rate]');
+
+  // A pasted extremum remains a selectable expression with a value and canonical copy text.
+  await tokenButton(page, '[Rate]', 'Right operand').focus();
+  await page.evaluate(() => navigator.clipboard.writeText('MAX([Rate], 3)'));
+  await page.keyboard.press(`${modifier}+v`);
+  await expect(compactFormula(page)).toHaveText('[Units] * (MAX([Rate], 3))');
+  await expect(lineTag(page, '(MAX([Rate], 3))', 'Right operand')).toHaveText('3');
+  await tokenButton(page, '(MAX([Rate], 3))', 'Right operand').focus();
+  await page.evaluate(() => navigator.clipboard.writeText('sentinel'));
+  await page.keyboard.press(`${modifier}+c`);
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('MAX([Rate], 3)');
+  await page.keyboard.press(`${modifier}+z`);
   await expect(compactFormula(page)).toHaveText('[Units] * [Rate]');
 
   await form(page).getByRole('button', { name: 'Apply', exact: true }).click();
@@ -246,13 +264,13 @@ test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and
   await expect(diagnostics).toBeVisible();
 
   // Bind-valid but type-invalid text also stays out of the structured tree.
-  await setFormulaTextInMode(page, '[Revenue] + [Units]');
+  await setFormulaTextInMode(page, '[Revenue] + MONEY(1, "EUR")');
   await expect(diagnostics).toContainText(/incompatible units or currencies/);
   await expect(rootTag(page)).toHaveText('220');
   await openStructuredMode(page);
   await expect(compactFormula(page)).toHaveText('([Revenue] * 2) + [Cost]');
   await openTextMode(page);
-  await expect(cm).toHaveText('[Revenue] + [Units]');
+  await expect(cm).toHaveText('[Revenue] + MONEY(1, "EUR")');
 
   // Correct the text and paste a nested formula through the real editor.
   await cm.click();
@@ -261,7 +279,7 @@ test('loads CodeMirror text mode lazily, round-trips valid and invalid text, and
   await page.keyboard.press(`${modifier}+v`);
   await expect(cm).toHaveText('([Revenue] + [Cost]) / [Units]');
   await page.keyboard.press(`${modifier}+z`);
-  await expect(cm).toHaveText('[Revenue] + [Units]');
+  await expect(cm).toHaveText('[Revenue] + MONEY(1, "EUR")');
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(cm).toHaveText('([Revenue] + [Cost]) / [Units]');
   await expect(diagnostics).toHaveCount(0);

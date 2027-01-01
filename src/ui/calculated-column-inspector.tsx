@@ -8,7 +8,6 @@ import {
   type FormulaBinaryOperation, type FormulaCutoff, type FormulaDiagnostic, type FormulaExpression,
   type FormulaFixed, type FormulaRange, type FormulaType, type FormulaUnaryOperation, type SourceSpan,
 } from '../core/formula.ts';
-import { arithmeticUnit } from '../core/units.ts';
 import type { FormulaBinary, FormulaConditional, FormulaUnary } from '../model/formula-types.ts';
 import FormulaTextField from './formula-text.tsx';
 import { findSuggestionContext, referenceText } from './formula-reference.ts';
@@ -21,7 +20,7 @@ import { FormulaTokens } from './formula-canvas.tsx';
 import { tokenizeFormula } from './formula-tokens.ts';
 import {
   allowedValueText, columnPlaceholder, describeType, focusGuidance, formatFormulaDiagnostic,
-  operationExample, requirementText, type Expectation,
+  matchesArithmetic, operationExample, requirementText, type ArithmeticExpectation, type Expectation,
 } from './formula-guidance.ts';
 import { OperatorIcon } from './operator-icons.tsx';
 import {
@@ -108,6 +107,7 @@ const operatorSymbols: Readonly<Record<string, FormulaBinaryOperation | FormulaU
 };
 const operatorKeywords: Readonly<Record<string, FormulaBinaryOperation | FormulaUnaryOperation>> = {
   AND: 'and', OR: 'or', NOT: 'not', ABS: 'abs', SQUARE: 'square', SQRT: 'sqrt', POW: 'power', ROOT: 'root',
+  MIN: 'min', MAX: 'max',
 };
 function operationText(operation: FormulaBinaryOperation | FormulaUnaryOperation): string {
   const definition = operation in formulaOperations.unary
@@ -190,13 +190,7 @@ function matchesExpectation(type: FormulaType, expectation: Expectation): boolea
   if (!expectation || expectation === 'any') return true;
   if (expectation === 'numeric') return type.type === 'ratio' || type.type === 'money';
   if (expectation === 'boolean') return type.type === 'boolean';
-  if ('operation' in expectation) {
-    if (type.type !== 'ratio' && type.type !== 'money') return false;
-    const unit = type.type === 'money' ? type.currency : 'ratio';
-    return !!(expectation.side === 'left'
-      ? arithmeticUnit(expectation.operation, unit, expectation.sibling)
-      : arithmeticUnit(expectation.operation, expectation.sibling, unit));
-  }
+  if ('operation' in expectation) return matchesArithmetic(type, expectation);
   return sameType(type, expectation);
 }
 
@@ -282,6 +276,30 @@ function childExpectation(parent: FormulaExpression, slot: string, context: Edit
     return sibling && sibling.kind !== 'fixed' ? inferType(sibling, context) ?? 'any' : 'any';
   }
   return 'any';
+}
+
+function textArithmeticExpectation(text: string, start: number, end: number, context: EditorContext): ArithmeticExpectation | undefined {
+  // A neutral leaf lets the parser locate the operand while its reference is still being typed.
+  const probe = text.slice(0, start) + ' 0 ' + text.slice(end);
+  let parsed = parseFormula(probe);
+  if (!parsed.ok) {
+    const unclosed = tokenizeFormula(probe).reduce((depth, token) =>
+      token.kind === 'group' ? depth + (token.text === '(' ? 1 : -1) : depth, 0);
+    if (unclosed <= 0) return;
+    parsed = parseFormula(probe + ')'.repeat(unclosed));
+    if (!parsed.ok) return;
+  }
+  const bound = bindFormula(parsed.raw, context);
+  if (!bound.ok) return;
+  const isProbe = (node: FormulaExpression) =>
+    node.kind === 'fixed' && bound.spans.get(node)?.start === start + 1;
+  for (const node of bound.spans.keys() as Iterable<FormulaExpression>) {
+    if (node.kind !== 'binary') continue;
+    const side = isProbe(node.left) ? 'left' : isProbe(node.right) ? 'right' : undefined;
+    if (!side) continue;
+    const expectation = childExpectation(node, side, context);
+    if (typeof expectation === 'object' && 'operation' in expectation) return expectation;
+  }
 }
 
 function defaultRightForBinary(operation: FormulaBinaryOperation, left: FormulaExpression, context: EditorContext): FormulaExpression {
@@ -775,7 +793,9 @@ export default function CalculatedColumnInspector(props: {
     const current = formulaNodeAtPath(root, path);
     if (!current) return;
     const next = wrapWithOperation(current, operation, context());
-    if (next) replaceAtPath(path, next);
+    const type = next && inferType(next, context());
+    const slot = selectedSlot();
+    if (next && type && slot?.accepts(type)) replaceAtPath(path, next);
   }
 
   function visibleTokenButtons(): HTMLButtonElement[] {
@@ -1245,6 +1265,10 @@ export default function CalculatedColumnInspector(props: {
         diagnostics: state.diagnostics, onChange: updateTextMode, onToggleMode: toggleEditorMode,
         onUndo: undoDraft, onRedo: redoDraft,
         tokenize: tokenizeFormula, findSuggestionContext, referenceText,
+        completionFilter: (text, start, end) => {
+          const expectation = textArithmeticExpectation(text, start, end, context());
+          return expectation && (value => matchesArithmetic('label' in value ? columnType(value) : variableType(value), expectation));
+        },
       });
     } else {
       textEditorHandle.update({
@@ -1369,7 +1393,7 @@ export default function CalculatedColumnInspector(props: {
             <li><kbd>Backspace</kbd> / <kbd>Delete</kbd> — unwrap an operator or clear a composite child, preserving its sibling</li>
             <li><kbd>[</kbd> — choose a compatible column; <kbd>{'{'}</kbd> — choose a compatible global</li>
             <li><kbd>0</kbd>–<kbd>9</kbd> — replace a focused numeric literal</li>
-            <li><kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> <kbd>&gt;</kbd> <kbd>&lt;</kbd> <kbd>=</kbd> or keywords <kbd>AND</kbd> <kbd>OR</kbd> <kbd>NOT</kbd> <kbd>ABS</kbd> <kbd>SQUARE</kbd> <kbd>SQRT</kbd> <kbd>POW</kbd> <kbd>ROOT</kbd> — wrap the focused operand</li>
+            <li><kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd> <kbd>&gt;</kbd> <kbd>&lt;</kbd> <kbd>=</kbd> or keywords <kbd>AND</kbd> <kbd>OR</kbd> <kbd>NOT</kbd> <kbd>ABS</kbd> <kbd>SQUARE</kbd> <kbd>SQRT</kbd> <kbd>POW</kbd> <kbd>ROOT</kbd> <kbd>MIN</kbd> <kbd>MAX</kbd> — wrap the focused operand</li>
             <li><kbd>{keyboardModifier()}E</kbd> (Mod+E; ⌘E on macOS, Ctrl+E elsewhere) — toggle Structured and Text mode</li>
             <li><kbd>{keyboardModifier()}Z</kbd> (Mod+Z) — undo; <kbd>{keyboardModifier()}Shift+Z</kbd> (Mod+Shift+Z) or <kbd>{keyboardModifier()}Y</kbd> (Mod+Y) — redo</li>
             <li><kbd>{keyboardModifier()}C</kbd> / <kbd>{keyboardModifier()}V</kbd> (Mod+C / Mod+V) — copy/paste the focused token or the whole formula</li>
@@ -1977,18 +2001,15 @@ function LeafEditor(props: {
     queueMicrotask(() => row?.querySelector<HTMLButtonElement>('.formula-token-button')?.focus());
   }
 
-  function wrapOperation(value: string) {
-    if (Object.hasOwn(formulaOperations.unary, value)) {
-      props.onChange({ kind: 'unary', operation: value as FormulaUnaryOperation, operand: props.node });
-      return;
+  const wrapChoices = createMemo(() => {
+    const choices = new Map<string, FormulaExpression>();
+    for (const { value } of operationItems) {
+      const next = wrapWithOperation(props.node, value, context());
+      const type = next && inferType(next, context());
+      if (next && type && matchesExpectation(type, props.expectation)) choices.set(value, next);
     }
-    if (!Object.hasOwn(formulaOperations.binary, value)) return;
-    const operation = value as FormulaBinaryOperation;
-    props.onChange({
-      kind: 'binary', operation, left: props.node,
-      right: defaultRightForBinary(operation, props.node, context()),
-    });
-  }
+    return choices;
+  });
   return <Show when={props.selected || invalid()}>
     <div ref={editorElement} class="formula-inline-editor" hidden={!props.selected}>
       <Show when={props.node.kind === 'column'}>
@@ -2104,18 +2125,18 @@ function LeafEditor(props: {
         <span class="sr-only">Wrap in operation</span>
         <select aria-label={`Wrap ${props.roleLabel} in operation`} disabled={invalid()} value=""
           onChange={event => {
-            const value = event.currentTarget.value;
-            if (!value) return;
-            wrapOperation(value);
+            const next = wrapChoices().get(event.currentTarget.value);
+            if (!next) return;
+            props.onChange(next);
             event.currentTarget.value = '';
             restoreTokenFocus();
           }}>
           <option value="">Wrap in operation…</option>
           <optgroup label="Unary">
-            <For each={unaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For>
+            <For each={unaryOptions}>{([value, item]) => <option value={value} disabled={!wrapChoices().has(value)}>{item.label}</option>}</For>
           </optgroup>
           <optgroup label="Binary">
-            <For each={binaryOptions}>{([value, item]) => <option value={value}>{item.label}</option>}</For>
+            <For each={binaryOptions}>{([value, item]) => <option value={value} disabled={!wrapChoices().has(value)}>{item.label}</option>}</For>
           </optgroup>
         </select>
       </label>

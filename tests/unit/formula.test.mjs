@@ -221,6 +221,9 @@ test('parser spans, escaping, aliases, precedence, conditionals, and canonical r
   assert.equal(rangeRaw.branches[0].cutoff.kind, 'fixed');
   assert.equal(parseOk('SQUARE(2)').kind, 'unary');
   assert.equal(parseOk('POW(2, 3)').kind, 'binary');
+  assert.equal(parseOk('MIN(2, 3)').kind, 'binary');
+  assert.equal(parseOk('MIN(2, 3)').operation, 'min');
+  assert.equal(parseOk('MAX(2, 3)').operation, 'max');
 
   const escaped = context({ columns: [...structuredClone(columns), { id: 'escaped', label: 'a]b\\c', type: 'ratio' }] });
   const boundEscaped = bindOk('[a\\]b\\\\c]', escaped);
@@ -245,6 +248,9 @@ test('parser spans, escaping, aliases, precedence, conditionals, and canonical r
   assert.equal(roundTrip('sqrt(9)', context()), 'SQRT(9)');
   assert.equal(roundTrip('pow(2, 3)', context()), 'POW(2, 3)');
   assert.equal(roundTrip('root(9, 2)', context()), 'ROOT(9, 2)');
+  assert.equal(roundTrip('min(2, 3)', context()), 'MIN(2, 3)');
+  assert.equal(roundTrip('max(2, 3)', context()), 'MAX(2, 3)');
+  assert.equal(roundTrip('MIN(MAX(2, 3), 1)', context()), 'MIN(MAX(2, 3), 1)');
   assert.equal(roundTrip('not(false)', context()), 'NOT FALSE');
   assert.equal(roundTrip('money(-1.5, "USD")', context()), 'MONEY(-1.5, "USD")');
   assert.equal(roundTrip('1 == (2 < 3)', context()), '1 == (2 < 3)');
@@ -278,6 +284,8 @@ test('parser spans, escaping, aliases, precedence, conditionals, and canonical r
     ['ABS(1, 2)', 'formula-arity'],
     ['IF(TRUE, 1)', 'formula-arity'],
     ['POW(1)', 'formula-arity'],
+    ['MIN(1)', 'formula-arity'],
+    ['MAX(1)', 'formula-arity'],
     ['MONEY(0, "usd")', 'formula-syntax'],
     ['MONEY(0%, "USD")', 'formula-syntax'],
     ['bare', 'formula-unknown-name'],
@@ -351,7 +359,6 @@ test('binder and type checker enforce names, globals, units, currencies, branche
     ['SQRT([usd])', 'formula-type', 5],
     ['NOT [quota]', 'formula-type', 4],
     ['-[note]', 'formula-type', 1],
-    ['[usd] + [quota]', 'formula-type', 8],
     ['[usd] + [eur]', 'formula-type', 8],
     ['[usd] / [eur]', 'formula-type', 8],
     ['[usd] > [eur]', 'formula-type', 8],
@@ -396,6 +403,105 @@ test('binder and type checker enforce names, globals, units, currencies, branche
   const malformed = prepareFormula({ kind: 'unknown' }, ctx);
   assert.equal(malformed.ok, false);
   assert.ok(malformed.diagnostics.some(item => item.code === 'formula-payload'));
+});
+
+test('calculated arithmetic covers the ratio and money matrix with MIN and MAX', () => {
+  const ctx = context();
+  const usd = { type: 'money', currency: 'USD' };
+  const ratio = { type: 'ratio' };
+  const symbols = { add: '+', subtract: '-', multiply: '*', divide: '/' };
+  const cases = [
+    {
+      left: '[quota]', right: '[score]', cells: { quota: 10, score: 4 },
+      results: {
+        add: [14, ratio], subtract: [6, ratio], multiply: [40, ratio], divide: [2.5, ratio], min: [4, ratio], max: [10, ratio],
+      },
+    },
+    {
+      left: '[usd]', right: '[quota]', cells: { usd: 10, quota: 4 },
+      results: {
+        add: [14, usd], subtract: [6, usd], multiply: [40, usd], divide: [2.5, usd], min: 'reject', max: 'reject',
+      },
+    },
+    {
+      left: '[quota]', right: '[usd]', cells: { quota: 4, usd: 10 },
+      results: {
+        add: [14, usd], subtract: [-6, usd], multiply: [40, usd], divide: [0.4, ratio], min: 'reject', max: 'reject',
+      },
+    },
+    {
+      left: '[usd]', right: '[usd2]', cells: { usd: 10, usd2: 4 },
+      results: {
+        add: [14, usd], subtract: [6, usd], multiply: [40, usd], divide: [2.5, ratio], min: [4, usd], max: [10, usd],
+      },
+    },
+  ];
+  for (const row of cases) {
+    for (const [operation, expected] of Object.entries(row.results)) {
+      const text = operation === 'min' || operation === 'max'
+        ? `${operation.toUpperCase()}(${row.left}, ${row.right})`
+        : `${row.left} ${symbols[operation]} ${row.right}`;
+      if (expected === 'reject') {
+        const failure = prepareFail(text, ctx);
+        assert.equal(failure.stage, 'prepare', text);
+        assert.ok(failure.diagnostics.some(item => item.code === 'formula-type'), text);
+        continue;
+      }
+      const compiled = prepareOk(text, ctx);
+      assert.deepEqual(compiled.prepared.type, expected[1], text);
+      assert.equal(evalWith(compiled, row.cells), expected[0], text);
+    }
+  }
+
+  // Cross-currency money and mixed extrema are rejected in both operand orders.
+  for (const text of [
+    '[usd] + [eur]', '[usd] - [eur]', '[usd] * [eur]', '[usd] / [eur]',
+    'MIN([usd], [eur])', 'MAX([usd], [eur])',
+    'MIN([usd], [quota])', 'MIN([quota], [usd])', 'MAX([usd], [quota])', 'MAX([quota], [usd])',
+    'MIN([usd], 1)', 'MAX(1, [usd])',
+  ]) {
+    const failure = prepareFail(text, ctx);
+    assert.equal(failure.stage, 'prepare', text);
+    assert.ok(failure.diagnostics.some(item => item.code === 'formula-type'), text);
+  }
+  for (const text of ['MIN([usd], [approved])', 'MAX([note], [usd])']) {
+    const failure = prepareFail(text, ctx);
+    assert.equal(failure.stage, 'prepare', text);
+    assert.match(failure.diagnostics[0].message, /requires numeric operands/);
+  }
+
+  // Fixed values, globals and invariant columns use the same rules.
+  const fixedRight = prepareOk('MONEY(10, "USD") - [usd]', ctx);
+  assert.deepEqual(fixedRight.prepared.type, usd);
+  assert.equal(evalWith(fixedRight, { usd: 4 }), 6);
+  const globalLeft = prepareOk('{global_ratio} + [usd]', ctx);
+  assert.deepEqual(globalLeft.prepared.type, usd);
+  assert.equal(evalWith(globalLeft, { usd: 10 }), 10.6);
+  assert.equal(evalWith(prepareOk('MIN(MONEY(10, "USD"), [usd])', ctx), { usd: 4 }), 4);
+  assert.equal(evalWith(prepareOk('MAX([usd], MONEY(4, "USD"))', ctx), { usd: 10 }), 10);
+
+  // Extrema propagate nulls, skip the second operand after a null left operand, and keep division warnings.
+  assert.equal(evalWith(prepareOk('MIN([usd], [usd2])', ctx), { usd: null, usd2: 3 }), null);
+  assert.equal(evalWith(prepareOk('MAX([usd], [usd2])', ctx), { usd: 3, usd2: null }), null);
+  const guardedReader = id => { if (id === 'usd2') throw new Error('skipped column read'); return null; };
+  assert.equal(evaluateFormula(prepareOk('MIN([usd], [usd2])', ctx).prepared, guardedReader), null);
+  const warning = createFormulaWarningCollector('out');
+  assert.equal(evalWith(prepareOk('[usd] / [score]', ctx, { outputColumn: 'out' }), { usd: 10, score: 0 },
+    { warnings: warning, row: 'r1' }), null);
+  assert.deepEqual(warning.warnings(), [{ code: 'division-by-zero', count: 1, columnId: 'out' }]);
+
+  // Comparisons, range cutoffs and branch results keep their stricter matching rules.
+  for (const [text, pattern] of [
+    ['[usd] > [quota]', /same unit or currency/],
+    ['[usd] == [quota]', /matching types and currencies/],
+    ['IF(TRUE, [usd], [quota])', /share a type and currency/],
+    ['RANGE([usd], 10, 1, 0)', /cutoffs must match/],
+    ['RANGE([quota], 0.5, [usd], [quota])', /share a type and currency/],
+  ]) {
+    const failure = prepareFail(text, ctx);
+    assert.equal(failure.stage, 'prepare', text);
+    assert.match(failure.diagnostics[0].message, pattern, text);
+  }
 });
 
 test('evaluation is lazy, propagates missing values, reports warnings once per row/code, and warns only for executed branches', () => {

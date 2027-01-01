@@ -8,7 +8,7 @@ export type FormulaType =
 
 export type FormulaUnaryOperation = 'negate' | 'abs' | 'square' | 'sqrt' | 'not';
 export type FormulaBinaryOperation =
-  | 'add' | 'subtract' | 'multiply' | 'divide' | 'power' | 'root'
+  | 'add' | 'subtract' | 'multiply' | 'divide' | 'min' | 'max' | 'power' | 'root'
   | 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'ne' | 'and' | 'or';
 
 export interface FormulaFixedRatio { readonly kind: 'fixed'; readonly type: 'ratio'; readonly value: number }

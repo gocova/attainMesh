@@ -2,6 +2,18 @@
 
 This tracks executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_03 · Prompt 01
+
+**Status** — Implemented and independently reviewed in the working tree. Prompts 02–04 remain pending.
+
+**Source** — [Relax arithmetic and add formula extrema](impl/270101_03-relaxed_arithmetic/01-arithmetic-and-extrema.md).
+
+- Calculated formulas, legacy validation, and editor guidance share `calculationUnit`. Mixed ratio and money support all four arithmetic operations. Money divided by ratio returns money. Ratio divided by money and same-currency money divided by money return ratios. Cross-currency money remains invalid.
+- Added binary `MIN` and `MAX` for matching numeric types and currencies. Structured and Text support nested extrema, compatibility-aware completion, tracing, and canonical copy and paste. General columnar operators retain `arithmeticUnit`.
+- The review aligned Text completion and Structured wrapping with formula validation and exercised the Attainment → Amplified chain through the Structured controls. Batched and single-world execution matched values, units, nulls, and warning attribution before worker summarization. The production diff contains no test-only code.
+- Typecheck, production build, diff check, 129 affected Node tests, and 51 affected Chromium tests passed.
+- The 10,000-row × 8-world benchmark measured 21.51 → 21.31 ms median and 2,160,000 B tracked peak on both builds. Fixture A retained its 147.0× charged-peak backing reduction against `aef1523`. The 100× full-path speed and whole-browser memory targets remain open. [Prompt 01 review and reproduction](impl/270101_03-relaxed_arithmetic/01-progress.md#independent-review)
+
 ## Current simulation performance review
 
 **Status** — Benchmarked against frozen cumulative baseline `aef1523`; the 100× full-path speed and whole-browser memory targets remain open.

@@ -29,7 +29,20 @@ test('expectation guidance describes allowed values, placeholders and operator r
   assert.equal(requirementText({ type: 'money', currency: 'EUR' }), 'requires a money (EUR) result');
   assert.equal(describeType({ type: 'ratio' }), 'ratio');
   assert.equal(operationExample('multiply'), '[Revenue] * 2');
+  assert.equal(operationExample('min'), 'MIN([Revenue], [Cost])');
+  assert.equal(operationExample('max'), 'MAX([Revenue], [Cost])');
   assert.equal(operationExample('not'), 'NOT [Flag]');
+  assert.equal(focusGuidance({ operation: 'add', sibling: 'ratio', side: 'right' }),
+    'Pick a ratio or money column, or enter a number.');
+  assert.equal(focusGuidance({ operation: 'min', sibling: 'USD', side: 'right' }),
+    'Pick a money (USD) column.');
+  assert.equal(focusGuidance({ operation: 'min', sibling: 'ratio', side: 'left' }),
+    'Pick a ratio column or enter a number.');
+  assert.equal(allowedValueText({ operation: 'divide', sibling: 'ratio', side: 'left' }),
+    'a number or money in any currency');
+  assert.equal(allowedValueText({ operation: 'min', sibling: 'USD', side: 'right' }), 'money (USD)');
+  assert.equal(columnPlaceholder({ operation: 'add', sibling: 'ratio', side: 'left' }),
+    'Pick a ratio or money column');
 });
 
 test('diagnostics include offending text, correction and character span for parse errors', () => {
@@ -69,14 +82,31 @@ test('comparison output is inferred as Boolean', () => {
   assert.equal(prepared.prepared.type.type, 'boolean');
 });
 
-test('unit correction does not recommend multiplying two money values', () => {
-  const parsed = parseFormula('[Quota] * MONEY(1, "USD")');
-  assert.equal(parsed.ok, true);
-  const bound = bindFormula(parsed.raw, context);
-  assert.equal(bound.ok, true);
-  const prepared = prepareFormula(bound.expression, context);
-  assert.equal(prepared.ok, false);
-  const formatted = formatFormulaDiagnostic(prepared.diagnostics[0], { expression: bound.expression, root: bound.expression, context });
-  assert.match(formatted, /compatible units or currencies for this operation/);
-  assert.doesNotMatch(formatted, /same unit or currency/);
+test('same-currency money products prepare while incompatible currencies and mixed extrema keep located corrections', () => {
+  const product = '[Quota] * MONEY(1, "USD")';
+  const parsedProduct = parseFormula(product);
+  assert.equal(parsedProduct.ok, true);
+  const boundProduct = bindFormula(parsedProduct.raw, context);
+  assert.equal(boundProduct.ok, true);
+  const preparedProduct = prepareFormula(boundProduct.expression, context);
+  assert.equal(preparedProduct.ok, true);
+  assert.deepEqual(preparedProduct.prepared.type, { type: 'money', currency: 'USD' });
+
+  for (const [text, message, correction] of [
+    ['[Quota] * MONEY(1, "EUR")', /incompatible units or currencies for multiply/, /compatible units or currencies/],
+    ['MIN([Quota], 1)', /same unit or currency/, /same unit or currency/],
+  ]) {
+    const parsed = parseFormula(text);
+    assert.equal(parsed.ok, true, text);
+    const bound = bindFormula(parsed.raw, context);
+    assert.equal(bound.ok, true, text);
+    const prepared = prepareFormula(bound.expression, context, { spans: bound.spans });
+    assert.equal(prepared.ok, false, text);
+    const formatted = formatFormulaDiagnostic(prepared.diagnostics[0], {
+      expression: bound.expression.right, root: bound.expression, context,
+    });
+    assert.match(formatted, message, text);
+    assert.match(formatted, correction, text);
+    assert.match(formatted, /\(characters \d+–\d+\)/, text);
+  }
 });

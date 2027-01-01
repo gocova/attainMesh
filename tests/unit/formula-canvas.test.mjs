@@ -47,6 +47,8 @@ test('structured formatting keeps explicit grouping around composite operands', 
   assert.equal(formatStructuredFormula(add, context), '[Revenue] + ([Cost] * 2)');
   const squareRoot = { kind: 'unary', operation: 'sqrt', operand: binary('add', column('units'), fixed(1)) };
   assert.equal(formatStructuredFormula(squareRoot, context), 'SQRT(([Units] + 1))');
+  const extrema = binary('min', binary('max', column('revenue'), column('cost')), column('units'));
+  assert.equal(formatStructuredFormula(extrema, context), 'MIN((MAX([Revenue], [Cost])), [Units])');
 
   const conditional = {
     kind: 'conditional',
