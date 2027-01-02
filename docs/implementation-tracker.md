@@ -2,6 +2,19 @@
 
 This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl/README-261227.md) and [v0.4 implementation plan](impl/README-261226.md). Use the linked stage ledgers for decisions, reproducible commands and gate evidence.
 
+## v0.5 · Set 270101_0f · General improvements
+
+**Status** — Implementation prompts prepared. Application changes and performance verification are pending.
+
+| Prompt | Planned change |
+| --- | --- |
+| [01. Node badges, Inspector header, and graph input picking](impl/270101_0f-general_improvements/01-node-identity-and-inspector.md) | Share stable node numbers across both node kinds, consolidate Inspector headers, and let users pick compatible graph inputs. |
+| [02. Node removal and consumer repair](impl/270101_0f-general_improvements/02-node-removal-and-repair.md) | Start with confirmed deletion of unused nodes. Follow with single-node removal that highlights disconnected consumers until repair. |
+| [03. New table, CSV replacement, and world preview removal](impl/270101_0f-general_improvements/03-table-workflows.md) | Create sized tables in the Inspector, replace sources only when all affected live branches can refresh, and retire the dedicated preview while preserving active draw, simulation, and replay. |
+| [04. Operator improvements](impl/270101_0f-general_improvements/04-operators.md) | Add generated-value display precision, formula concatenation, text Contains, and a sortable Select columns Inspector. |
+
+Compare surviving workflows against the stage-start baseline and preserve demonstrated fixture gains. The 100× speed and whole-browser memory objectives remain open. [Stage plan and performance gates](impl/270101_0f-general_improvements/README.md#speed-and-memory-gates)
+
 ## v0.5 · Set 270101_0b · Formula authoring and Inspector consistency
 
 **Status** — Prompt 01 is committed in `f113584`, Prompt 02 in `fc7cfce`, Prompt 03 in `00eeddf`, and Prompt 04 is implemented and independently reviewed in the working tree.
