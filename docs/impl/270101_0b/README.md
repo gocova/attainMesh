@@ -13,4 +13,4 @@ Run one prompt at a time in order. Use Yarn and run only affected tests, selecti
 
 Record each executed prompt, exact commands and results, deviations, and any remaining checks in this set's `STATUS.md`. Update the [implementation tracker](../../implementation-tracker.md) after each prompt with its direct source link and observed results. For a documentation-only change, verify the changed links and run `git diff --check`.
 
-**Status** — Prompt 01 is committed in `f113584`, Prompt 02 in `fc7cfce`, and Prompt 03 is implemented and independently reviewed in the working tree. Prompt 04 is pending. [Stage ledger](STATUS.md)
+**Status** — Prompts 01–03 are committed in `f113584`, `fc7cfce`, and `00eeddf`. Prompt 04 is implemented and independently reviewed in the working tree. [Stage ledger](STATUS.md)

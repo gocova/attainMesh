@@ -45,22 +45,37 @@ test('operator toolbar covers the registry and configures an executable graph', 
   for (const operator of operatorCatalog.filter(item => item.operation !== 'table.group-by')) {
     await toolbar.getByRole('button', { name: 'Add ' + operator.label.toLowerCase(), exact: true }).click();
     await expect(graph.getByRole('button', { pressed: true })).toContainText(operator.label);
+    const panel = page.getByRole('complementary', { name: 'Inspector' });
+    const program = panel.getByRole('combobox', { name: 'Program', exact: true });
+    if (operator.usesProgramEditor) await expect(program, operator.operation).toBeVisible();
+    else await expect(program, operator.operation).toHaveCount(0);
+    const jsonFields = panel.getByRole('textbox', { name: /parameters \(JSON\)$/i });
     if (operator.operation === 'table.filter') {
       await expect(page.getByRole('region', { name: 'Filter settings' })).toBeVisible();
+      await expect(jsonFields).toHaveCount(0);
       continue;
     }
     if (operator.operation === 'table.generate-column') {
       await expect(page.getByRole('form', { name: 'Generate column settings' })).toBeVisible();
+      await expect(jsonFields).toHaveCount(0);
       continue;
     }
     if (operator.operation === 'table.calculate-column') {
       await expect(page.getByRole('form', { name: 'Calculated column settings' })).toBeVisible();
+      await expect(jsonFields).toHaveCount(0);
       continue;
     }
     const settings = operator.operation.startsWith('table.') &&
       !['table.source', 'table.lookup', 'table.view', 'table.column'].includes(operator.operation)
       ? page.getByRole('region', { name: 'Table operator settings' }) : inspector;
-    await expect(settings.getByRole('heading')).toBeVisible();
+    await expect(settings.getByRole('heading', { name: operator.label, exact: true })).toBeVisible();
+    if (operator.usesJsonParameters) {
+      const revision = settings.getByRole('combobox', { name: 'Input revision', exact: true });
+      if (await revision.count() && !await revision.inputValue()) await revision.selectOption({ index: 1 });
+      await expect(jsonFields, operator.operation).toBeEditable();
+    } else {
+      await expect(jsonFields, operator.operation).toHaveCount(0);
+    }
   }
   await toolbar.getByRole('button', { name: 'Add constant', exact: true }).click();
   await inspector.getByLabel('Node name').fill('Adjustment');

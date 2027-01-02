@@ -17,6 +17,53 @@ export function tableCommandDraft(operation: string) {
   return Object.hasOwn(tableCommandDrafts, operation) ? tableCommandDrafts[operation as keyof typeof tableCommandDrafts] : undefined;
 }
 
+const tableConfigurationOperations = new Set([
+  'table.resize', 'table.join', 'table.concat', 'table.sort-rows', 'table.generate-column',
+]);
+
+/** The editor opened by creating a new operator from the rail. */
+export function operatorCreationRoute(operation: string): 'program' | 'table-command' | 'table-configuration' | 'cell-batch' {
+  if (operation === 'table.edit-cells') return 'cell-batch';
+  if (tableConfigurationOperations.has(operation)) return 'table-configuration';
+  if (operation === 'table.group-by' || tableCommandDraft(operation)) return 'table-command';
+  return 'program';
+}
+
+const programParameterDefaults: Readonly<Record<string, object>> = {
+  constant: { constant: { value: 0, unit: 'ratio' } },
+  source: { column: '' },
+  'table.column': { column: '' },
+  publish: {},
+  consume: { publicationName: '', publicationScope: '' },
+  lookup: { lookup: { target: { id: '', keys: [] }, keys: [], missing: 'null' } },
+  'table.lookup': { tableLookup: { leftKey: '', rightKey: '', columns: [], missing: 'null' } },
+  allocate: { relationship: { target: { id: '', keys: [] }, links: [], missing: 'error' } },
+  'group.sum': { relationship: { target: { id: '', keys: [] }, links: [], missing: 'error' } },
+  'allocate.table': { tableRelationship: { target: { id: '', keys: [] }, sourceKey: '', targetKey: '', weight: '', missing: 'error' } },
+  'group.sum.table': { tableRelationship: { target: { id: '', keys: [] }, sourceKey: '', targetKey: '', missing: 'error' } },
+};
+
+/** Defaults for the program Inspector, including older program nodes with table commands. */
+export function defaultProgramParameters(operation: string): object | undefined {
+  const command = tableCommandDraft(operation);
+  if (command) return { command };
+  return Object.hasOwn(programParameterDefaults, operation) ? programParameterDefaults[operation] : undefined;
+}
+
+/** The editor family a table command uses once its input revision is chosen. */
+export function tableCommandEditorMode(kind: TableCommand['kind']): 'filter' | 'row' | 'json' | undefined {
+  if (kind === 'filter') return 'filter';
+  if (kind === 'add-row' || kind === 'remove-row') return 'row';
+  if (kind === 'calculate-column') return undefined;
+  return Object.hasOwn(tableCommandDrafts, `table.${kind}`) ? 'json' : undefined;
+}
+
+/** The rail follows the creation route even when a saved program node uses another editor. */
+function operatorUsesJsonParameters(operation: string): boolean {
+  const command = tableCommandDraft(operation);
+  return command ? tableCommandEditorMode(command.kind) === 'json' : defaultProgramParameters(operation) !== undefined;
+}
+
 export const entityInputOperators = new Set(['allocate', 'allocate.table', 'group.sum', 'group.sum.table', 'lookup']);
 
 const labels: Record<string, string> = {
@@ -40,6 +87,8 @@ export const operatorGroups = [
   items: group.operations.map(operation => ({
     operation, color: group.color,
     label: labels[operation] ?? operation.replace(/^table\./, '').replaceAll('-', ' ').replace(/^./, char => char.toUpperCase()),
+    usesProgramEditor: operatorCreationRoute(operation) === 'program',
+    usesJsonParameters: operatorUsesJsonParameters(operation),
   })),
 }));
 

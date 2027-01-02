@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { Edge, EdgeId, GeneratorId, Node, NodeId, Port, PortId, Program, ProgramId, Project, TableId } from '../model/project.ts';
-import { operatorDetails, tableCommandDraft } from './operator-catalog.ts';
+import { defaultProgramParameters, operatorDetails } from './operator-catalog.ts';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import { visibleColumns } from '../model/table.ts';
 import { revisionLabels } from '../model/table-history.ts';
@@ -9,18 +9,6 @@ type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);
 const numericTypes = ['ratio', 'money'] as const;
 const tableOutput = (operation: string) => operation.startsWith('table.') && operation !== 'table.column';
-const settings: Record<string, object> = {
-  constant: { constant: { value: 0, unit: 'ratio' } },
-  source: { column: '' }, 'table.column': { column: '' },
-  consume: { publicationName: '', publicationScope: '' },
-  lookup: { lookup: { target: { id: '', keys: [] }, keys: [], missing: 'null' } },
-  'table.lookup': { tableLookup: { leftKey: '', rightKey: '', columns: [], missing: 'null' } },
-};
-for (const operation of ['allocate', 'group.sum']) {
-  settings[operation] = { relationship: { target: { id: '', keys: [] }, links: [], missing: 'error' } };
-  settings[operation + '.table'] = { tableRelationship: { target: { id: '', keys: [] }, sourceKey: '', targetKey: '',
-    ...(operation === 'allocate' ? { weight: '' } : {}), missing: 'error' } };
-}
 type Connection = { table: TableId; revision?: string } | { node: NodeId; port: PortId };
 type Save = (node: Node, program: Program, edges: readonly Edge[]) => Program;
 
@@ -43,10 +31,7 @@ export default function OperatorInspector(props: {
 }) {
   const existing = createMemo(() => props.project.programs.find(program => program.nodes.some(node => node.id === props.id)));
   const label = () => operatorDetails(props.operation)?.label ?? props.operation;
-  const defaults = createMemo(() => {
-    const command = tableCommandDraft(props.operation);
-    return command ? { command } : settings[props.operation];
-  });
+  const defaults = createMemo(() => defaultProgramParameters(props.operation));
   const inputPorts = createMemo(() => {
     if (props.node) return props.node.ports.filter(port => port.direction === 'input');
     const operation = props.operation;
@@ -202,7 +187,7 @@ export default function OperatorInspector(props: {
       </select></label>
       <label>Stream ID <input value={stream()} onInput={event => setStream(event.currentTarget.value)} /></label>
     </Show>
-    <Show when={props.operation === 'publish' || defaults() || Object.keys(props.node?.execution?.params ?? {}).length}>
+    <Show when={defaults() || Object.keys(props.node?.execution?.params ?? {}).length > 0}>
       <label>Parameters (JSON) <textarea rows="8" value={parameters()} onInput={event => setParameters(event.currentTarget.value)} /></label>
       <Show when={props.operation.startsWith('table.') || props.operation === 'source'}>
         <details><summary>Table and column IDs</summary><For each={props.project.tables}>{table =>

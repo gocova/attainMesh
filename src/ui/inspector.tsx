@@ -8,8 +8,9 @@ import type { ComponentProps } from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import GroupInspector from './group-inspector.tsx';
 import FilterInspector from './filter-inspector.tsx';
-import type { tableCommandDraft } from './operator-catalog.ts';
-import { isCalculatedColumn, isInternalColumn, orderWithInternalColumns, visibleColumns, type TableCommand } from '../model/table.ts';
+import { tableCommandEditorMode, type tableCommandDraft } from './operator-catalog.ts';
+import type { TableCommand } from '../model/table.ts';
+import { isCalculatedColumn, isInternalColumn, orderWithInternalColumns, visibleColumns } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
 import { OperatorIcon } from './operator-icons.tsx';
 import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
@@ -138,11 +139,11 @@ export default function Inspector(props: {
   }</Show>;
   const filterCommand = () => {
     const command = props.tableOperator?.command;
-    return command?.kind === 'filter' ? command : undefined;
+    return command && tableCommandEditorMode(command.kind) === 'filter' ? command as Extract<TableCommand, { kind: 'filter' }> : undefined;
   };
   const rowCommand = () => {
     const command = props.tableOperator?.command;
-    return command?.kind === 'add-row' || (command?.kind === 'remove-row' && 'rowId' in command) ? command : undefined;
+    return command && tableCommandEditorMode(command.kind) === 'row' && 'rowId' in command ? command : undefined;
   };
   const worldReplay = () => <Show when={props.simulation}>{run => <section aria-label="World replay">
       <h3>Selected world</h3>

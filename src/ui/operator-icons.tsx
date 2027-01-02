@@ -29,10 +29,18 @@ export function OperatorToolbar(props: { enabled: boolean; canEditCells: boolean
       <For each={operatorGroups}>{group =>
         <div class="operator-group" role="group" aria-label={group.label}>
           <span class="operator-group-label" aria-hidden="true">{group.label}</span>
-          <div class="operator-buttons"><For each={group.items}>{item =>
-            <button aria-label={`Add ${item.label.toLowerCase()}`} title={item.label} disabled={!props.enabled || (item.operation === 'table.edit-cells' && !props.canEditCells)}
-              onClick={() => props.create(item.operation)}><OperatorIcon operation={item.operation} /></button>
-          }</For></div>
+          <div class="operator-buttons"><For each={group.items}>{item => {
+            const description = [
+              item.usesProgramEditor ? 'Opens the Program Inspector' : '',
+              item.usesJsonParameters ? 'Uses JSON parameters' : '',
+            ].filter(Boolean).join('. ');
+            return <button aria-label={`Add ${item.label.toLowerCase()}`}
+              class={[item.usesProgramEditor && 'operator-button-program', item.usesJsonParameters && 'operator-button-json'].filter(Boolean).join(' ')}
+              title={description ? `${item.label} · ${description}` : item.label}
+              aria-description={description || undefined}
+              disabled={!props.enabled || (item.operation === 'table.edit-cells' && !props.canEditCells)}
+              onClick={() => props.create(item.operation)}><OperatorIcon operation={item.operation} /></button>;
+          }}</For></div>
         </div>
       }</For>
     </div>

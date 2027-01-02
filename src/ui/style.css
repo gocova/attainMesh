@@ -205,8 +205,15 @@ caption { font-weight: 700; }
 .operator-group-label { display: block; margin-bottom: 4px; color: #526776; font-size: 10px; font-weight: 650; line-height: 1.2; }
 .operator-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
 .operator-buttons button { display: grid; place-items: center; min-height: 28px; padding: 3px; border-color: transparent; background: #f5f8fa; }
+.operator-buttons button.operator-button-program { position: relative; }
+.operator-button-program::before {
+  content: ""; position: absolute; inset-inline-start: 2px; inset-block: 5px;
+  border-inline-start: 3px solid #234861; border-radius: 2px; pointer-events: none;
+}
+.operator-buttons button.operator-button-json { background: #d6e4f2; }
 .operator-buttons button:not(:disabled):hover { border-color: #57999b; }
-.operator-buttons button:focus-visible { outline-offset: -2px; }
+.operator-buttons button.operator-button-json:not(:disabled):hover { background: #c6d8ec; }
+.operator-buttons button:focus-visible { outline-color: #15566a; outline-offset: -2px; }
 .operator-buttons button:disabled { opacity: .45; }
 .operator-icon { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -.2em; flex: none; }
 button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline-end: .3em; }

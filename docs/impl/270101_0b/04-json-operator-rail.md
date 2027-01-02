@@ -8,6 +8,8 @@ Give each operator button in the toolbar rail a darker background when its curre
 2. Ground classification in the existing editor decision or shared catalog metadata used by it. Avoid a separate styling allowlist that can drift from what the editor actually presents. Numeric source and Constant are starting examples for program JSON, and Select columns is a starting example for table JSON. Calculated column, Generate column, Filter, and Group by keep their standard background when their current flows contain no JSON field.
 3. Apply a darker background only to the relevant operator buttons. Retain the existing icon art, group colors, labels, contrast, focus indication, hover and disabled semantics. Provide a short discoverable explanation such as “Uses JSON parameters” for hover and assistive technology while preserving the button's accessible action name. Keep the rail's dimensions, grouping, scrolling, shortcuts, and draft routing.
 
+4. Mark every operator that opens the Program Inspector with a separate leading-edge bar. Use the same creation routes as the rail click handler. Add shows the bar with the standard background. Constant shows both the bar and the darker JSON background. Select columns shows only the darker background. Include the Program Inspector destination in the tooltip and accessible description.
+
 ## Acceptance and focused verification
 
 - Record the audited JSON entries and their existing destinations in the stage ledger. Verify that JSON buttons are visibly darker than the standard buttons in the same rail, with legible icons and distinguishable hover, keyboard focus, and disabled states.

@@ -10,7 +10,7 @@ import { generatorVariableErrors, type GeneratorCommand } from '../model/generat
 import { getTableRevision, isSourceEditLineage, revisionLabels, type TableRevision } from '../model/table-history.ts';
 import { simulationLimits } from '../services/simulation-protocol.ts';
 import { isCalculatedColumn, visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
-import { entityInputOperators, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
+import { entityInputOperators, operatorCreationRoute, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
 import { OperatorIcon, OperatorToolbar, WorkspaceIcon } from './operator-icons.tsx';
 import { openCellBatch, stageCellEdits, cellBatchChanged, cellBatchBranches, type CellBatch } from '../application/cell-batch.ts';
 import { createSimulationRun } from '../application/simulation-run.ts';
@@ -590,7 +590,8 @@ function App() {
     setGeneratorInspection(undefined);
     setFilterHandoff(undefined);
     const id = crypto.randomUUID() as NodeId;
-    if (operation === 'table.edit-cells') {
+    const route = operatorCreationRoute(operation);
+    if (route === 'cell-batch') {
       workspace.selectRevision(revision.tableId, revision.id, 'edit');
       resetNavigationUI();
       if (startBatch(revision.tableId, revision.id)) {
@@ -599,11 +600,10 @@ function App() {
       }
       return;
     }
-    const transform = operation === 'table.resize' || operation === 'table.join' || operation === 'table.concat' || operation === 'table.sort-rows' || operation === 'table.generate-column';
-    const tableCommand = transform || operation === 'table.group-by' || !!tableCommandDraft(operation);
     const sourceRows = operation === 'table.add-row' || operation === 'table.remove-row';
     const canUseRevision = !upstream && (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id));
-    const tableInput = tableCommand ? { revision: transform || canUseRevision ? revision.id : undefined } : undefined;
+    const tableInput = route === 'program' ? undefined
+      : { revision: route === 'table-configuration' || canUseRevision ? revision.id : undefined };
     let upstreamId = upstream?.id;
     if (upstreamId && entityInputOperators.has(operation)) {
       upstreamId = workspace.entityUpstream(revision.tableId, revision.id, upstreamId);

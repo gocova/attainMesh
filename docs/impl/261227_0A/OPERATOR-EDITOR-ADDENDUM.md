@@ -30,13 +30,15 @@ An explicit revision binding on a program operator pins that revision for later 
 
 ## Left rail and shared SVG icons
 
-The operator rail sits to the left of the main Table and Graph workspace. It stays available when the graph pane is minimized and sticks near the top as the workspace scrolls. The rail scrolls independently when the viewport is too short to display all 36 operators.
+The operator rail sits to the left of the main Table and Graph workspace. It stays available when the graph pane is minimized and sticks near the top as the workspace scrolls. The rail scrolls independently when the viewport is too short to display all 42 operators.
 
 The rail follows the supplied SVG sheet's order and colors. Its groups are **Sources and output**, **Math**, **Logic**, **Allocation and lookup**, and **Rows and columns**. The app bundles the SVG artwork as a local sprite with one symbol per operator ID. The operator catalog supplies the group, label, and color. [SVG sprite](../../../src/ui/operator-icons.svg) · [Operator catalog](../../../src/ui/operator-catalog.ts)
 
 The same symbols appear on draft and saved graph nodes, in breadcrumbs and Inspector headings, and on corresponding spreadsheet controls. The Filter funnel, for example, uses the same symbol in the rail, on a Filter node, and in the column header. Quick and the project tree also reuse the matching table and generator icons. Icons are decorative where the control or surrounding text already provides an accessible name.
 
-A rail button gets a darker background when its current creation flow exposes editable JSON parameters, including editors that also have typed controls. Classify the button by the editor reached after any required input selection. Preserve its icon, accessible name, enabled state, and route. Provide a short explanation for users who cannot distinguish the background alone. [JSON rail prompt](../270101_0b/04-json-operator-rail.md)
+A rail button gets a darker background when its current creation flow exposes editable JSON parameters, including editors that also have typed controls. Classify the button by the editor reached after any required input selection. Preserve its icon, accessible name, enabled state, and route. The tooltip and accessible description explain **Uses JSON parameters**. Keep the keyboard outline legible against both button backgrounds. Older saved program nodes still expose their applicable default or saved parameters in the program Inspector.
+
+A short bar on the leading edge of a rail button identifies an operator that opens the Program Inspector. The tooltip and accessible description name that destination. The bar and the JSON background can appear together. In the Program Inspector, **Program kind** appears when the user chooses **New program**. [JSON rail prompt](../270101_0b/04-json-operator-rail.md)
 
 ## Verification
 
