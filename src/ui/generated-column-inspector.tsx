@@ -5,6 +5,8 @@ import { compatibleVariable, parameterAddress } from '../model/generator.ts';
 import type { Column, ColumnId, ProjectVariable } from '../model/project.ts';
 import { NumberField, Preview } from './generator-editor.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import GraphPickButton, { syncGraphInputSelect } from './graph-pick-button.tsx';
+import type { GraphPickController } from './graph-picking.ts';
 
 export interface GenerateSettings {
   readonly key: string;
@@ -15,6 +17,7 @@ export interface GenerateSettings {
   readonly variables: readonly ProjectVariable[];
   readonly redraw?: () => void;
   readonly drawStatus?: string;
+  readonly graphPick?: GraphPickController;
   save(input: string, recipe: GenerateColumn): void;
   cancel(): void;
 }
@@ -39,6 +42,9 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
   let nameInput: HTMLInputElement | undefined;
   let errorElement: HTMLParagraphElement | undefined;
   const columns = () => props.settings.revisions.find(revision => revision.id === input())?.columns ?? [];
+  const revisionIds = createMemo(() => new Set(props.settings.revisions.map(revision => revision.id)));
+  let inputSelect!: HTMLSelectElement;
+  syncGraphInputSelect(() => inputSelect, input, () => props.settings.revisions);
   const preview = createMemo(() => {
     try {
       for (const [key, mode] of Object.entries(modes())) {
@@ -180,9 +186,14 @@ export default function GenerateColumnInspector(props: { settings: GenerateSetti
       <div class="prompt-actions"><button type="button" onClick={() => props.settings.redraw!()}>Generate new draw</button></div>
     </Show>
     <Show when={props.settings.drawStatus}><p role="status">{props.settings.drawStatus}</p></Show>
-    <label>Input A <select aria-label="Input A" value={input()} onChange={event => setInput(event.currentTarget.value)}>
-      <For each={props.settings.revisions}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
-    </select></label>
+    <div class="input-with-pick">
+      <label>Input A <select ref={inputSelect} aria-label="Input A" onChange={event => setInput(event.currentTarget.value)}>
+        <For each={props.settings.revisions}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
+      </select></label>
+      <GraphPickButton controller={props.settings.graphPick} fieldLabel="Input A"
+        acceptsRevision={revision => revisionIds().has(revision.id)}
+        onPickRevision={revision => setInput(revision.id)} returnFocus={() => inputSelect} />
+    </div>
     <label>Output column name <input ref={nameInput} value={name()}
       aria-invalid={nameError() ? 'true' : undefined} aria-describedby={nameError() ? 'generate-column-name-error' : undefined}
       onInput={event => { setName(event.currentTarget.value); setNameError(''); }} /></label>

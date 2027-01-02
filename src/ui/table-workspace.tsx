@@ -1,12 +1,14 @@
 import TableWorldPreview, { type TablePreviewSettings } from './table-world-preview.tsx';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import type { ActiveDrawState } from '../application/active-draw.ts';
-import type { ColumnId, Draft, InputTable, NodeId, RowKey, TableId } from '../model/project.ts';
+import type { ColumnId, Draft, InputTable, Node, NodeId, Port, RowKey, TableId } from '../model/project.ts';
 import { visibleColumns, type TableCommand } from '../model/table.ts';
-import { getTableRevision, revisionLabels, type TableRevision } from '../model/table-history.ts';
+import { getTableRevision, revisionLabels, type TableNode, type TableRevision } from '../model/table-history.ts';
 import { operatorDetails } from './operator-catalog.ts';
 import { OperatorIcon, WorkspaceIcon } from './operator-icons.tsx';
 import TableEditor, { download, type CellBatchControls } from './table.tsx';
+import type { ActiveGraphPick } from './graph-picking.ts';
+import { nodeNumberLabel } from '../model/node-numbers.ts';
 
 export type WorkspaceLayout = 'both' | 'node' | 'table';
 
@@ -48,6 +50,7 @@ type Props = {
   openColumnFilter: (column: ColumnId, finish: (output?: InputTable) => void) => void;
   layout: WorkspaceLayout;
   setLayout: (layout: WorkspaceLayout) => void;
+  graphPick?: ActiveGraphPick;
 };
 
 export default function TableWorkspace(props: Props) {
@@ -55,7 +58,60 @@ export default function TableWorkspace(props: Props) {
   let tableSelector: HTMLSelectElement | undefined;
   let previewTrigger: HTMLButtonElement | undefined;
   const graph = () => props.draft?.project.tableGraph;
-  const inputLabels = createMemo(() => { const current = graph(); return current && revisionLabels(current); });
+  const inputLabels = createMemo(() => {
+    const current = graph();
+    return current && revisionLabels(current, props.draft?.project.nodeNumbering);
+  });
+  const revisionsById = createMemo(() => new Map(graph()?.revisions.map(revision => [revision.id, revision]) ?? []));
+  const numberFor = (id: NodeId) => props.draft?.project.nodeNumbering?.numbers[id];
+  const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
+  const picking = () => !!props.graphPick;
+  const compatibleRevisionIds = createMemo(() => {
+    const request = props.graphPick?.request;
+    if (!request?.acceptsRevision) return undefined;
+    const ids = new Set<string>();
+    for (const revision of graph()?.revisions ?? []) {
+      if (request.acceptsRevision(revision)) ids.add(revision.id);
+    }
+    return ids;
+  });
+  const [portChoice, setPortChoice] = createSignal<{ readonly node: Node; readonly ports: readonly Port[] }>();
+  const boundProgramInputs = createMemo(() => {
+    const bound = new Map<string, Set<string>>();
+    const add = (nodeId: string, portId: string) => {
+      const ports = bound.get(nodeId) ?? new Set<string>();
+      ports.add(portId);
+      bound.set(nodeId, ports);
+    };
+    for (const node of programs()) {
+      const tableInput = node.execution?.tableInput;
+      if (tableInput) add(node.id, tableInput.port);
+    }
+    for (const program of props.draft?.project.programs ?? []) {
+      for (const edge of program.edges) add(edge.to.node, edge.to.port);
+    }
+    return bound;
+  });
+  const programInputProblem = (node: Node) =>
+    node.ports.some(port => port.direction === 'input' && !boundProgramInputs().get(node.id)?.has(port.id));
+  const lineageInputProblem = (node: TableNode) =>
+    ((node.operation === 'join' || node.operation === 'concat') && !node.inputB) ||
+    (!!node.input && !revisionsById().has(node.input)) ||
+    (!!node.inputB && !revisionsById().has(node.inputB));
+  createEffect(() => props.graphPick?.token, () => setPortChoice(undefined));
+  createEffect(() => ({ pick: props.graphPick, choice: portChoice() }), ({ pick, choice }) => {
+    if (!pick) return;
+    const frame = requestAnimationFrame(() => {
+      viewport?.scrollIntoView({ block: 'nearest' });
+      const scope = viewport?.parentElement ?? document;
+      const target = choice
+        ? scope.querySelector<HTMLButtonElement>('.graph-port-choice')
+        : viewport?.querySelector<HTMLButtonElement>('[data-pick-compatible="true"]:not(:disabled)') ??
+          scope.querySelector<HTMLButtonElement>('.graph-pick-cancel');
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const tableNodes = createMemo(() => graph()?.nodes ?? []);
   const lineageLayout = createMemo(() => {
     const tables = props.draft?.project.tables ?? [];
@@ -71,7 +127,6 @@ export default function TableWorkspace(props: Props) {
     }
     return { placements, width: Math.max(420, columns * revisionSpacing + 40), height: tables.length * tableSpacing };
   });
-  const programs = createMemo(() => props.draft?.project.programs.flatMap(program => program.nodes) ?? []);
   const selectedProgram = () => programs().find(node => node.id === props.selected);
   const pendingLabel = () => props.pendingOperator && operatorDetails(props.pendingOperator.operation)?.label;
   const head = () => props.activeTable ? graph()?.heads[props.activeTable] : undefined;
@@ -171,6 +226,7 @@ export default function TableWorkspace(props: Props) {
     if (event.clientX >= viewport.getBoundingClientRect().left + viewport.clientWidth ||
         event.clientY >= viewport.getBoundingClientRect().top + viewport.clientHeight) return;
     const button = event.target.closest<HTMLElement>('[data-drag-node]');
+    if (props.graphPick && button) return;
     const node = button?.dataset.dragNode;
     suppressNodeClick = false;
     gesture = {
@@ -289,23 +345,60 @@ export default function TableWorkspace(props: Props) {
           <Show when={!selectedProgram() && !props.batch.current && selectedTableNode()?.command?.kind === 'group-by'}>
             <button onClick={() => openTableEditor(() => editGroup?.())}><OperatorIcon operation="table.group-by" />Edit selected grouping</button>
           </Show>
+          <Show when={props.graphPick}>{pick =>
+            <section class="graph-pick-bar" aria-label="Pick input from graph">
+              <Show when={portChoice()} fallback={<>
+                <p role="status">Pick {pick().request.fieldLabel}: choose a highlighted compatible node. Press Escape to cancel.</p>
+                <button type="button" class="graph-pick-cancel" onClick={() => pick().cancel()}>Cancel picking</button>
+              </>}>{choice => <>
+                <p role="status">Choose an output port from {nodeNumberLabel(numberFor(choice().node.id))} {choice().node.label} for {pick().request.fieldLabel}.</p>
+                <For each={choice().ports}>{port =>
+                  <button type="button" class="graph-port-choice" onClick={() => pick().pickNode(choice().node, port)}>
+                    {port.label}<small aria-hidden="true"> · {port.type}</small>
+                  </button>
+                }</For>
+                <button type="button" class="graph-pick-cancel" onClick={() => pick().cancel()}>Cancel picking</button>
+              </>}</Show>
+            </section>
+          }</Show>
           <div class={dragging() ? 'node-viewport dragging' : 'node-viewport'} ref={viewport} style={{ 'background-position': translate(pan()) }}
             onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag}
             onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
             <div class="node-canvas" style={{ translate: translate(pan()) }}>
               <div class="program-nodes"><Show when={props.pendingOperator}>{pending =>
                 <button class="graph-node" aria-pressed="true" data-drag-node={programKey(pending().id)}
+                  disabled={picking()} data-pick-compatible={picking() ? 'false' : undefined}
                   style={{ translate: translate(offset(programKey(pending().id))) }}
                   onClick={event => clickNode(event, () => { if (pending().operation !== 'table.edit-cells') props.selectProgram(pending().id); })}>
                   <strong class="operator-label"><OperatorIcon operation={pending().operation} />{pendingLabel()}</strong><small>{pending().operation === 'table.edit-cells' ? 'Edit in table' : 'Configure in Inspector'}</small>
                 </button>
-              }</Show><For each={programs()}>{node =>
-                <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"}
+              }</Show><For each={programs()}>{node => {
+                const compatible = () => !picking() || (props.graphPick!.request.compatiblePorts?.(node) ?? []).length > 0;
+                const number = () => numberFor(node.id);
+                const warning = () => programInputProblem(node);
+                const accessibleName = () => [node.operation, node.label, node.ports.map(port => port.label).join(', '),
+                  number() === undefined ? '' : nodeNumberLabel(number())].filter(Boolean).join(' ');
+                return <button class="graph-node" aria-pressed={props.selected === node.id ? "true" : "false"}
+                  aria-label={number() === undefined ? undefined : accessibleName()}
+                  disabled={picking() && !compatible()}
+                  data-pick-compatible={picking() ? String(compatible()) : undefined}
+                  data-input-warning={warning() ? 'true' : undefined}
                   data-drag-node={programKey(node.id)} style={{ translate: translate(offset(programKey(node.id))) }}
-                  onClick={event => clickNode(event, () => props.selectProgram(node.id))}>
-                  <span class="eyebrow operator-label"><OperatorIcon operation={node.operation} />{node.operation}</span><strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
-                </button>
-              }</For></div>
+                  onClick={event => {
+                    if (props.graphPick) {
+                      const ports = props.graphPick.request.compatiblePorts?.(node) ?? [];
+                      if (!ports.length) return;
+                      if (ports.length === 1) props.graphPick.pickNode(node, ports[0]);
+                      else setPortChoice({ node, ports });
+                      return;
+                    }
+                    clickNode(event, () => props.selectProgram(node.id));
+                  }}>
+                  <span class="eyebrow operator-label"><OperatorIcon operation={node.operation} /><span class="node-name">{node.operation}</span>
+                    <Show when={number() !== undefined}><span class="node-badge">{nodeNumberLabel(number())}</span></Show></span>
+                  <strong>{node.label}</strong><small>{node.ports.map(port => port.label).join(', ')}</small>
+                </button>;
+              }}</For></div>
               <Show when={tableNodes().length} fallback={<p class="muted">Create a table or import a CSV to see its lineage.</p>}>
                 <div class="lineage-canvas" style={{ width: `${lineageLayout().width}px`, height: `${lineageLayout().height}px` }}>
                   <svg aria-hidden="true" width="100%" height="100%">
@@ -330,11 +423,48 @@ export default function TableWorkspace(props: Props) {
                     const placement = () => lineageLayout().placements.get(node.output)!;
                     const parent = () => node.input ? lineageLayout().placements.get(node.input) : undefined;
                     const position = () => revisionPosition(node.output);
+                    const compatible = () => !picking() || !!compatibleRevisionIds()?.has(node.output);
+                    const number = () => numberFor(node.id);
+                    const warning = () => lineageInputProblem(node);
+                    const accessibleName = () => {
+                      const parts = [`${node.label ?? label(node.operation)} revision ${placement().column + 1}`];
+                      if (node.label) parts.push(label(node.operation));
+                      if (node.input) {
+                        parts.push(`${node.inputB ? 'Table A' : 'Input'}: revision ${parent()!.column + 1}`);
+                        const right = node.inputB && inputLabels()?.get(node.inputB);
+                        if (right) parts.push(`Table B: ${right}`);
+                      } else parts.push('Table source');
+                      if (number() !== undefined) parts.push(nodeNumberLabel(number()));
+                      parts.push(placement().label);
+                      if (node.command?.kind === 'calculate-column') {
+                        parts.push(`${node.command.label}: ${'left' in node.command && node.command.left !== undefined && node.command.right !== undefined && node.command.operation !== undefined
+                          ? `${columnLabel(node.input, node.command.left)} ${node.command.operation} ${columnLabel(node.input, node.command.right)}` : 'Formula'}`);
+                      }
+                      if (node.command?.kind === 'edit-cells') {
+                        parts.push(`${node.command.edits.length} cell ${node.command.edits.length === 1 ? 'edit' : 'edits'}`);
+                      }
+                      if (node.command?.kind === 'group-by') {
+                        parts.push(`Group by ${node.command.keys.map(id => columnLabel(node.input, id)).join(', ')} · ${node.command.aggregates.length} aggregation(s)`);
+                      }
+                      return parts.join(' ');
+                    };
                     return <button class="graph-node lineage-node" data-drag-node={revisionKey(node.output)}
                       style={{ left: `${position().x}px`, top: `${position().y}px` }}
+                      disabled={picking() && !compatible()}
+                      data-pick-compatible={picking() ? String(compatible()) : undefined}
+                      data-input-warning={warning() ? 'true' : undefined}
+                      aria-label={accessibleName()}
                       aria-pressed={!props.pendingOperator && !selectedProgram() && selectedRevision() === node.output ? "true" : "false"}
-                      onClick={event => clickNode(event, () => props.selectRevision(node.tableId, node.output))}>
-                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} />{node.label ?? label(node.operation)} revision {placement().column + 1}</strong>
+                      onClick={event => {
+                        if (props.graphPick) {
+                          const revision = revisionsById().get(node.output);
+                          if (revision && compatible()) props.graphPick.pickRevision(revision);
+                          return;
+                        }
+                        clickNode(event, () => props.selectRevision(node.tableId, node.output));
+                      }}>
+                      <strong class="operator-label"><OperatorIcon operation={`table.${node.operation}`} /><span class="node-name">{node.label ?? label(node.operation)} revision {placement().column + 1}</span>
+                        <Show when={number() !== undefined}><span class="node-badge">{nodeNumberLabel(number())}</span></Show></strong>
                       <Show when={node.label}><small>{label(node.operation)}</small></Show>
                       <small>{node.input ? `${node.inputB ? 'Table A' : 'Input'}: revision ${parent()!.column + 1}` : 'Table source'}</small>
                       <Show when={node.inputB && inputLabels()?.get(node.inputB)}>{right =>

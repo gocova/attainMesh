@@ -8,6 +8,7 @@ import { createSampleDraft, fixtureService, quickGeneratorNode, sampleRequest } 
 import { defaultDistribution } from '../core/generators.ts';
 import { generatorVariableErrors, type GeneratorCommand } from '../model/generator.ts';
 import { getTableRevision, isSourceEditLineage, revisionLabels, type TableRevision } from '../model/table-history.ts';
+import { downstreamIds, type ActiveGraphPick, type GraphPickController, type GraphPickRequest } from './graph-picking.ts';
 import { simulationLimits } from '../services/simulation-protocol.ts';
 import { isCalculatedColumn, visibleCell, visibleColumns, type CellEdit, type CellEditDiagnostic, type TableCommand } from '../model/table.ts';
 import { entityInputOperators, operatorCreationRoute, operatorDetails, tableCommandDraft } from './operator-catalog.ts';
@@ -61,6 +62,69 @@ function App() {
   const [inspectorOpen, setInspectorOpen] = createSignal(false);
   const [requestedInspectorWidth, setRequestedInspectorWidth] = createSignal(INSPECTOR_DEFAULT_WIDTH);
   const [inspectorMaxWidth, setInspectorMaxWidth] = createSignal(INSPECTOR_MAX_WIDTH);
+  const [activeGraphPick, setActiveGraphPick] = createSignal<{ readonly token: number; readonly request: GraphPickRequest }>();
+  let graphPickSerial = 0;
+  const focusGraphPickReturn = (request: GraphPickRequest) => {
+    const focus = () => {
+      const target = request.returnFocus;
+      if (target?.isConnected) { target.focus(); return; }
+      const button = [...document.querySelectorAll<HTMLElement>('#inspector [data-pick-field]')]
+        .find(element => element.dataset.pickField === request.fieldLabel);
+      const control = button?.closest('.input-with-pick')
+        ?.querySelector<HTMLElement>('select:not([disabled]), input:not([disabled]), textarea:not([disabled])');
+      control?.focus();
+    };
+    requestAnimationFrame(focus);
+  };
+  const graphPickController: GraphPickController = {
+    start(request) {
+      setLayout(current => current === 'table' ? 'both' : current);
+      setInspectorOpen(true);
+      const token = ++graphPickSerial;
+      setActiveGraphPick({ token, request });
+      return () => {
+        if (activeGraphPick()?.token === token) setActiveGraphPick(undefined);
+      };
+    },
+  };
+  function finishGraphPick(apply: (request: GraphPickRequest) => void) {
+    const active = activeGraphPick();
+    if (!active) return;
+    setActiveGraphPick(undefined);
+    apply(active.request);
+    focusGraphPickReturn(active.request);
+  }
+  function cancelGraphPick() {
+    const active = activeGraphPick();
+    if (!active) return;
+    setActiveGraphPick(undefined);
+    focusGraphPickReturn(active.request);
+  }
+  createEffect(() => !inspectorOpen() || quick() || variablesOpen() || layout() === 'table', hidden => {
+    if (hidden) setActiveGraphPick(undefined);
+  });
+  createEffect(() => activeGraphPick(), active => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelGraphPick();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
+  });
+  const graphSelectionPick = (): ActiveGraphPick | undefined => {
+    const active = activeGraphPick();
+    if (!active) return;
+    return {
+      token: active.token,
+      request: active.request,
+      pickRevision: revision => finishGraphPick(request => request.onPickRevision?.(revision)),
+      pickNode: (node, port) => finishGraphPick(request => request.onPickNode?.(node, port)),
+      cancel: cancelGraphPick,
+    };
+  };
   let workspaceShell!: HTMLDivElement;
   let inspectorRail!: HTMLDivElement;
   let mainContent!: HTMLElement;
@@ -402,27 +466,41 @@ function App() {
   };
 
   const inputLabels = createMemo(() => {
-    const graph = draft()?.project.tableGraph;
-    return graph && revisionLabels(graph);
+    const project = draft()?.project;
+    return project?.tableGraph && revisionLabels(project.tableGraph, project.nodeNumbering);
   });
   const revisionLabel = (id: string, fallback: string) => inputLabels()?.get(id) ?? fallback;
 
-  const tableInputPicker = () => {
-    const pending = pendingOperator(), graph = draft()?.project.tableGraph;
-    if (!graph || !pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join' || pending.operation === 'table.concat' || pending.operation === 'table.sort-rows' || pending.operation === 'table.generate-column') return;
-    const sourceRows = pending.operation === 'table.add-row' || pending.operation === 'table.remove-row';
+  const revisionPickerOperation = createMemo(() => {
+    const pending = pendingOperator();
+    if (!pending?.tableInput || pending.operation === 'table.resize' || pending.operation === 'table.join' ||
+        pending.operation === 'table.concat' || pending.operation === 'table.sort-rows' || pending.operation === 'table.generate-column') return;
+    return pending.operation;
+  });
+  const revisionPickerOptions = createMemo(() => {
+    const graph = draft()?.project.tableGraph, operation = revisionPickerOperation();
+    if (!graph || !operation) return;
+    const sourceRows = operation === 'table.add-row' || operation === 'table.remove-row';
     const options: { id: string; label: string }[] = [];
     for (const revision of graph.revisions) {
       if (!sourceRows || isSourceEditLineage(graph, revision.tableId, revision.id)) {
         options.push({ id: revision.id, label: revisionLabel(revision.id, revision.table.label) });
       }
     }
+    return options;
+  });
+  const tableInputPicker = () => {
+    const pending = pendingOperator(), options = revisionPickerOptions();
+    if (!pending?.tableInput || !options) return;
     return {
       title: operatorDetails(pending.operation)?.label ?? pending.operation,
       selected: pending.tableInput.revision ?? '',
       options,
-      change: (id: string) => setPendingOperator(operator => operator?.id === pending.id
-        ? { ...operator, tableInput: { revision: id || undefined } } : operator),
+      change: (id: string) => {
+        const revision = id || undefined;
+        setPendingOperator(operator => operator?.id === pending.id && operator.tableInput?.revision !== revision
+          ? { ...operator, tableInput: { revision } } : operator);
+      },
       cancel: cancelOperator,
     };
   };
@@ -442,7 +520,11 @@ function App() {
     if (!kind) return;
     const options = graph.revisions.map(revision => ({ revision, label: revisionLabel(revision.id, revision.table.label) }));
     return {
-      key: pending?.id ?? revision!.id, kind, options,
+      key: pending?.id ?? revision!.id, kind, options, graphPick: graphPickController,
+      graphPickExcluded: node?.command?.kind === 'join' && !pending
+        ? () => new Set([node.output, ...downstreamIds(node.output, graph.nodes.flatMap(step =>
+          [step.input, step.inputB].flatMap(input => input === undefined ? [] : [[input, step.output] as const])))])
+        : undefined,
       inputA: pending?.tableInput?.revision ?? node?.input ?? '',
       inputB: node?.inputB,
       command: command?.kind === 'resize' || command?.kind === 'join' || command?.kind === 'concat' || command?.kind === 'sort-rows' ? command : undefined,
@@ -636,6 +718,7 @@ function App() {
       } : undefined,
       drawStatus: recipe && draw ? (draw.status === 'loading' ? 'Generating draw…' :
         draw.selections?.has(selectedRevision!.nodeId) ? `Active draw ${draw.selections.get(selectedRevision!.nodeId)}` : undefined) : undefined,
+      graphPick: graphPickController,
       save: (revision, command) => {
         const source: TableRevision | undefined = graph.revisions.find(item => item.id === revision);
         if (!source) throw new Error('Choose an input revision.');
@@ -675,7 +758,7 @@ function App() {
     const selection = pending ?? node!;
     return { project: current.project, operation: selection.operation, id: selection.id,
       activeTable: activeTable(), upstream: pending?.upstream, selectedRevision: pending?.upstreamRevision, node, save: saveOperator,
-      cancel: pending ? cancelOperator : undefined };
+      graphPick: graphPickController, cancel: pending ? cancelOperator : undefined };
   };
 
   async function run() {
@@ -966,7 +1049,7 @@ function App() {
             activeTable={activeTable()} selectTable={table => afterBatch(() => selectTableUI(table))} tableSelection={tableSelection()} pathTips={pathTips()}
             renameTable={(id, name) => { const outcome = workspace.renameTable(id, name); if (outcome.kind === 'rejected') throw new Error(outcome.message); }}
             renameNode={(id, name) => { const outcome = workspace.renameNode(id, name); if (outcome.kind === 'rejected') throw new Error(outcome.message); }}
-            layout={layout()} setLayout={setLayout}
+            layout={layout()} setLayout={setLayout} graphPick={graphSelectionPick()}
             selectRevision={(table, revision) => afterBatch(() => selectRevisionUI(table, revision))} editTable={editTable} openColumnFilter={openColumnFilter}
             openGenerateColumn={() => afterBatch(() => createOperator('table.generate-column'))}
             selectPreviewRow={(revision, row) => setGridPreviewRow(row === undefined ? undefined : { revision, row })}
@@ -1004,7 +1087,8 @@ function App() {
         <Inspector node={generatorInspection() ? undefined : selectedNode()} asset={draft()?.project.generators?.find(asset => asset.id === assetId())}
           assets={draft()?.project.generators ?? []} variables={draft()?.project.variables ?? []} binding={binding()} sources={generatorSources()} commitGenerator={editGenerator} operator={operatorSettings()} tableOperator={tableOperatorSettings()} calculation={calculationSettings()} tableTransform={tableTransformSettings()} generate={generateSettings()} cellBatch={selectedBatch()} editingCells={!!cellBatch()} pendingCellBatch={pendingOperator()?.operation === 'table.edit-cells'} tableInputPicker={tableInputPicker()} filterHandoff={filterHandoff()} group={inspectorGroup()} saveGroup={saveGroup} cancelGroup={cancelOperator}
           simulation={simulation()?.manifest} draftRevision={draft()?.revision} pendingOperator={!quick() && !!pendingOperator()} world={world()} setWorld={setWorld} replay={replay()} replayError={replayError()}
-          replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} />
+          replayWorld={() => showWorld(simulation(), replayTarget(), world(), false)} closeInspector={() => setInspectorOpen(false)}
+          nodeNumbering={draft()?.project.nodeNumbering} graphPick={graphPickController} />
       </Show>
     </div>
   </div>;

@@ -4,6 +4,9 @@ import { defaultProgramParameters, operatorDetails } from './operator-catalog.ts
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import { visibleColumns } from '../model/table.ts';
 import { revisionLabels } from '../model/table-history.ts';
+import { compatibleOutput, compatibleProgramPorts, programDownstreamNodeIds, type GraphPickController } from './graph-picking.ts';
+import { nodeLabelWithNumber } from '../model/node-numbers.ts';
+import GraphPickButton, { syncGraphInputSelect } from './graph-pick-button.tsx';
 
 type PortType = Port['type'];
 const binary = new Set(['add', 'subtract', 'multiply', 'divide', 'max', 'gt', 'gte', 'lt', 'lte', 'eq']);
@@ -11,12 +14,6 @@ const numericTypes = ['ratio', 'money'] as const;
 const tableOutput = (operation: string) => operation.startsWith('table.') && operation !== 'table.column';
 type Connection = { table: TableId; revision?: string } | { node: NodeId; port: PortId };
 type Save = (node: Node, program: Program, edges: readonly Edge[]) => Program;
-
-function compatibleOutput(input: Port, output: Port) {
-  return output.direction === 'output' && (input.type === 'table'
-    ? output.type === 'table'
-    : output.type === 'money' || output.type === 'ratio');
-}
 
 export default function OperatorInspector(props: {
   project: Project;
@@ -28,6 +25,7 @@ export default function OperatorInspector(props: {
   node?: Node;
   save: Save;
   cancel: () => void;
+  graphPick?: GraphPickController;
 }) {
   const existing = createMemo(() => props.project.programs.find(program => program.nodes.some(node => node.id === props.id)));
   const label = () => operatorDetails(props.operation)?.label ?? props.operation;
@@ -86,9 +84,16 @@ export default function OperatorInspector(props: {
   const tableRevisions = (table: TableId) => props.project.tableGraph?.revisions.filter(revision => revision.tableId === table) ?? [];
   const inputLabels = createMemo(() => {
     const graph = props.project.tableGraph;
-    return graph && revisionLabels(graph);
+    return graph && revisionLabels(graph, props.project.nodeNumbering);
   });
   const currentProgram = () => props.project.programs.find(program => program.id === programId());
+  const downstream = createMemo(() => {
+    const program = currentProgram();
+    return program ? programDownstreamNodeIds(program.nodes, program.edges, props.id) : new Set<NodeId>();
+  });
+  const candidateNodes = createMemo(() => (currentProgram()?.nodes ?? [])
+    .filter(node => node.id !== props.id && !downstream().has(node.id)));
+  const candidateIds = createMemo(() => new Set(candidateNodes().map(node => node.id)));
   let observedProgram = currentProgram();
   const newProgramId = crypto.randomUUID() as ProgramId;
   function changeProgram(id: string) {
@@ -157,26 +162,45 @@ export default function OperatorInspector(props: {
     <Show when={currentProgram()?.id === upstreamProgram()?.id && matches().length > 1 && upstream()}>{node =>
       <p class="muted">Choose a connection from {node().label}.</p>
     }</Show>
-    <For each={inputPorts()}>{(port, index) => <label>{port.label}
-      <select value={bindings()[index()]} onChange={event => {
-        const value = event.currentTarget.value;
-        setBindings(current => current.map((old, position) => position === index() ? value : old));
-      }}>
-        <option value="">Select input</option>
-        <Show when={port.type === 'table'}><For each={props.project.tables}>{table => <>
-          <option value={JSON.stringify({ table: table.id })}>{table.label} (table)</option>
-          <For each={tableRevisions(table.id)}>{revision =>
-            <option value={JSON.stringify({ table: table.id, revision: revision.id })}>{inputLabels()?.get(revision.id) ?? table.label}</option>
-          }</For>
-        </>
-        }</For></Show>
-        <For each={currentProgram()?.nodes.filter(node => node.id !== props.id)}>{node =>
-          <For each={node.ports.filter(item => compatibleOutput(port, item))}>{item =>
-            <option value={JSON.stringify({ node: node.id, port: item.id })}>{node.label} · {item.label}</option>
-          }</For>
-        }</For>
-      </select>
-    </label>}</For>
+    <For each={inputPorts()}>{(port, index) => {
+      let select!: HTMLSelectElement;
+      const compatiblePorts = (node: Node) => compatibleProgramPorts(node, port, candidateIds());
+      syncGraphInputSelect(() => select, () => bindings()[index()] ?? '', () => ({
+        nodes: candidateNodes(),
+        tables: port.type === 'table' ? props.project.tables : undefined,
+        revisions: port.type === 'table' ? props.project.tableGraph?.revisions : undefined,
+      }));
+      return <div class="input-with-pick">
+        <label>{port.label}
+          <select ref={select} onChange={event => {
+            const value = event.currentTarget.value;
+            setBindings(current => current.map((old, position) => position === index() ? value : old));
+          }}>
+            <option value="">Select input</option>
+            <Show when={port.type === 'table'}><For each={props.project.tables}>{table => <>
+              <option value={JSON.stringify({ table: table.id })}>{table.label} (table)</option>
+              <For each={tableRevisions(table.id)}>{revision =>
+                <option value={JSON.stringify({ table: table.id, revision: revision.id })}>{inputLabels()?.get(revision.id) ?? table.label}</option>
+              }</For>
+            </>
+            }</For></Show>
+            <For each={candidateNodes()}>{node =>
+              <For each={compatiblePorts(node)}>{item =>
+                <option value={JSON.stringify({ node: node.id, port: item.id })}>{nodeLabelWithNumber(props.project, node.id, `${node.label} · ${item.label}`)}</option>
+              }</For>
+            }</For>
+          </select>
+        </label>
+        <GraphPickButton controller={props.graphPick} fieldLabel={port.label}
+          acceptsRevision={port.type === 'table' ? () => true : undefined}
+          compatiblePorts={compatiblePorts}
+          onPickRevision={revision => setBindings(current => current.map((old, position) => position === index()
+            ? JSON.stringify({ table: revision.tableId, revision: revision.id }) : old))}
+          onPickNode={(node, item) => setBindings(current => current.map((old, position) => position === index()
+            ? JSON.stringify({ node: node.id, port: item.id }) : old))}
+          returnFocus={() => select} />
+      </div>;
+    }}</For>
     <label>Output type <select value={output()} onChange={event => setOutput(event.currentTarget.value as PortType)}>
       <For each={tableOutput(props.operation) ? ['table'] : numericTypes}>{type => <option value={type}>{type}</option>}</For>
     </select></label>

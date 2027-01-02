@@ -82,7 +82,7 @@ function canonicalJson(content: unknown): string {
 }
 
 function fixtureSignature(project: Project): string {
-  const { tableGraph: _tableGraph, ...fixtureProject } = withoutLabel(project);
+  const { tableGraph: _tableGraph, nodeNumbering: _nodeNumbering, ...fixtureProject } = withoutLabel(project);
   const content = {
     ...fixtureProject,
     generators: project.generators?.map(withoutLabel),

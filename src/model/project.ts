@@ -2,6 +2,7 @@ import type { AuthoredParameters } from './authored-parameters.ts';
 import type { FormulaPayload } from './formula-types.ts';
 import type { GeneratorAsset, GeneratorBinding } from './generator.ts';
 import type { TableGraph } from './table-history.ts';
+import type { NodeNumbering } from './node-numbers.ts';
 
 declare const idBrand: unique symbol;
 type Id<Kind extends string> = string & { readonly [idBrand]: Kind };
@@ -106,6 +107,8 @@ export interface Program {
 export interface Project {
   readonly variables?: readonly ProjectVariable[];
   readonly settingsRevision?: number;
+  /** Project-wide display numbers for committed nodes; never used by execution references. */
+  readonly nodeNumbering?: NodeNumbering;
   readonly tableGraph?: TableGraph;
   readonly generators?: readonly GeneratorAsset[];
   readonly id: ProjectId;

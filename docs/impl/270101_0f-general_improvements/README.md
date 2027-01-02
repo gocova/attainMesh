@@ -1,6 +1,6 @@
 # General improvements for Graph, Table, and Inspector
 
-**Status** — Implementation plan for review. Application changes and new benchmark results are outside this planning pass.
+**Status** — Prompt 01 is implemented and verified in the working tree (uncommitted); Prompts 02–04 are pending. See the [stage ledger](STATUS.md) and [Prompt 01 evidence](01-progress.md). The 100× speed and whole-browser memory gates remain open.
 
 Use the [v0.5 common prompt](../COMMON-PROMPT-261227.md), the [operator lifecycle](../OPERATOR-LIFECYCLE-261227.md), and the [current performance review](../261230_16-memory_perf/current-performance-review.md). Execute one prompt at a time and record the actual results and remaining gates in this stage's `STATUS.md` as implementation progresses.
 

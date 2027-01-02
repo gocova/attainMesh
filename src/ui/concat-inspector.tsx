@@ -4,6 +4,7 @@ import { concatTables } from '../model/table-concat.ts';
 import { availableName, visibleCell, visibleColumns, type ConcatCommand } from '../model/table.ts';
 import type { TableTransformSettings } from './table-transform-inspector.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import GraphPickButton, { syncGraphInputSelect } from './graph-pick-button.tsx';
 
 function addOutputColumns(a: InputTable, current: ConcatCommand['columns'], sources: readonly InputTable['columns'][number][]) {
   const ids = new Set([...a.columns.map(column => column.id), ...current.map(item => item.output)]);
@@ -30,6 +31,11 @@ export default function ConcatInspector(props: TableTransformSettings & { close:
   const left = () => table(inputA()), right = () => table(inputB());
   const [selected, setSelected] = createSignal<ConcatCommand['columns']>(() => original?.mode === 'columns'
     ? original.columns : left() && right() ? addOutputColumns(left()!, [], visibleColumns(right()!)) : []);
+  const optionIds = createMemo(() => new Set(props.options.map(option => option.revision.id)));
+  let inputASelect!: HTMLSelectElement;
+  let inputBSelect!: HTMLSelectElement;
+  syncGraphInputSelect(() => inputASelect, inputA, () => props.options);
+  syncGraphInputSelect(() => inputBSelect, inputB, () => props.options);
   const [unmatchedNames, setUnmatchedNames] = createSignal<ConcatCommand['columns']>(original?.mode === 'append' ? original.columns : []);
   const [message, setMessage] = createSignal('');
   function defaults(a?: InputTable, b?: InputTable) {
@@ -79,8 +85,20 @@ export default function ConcatInspector(props: TableTransformSettings & { close:
   }}>
     <OperatorInspectorHeader title="Concat" cancel={props.close} submit disabled={!!preview().error} />
     <div class="group-inspector transform-fields">
-      <label>Input A<select value={inputA()} onChange={event => { const id = event.currentTarget.value; setA(id); defaults(table(id), right()); }}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
-      <label>Input B<select value={inputB()} onChange={event => { const id = event.currentTarget.value; setB(id); defaults(left(), table(id)); }}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+      <div class="input-with-pick">
+        <label>Input A<select ref={inputASelect} onChange={event => { const id = event.currentTarget.value; setA(id); defaults(table(id), right()); }}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+        <GraphPickButton controller={props.graphPick} fieldLabel="Input A"
+          acceptsRevision={revision => optionIds().has(revision.id)}
+          onPickRevision={revision => { setA(revision.id); defaults(table(revision.id), right()); }}
+          returnFocus={() => inputASelect} />
+      </div>
+      <div class="input-with-pick">
+        <label>Input B<select ref={inputBSelect} onChange={event => { const id = event.currentTarget.value; setB(id); defaults(left(), table(id)); }}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+        <GraphPickButton controller={props.graphPick} fieldLabel="Input B"
+          acceptsRevision={revision => optionIds().has(revision.id)}
+          onPickRevision={revision => { setB(revision.id); defaults(left(), table(revision.id)); }}
+          returnFocus={() => inputBSelect} />
+      </div>
       <label>Mode<select value={mode()} onChange={event => { setMode(event.currentTarget.value as 'append' | 'columns'); setMessage(''); }}><option value="append">Append rows</option><option value="columns">Add columns side by side</option></select></label>
       <Show when={left() && right()}><Show when={mode() === 'append'} fallback={<fieldset><legend>Input B columns</legend><p>Rows pair by committed position. Use Join Tables to match a business key.</p><For each={visibleColumns(right()!)}>{column => <div>
         <label><input type="checkbox" checked={selected().some(item => item.source === column.id)} onChange={event => toggle(column, event.currentTarget.checked)} /> Include {column.label}</label>

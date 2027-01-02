@@ -194,7 +194,7 @@ test('minimum and maximum preview, apply, export, reopen and edit through both G
 
   // Reopen through the Inspector and add an Average next to the extrema.
   const graph = page.getByRole('region', { name: 'Node editor' });
-  await graph.getByRole('button', { name: 'Source revision 1 Table source extrema', exact: true }).click();
+  await graph.getByRole('button', { name: /^Source revision 1 Table source #\d+ extrema$/, exact: true }).click();
   await expect(form).toHaveCount(0);
   await graph.getByRole('button', { name: /Edit: group-by revision/ }).click();
   await expect(form.getByLabel('Aggregation function 4')).toHaveValue('min');

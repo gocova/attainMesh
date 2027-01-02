@@ -1,0 +1,7 @@
+# Set 270101_0f completion ledger
+
+- [x] [Prompt 01](01-node-identity-and-inspector.md) is implemented and verified in the working tree (uncommitted). Program and table lineage nodes share persisted project-wide numbers with deterministic legacy backfill and a monotonic non-reusing allocator. Non-teal badges, numbered input options, the folded sticky `Cancel | Inspector: <title> | Apply` / `Close` header, and **Pick from graph** with compatibility, cycle, port-choice, Escape, focus-return, and Apply semantics are in place. Typecheck, build, 285 unit tests and the affected Chromium suites passed; captured replay passed for formulas, generated columns, active draws, worlds, fixed broadcast, and the browser journey. Stage-start controls show no reproducible regression; the 100× speed and whole-browser memory gates remain open. Bundle sizing was skipped as requested; no commit was made and Prompt 02 was not started. [Plan, evidence, performance, and limitations](01-progress.md)
+- [x] Independent Prompt 01 review fixed cycle filtering and input preservation in saved Join graph picking, enabled background panning, and connected the multi-port unit test to shared production behavior. Typecheck, build, 40 affected unit tests, 41 Chromium cases and the captured-replay browser journey passed. The timing recheck and remaining limits are in the [review evidence](01-progress.md#independent-review).
+- [ ] [Prompt 02](02-node-removal-and-repair.md) — pending.
+- [ ] [Prompt 03](03-table-workflows.md) — pending.
+- [ ] [Prompt 04](04-operators.md) — pending.

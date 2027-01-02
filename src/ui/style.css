@@ -53,8 +53,16 @@ button[data-action]:disabled { opacity: .55; cursor: default; }
 .tree-item[aria-current] { background: #d7f0e9; color: #124f52; font-weight: 700; }
 .empty { font-size: 12px; padding-left: 8px; }
 .graph-node { display: grid; gap: 4px; min-width: 180px; text-align: left; box-shadow: 0 3px 12px #1a4a5312; }
-.graph-node[aria-pressed=true] { border: 2px solid var(--teal); background: #effaf7; }
+.graph-node[aria-pressed=true] { border: 2px solid #4c5fd5; background: #eef1ff; }
+.graph-node[data-input-warning="true"] { background: #fff8e8; box-shadow: inset 0 0 0 2px #c2760a, 0 3px 12px #1a4a5312; }
 .graph-node small { color: #708591; }
+.node-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.75em; padding: 0 .38em; border: 1px solid #b6c2dc; border-radius: 999px; background: #e9eef8; color: #243a63; font-size: 10px; font-weight: 750; line-height: 1.55; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; order: 1; }
+.operator-label > .node-name { order: 2; min-width: 0; }
+.graph-node[aria-pressed=true] .node-badge { border-color: #9aa8e8; background: #dfe3ff; color: #23308f; }
+.graph-node[data-input-warning="true"] .node-badge { border-color: #d97706; background: #ffedd5; color: #8a3b00; }
+.graph-node[data-pick-compatible="true"] { outline: 3px solid #4c5fd5; outline-offset: 2px; }
+.graph-node[data-pick-compatible="false"] { opacity: .45; cursor: not-allowed; }
+.graph-node[disabled] { opacity: .45; cursor: not-allowed; }
 .results { margin-top: auto; min-height: 70px; }
 .table-workspace { margin-bottom: 0; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .results .panel-title { flex-wrap: wrap; }
@@ -230,14 +238,23 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 .group-inspector fieldset label { display: block; }
 .group-inspector :is(input:not([type=checkbox]), select) { min-width: 0; width: 100%; padding: 6px; font: inherit; }
 .group-inspector textarea { width: 100%; min-width: 0; font: inherit; }
+.inspector { container-type: inline-size; }
 .transform-header {
-  position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 60px minmax(0, 1fr) 60px; align-items: center;
+  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center;
   gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); background: white;
 }
 .transform-inspector .transform-header { margin: -18px -18px 0; padding: 12px; }
-.transform-header h2 { margin: 0; text-align: center; overflow-wrap: anywhere; }
-.transform-header button { justify-self: start; padding: 4px 8px; }
-.transform-header button:last-child { justify-self: end; }
+.transform-header h2 { margin: 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 2px; white-space: nowrap; overflow: hidden; }
+.inspector-heading-prefix { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #526776; font-weight: 600; }
+.inspector-heading-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transform-header h2 .operator-icon { flex: none; }
+.transform-header button { white-space: nowrap; min-height: 32px; padding: 4px 8px; }
+.transform-header button[data-action="cancel"], .transform-header button[data-action="close"] { justify-self: start; }
+.transform-header button[data-action="apply"] { justify-self: end; }
+.transform-header-spacer { min-width: 58px; }
+@container (max-width: 330px) {
+  .inspector-heading-prefix { display: none; }
+}
 .transform-fields { gap: 12px; }
 .transform-fields p, .transform-fields h3 { margin: 0; }
 .transform-fields fieldset { min-width: 0; margin: 0; }
@@ -251,6 +268,13 @@ button > .operator-icon:not(:only-child), label > .operator-icon { margin-inline
 @media (max-width: 960px) {
   .table-transform-panel { max-height: 55dvh; }
 }
+.input-with-pick { display: grid; gap: 6px; min-width: 0; }
+.input-with-pick > label { min-width: 0; }
+.graph-pick-button { justify-self: start; padding: 4px 8px; font-size: 12px; }
+.graph-pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; align-self: stretch; margin: 8px 0; padding: 8px 10px; border: 1px solid #9aa8e8; border-radius: 7px; background: #eef1ff; color: #1f2f63; }
+.graph-pick-bar p { flex: 1 1 180px; margin: 0; font-size: 12px; }
+.graph-pick-bar button { padding: 4px 8px; font-size: 12px; }
+.graph-port-choice { background: white; border-color: #4c5fd5; }
 .filter-inspector { gap: 12px; border-left: 3px solid var(--line); padding-left: 12px; }
 .filter-inspector:focus-within { border-left-color: var(--teal); }
 .filter-inspector h2, .filter-inspector dl, .filter-inspector dd, .filter-inspector p { margin: 0; }

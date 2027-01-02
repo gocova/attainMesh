@@ -5,8 +5,9 @@ import type { TableRevision } from '../model/table-history.ts';
 import { createJoinPreflight } from '../application/join-preflight.ts';
 import { calculationDependencies, isCalculatedColumn, isInternalColumn, resizeColumnSelection, validateResizeSize, validateSortKeys, visibleCell, visibleColumns, type ConcatCommand, type JoinCommand, type JoinRule, type ResizeCommand, type TableCommand } from '../model/table.ts';
 import ConcatInspector from './concat-inspector.tsx';
-import { OperatorIcon } from './operator-icons.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
+import GraphPickButton, { syncGraphInputSelect } from './graph-pick-button.tsx';
+import type { GraphPickController } from './graph-picking.ts';
 
 type SortCommand = Extract<TableCommand, { kind: 'sort-rows' }>;
 type Command = ResizeCommand | JoinCommand | SortCommand | ConcatCommand;
@@ -19,6 +20,8 @@ export type TableTransformSettings = {
   command?: Command;
   save: (command: Command, inputA: string, inputB: string, branch?: boolean) => void;
   cancel: () => void;
+  graphPick?: GraphPickController;
+  graphPickExcluded?: () => ReadonlySet<string>;
 };
 
 const title = (kind: Command['kind']) => kind === 'resize' ? 'Resize Table' : kind === 'join' ? 'Join Tables' : kind === 'concat' ? 'Concat' : 'Sort rows';
@@ -43,6 +46,9 @@ function SortEditor(props: TableTransformSettings & { close: () => void }) {
     catch (cause) { return cause instanceof Error ? cause.message : 'Invalid sort keys.'; }
   });
   const change = (index: number, update: Partial<SortCommand['keys'][number]>) => setKeys(current => current.map((key, i) => i === index ? { ...key, ...update } : key));
+  const optionIds = createMemo(() => new Set(props.options.map(option => option.revision.id)));
+  let inputSelect!: HTMLSelectElement;
+  syncGraphInputSelect(() => inputSelect, input, () => props.options);
   return <section class="transform-inspector" aria-label="Table operator settings"><form onSubmit={event => {
     event.preventDefault();
     if (issue()) return;
@@ -51,7 +57,12 @@ function SortEditor(props: TableTransformSettings & { close: () => void }) {
   }}>
     <OperatorInspectorHeader title="Sort rows" cancel={props.close} submit disabled={!!issue()} />
     <div class="group-inspector transform-fields">
-      <label>Input A <select value={input()} onChange={event => setInput(event.currentTarget.value)}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+      <div class="input-with-pick">
+        <label>Input A <select ref={inputSelect} onChange={event => setInput(event.currentTarget.value)}><option value="">Select a table revision</option><For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For></select></label>
+        <GraphPickButton controller={props.graphPick} fieldLabel="Input A"
+          acceptsRevision={revision => optionIds().has(revision.id)}
+          onPickRevision={revision => setInput(revision.id)} returnFocus={() => inputSelect} />
+      </div>
       <fieldset><legend>Sort keys</legend><For each={keys().map((_, index) => index)}>{index => <div class="transform-rule">
         <label>Sort key {index + 1}<select value={keys()[index].column} onChange={event => change(index, { column: event.currentTarget.value as ColumnId })}><option value="">Choose a column</option><For each={table() ? visibleColumns(table()!) : []}>{column => <option value={column.id}>{column.label}</option>}</For></select></label>
         <label>Direction {index + 1}<select value={keys()[index].direction} onChange={event => change(index, { direction: event.currentTarget.value as 'ascending' | 'descending' })}><option value="ascending">Ascending</option><option value="descending">Descending</option></select></label>
@@ -72,8 +83,11 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
   const editingJoin = () => props.command?.kind === 'join';
   const originalJoin = () => props.command?.kind === 'join' ? props.command : undefined;
   const originalResize = () => props.command?.kind === 'resize' ? props.command : undefined;
-  const leftOptions = () => editingJoin()
-    ? props.options.filter(item => item.revision.tableId === tableAt(props.inputA)?.id) : props.options;
+  const leftOptions = createMemo(() => {
+    if (!editingJoin()) return props.options;
+    const tableId = tableAt(props.inputA)?.id;
+    return props.options.filter(item => item.revision.tableId === tableId);
+  });
   const [rows, setRows] = createSignal(() => String(props.command?.kind === 'resize' ? props.command.rows : left()?.rows.length ?? ''));
   const [columns, setColumns] = createSignal(() => {
     const table = left(), command = originalResize();
@@ -144,6 +158,31 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
   function updateRule(index: number, side: keyof JoinRule, value: string) {
     setRules(current => current.map((rule, position) => position === index ? { ...rule, [side]: value as ColumnId } : rule));
   }
+  const inputAIds = createMemo(() => new Set(leftOptions().map(option => option.revision.id)));
+  const inputBIds = createMemo(() => new Set(props.options.map(option => option.revision.id)));
+  const graphPickExcluded = createMemo(() => props.graphPickExcluded?.());
+  const acceptsGraphInput = (id: string, options: ReadonlySet<string>) =>
+    options.has(id) && !graphPickExcluded()?.has(id);
+  function chooseInputA(id: string) {
+    if (id === inputA()) return;
+    setInputA(id);
+    if (joining()) setRules(current => current.map(rule => ({ ...rule, left: blankRule.left })));
+    else {
+      setRows(String(tableAt(id)?.rows.length ?? ''));
+      const table = tableAt(id);
+      setColumns(String(table ? visibleColumns(table).length : ''));
+    }
+  }
+  function chooseInputB(id: string) {
+    if (id === inputB()) return;
+    setInputB(id);
+    setRules(current => current.map(rule => ({ ...rule, right: blankRule.right })));
+    setIncluded([]);
+  }
+  let inputASelect!: HTMLSelectElement;
+  let inputBSelect!: HTMLSelectElement;
+  syncGraphInputSelect(() => inputASelect, inputA, leftOptions);
+  syncGraphInputSelect(() => inputBSelect, inputB, () => props.options);
 
   function apply(branch: boolean) {
     const command = configuration().command;
@@ -162,21 +201,17 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
           <p class="muted">Apply updates this join and refreshes the steps that use it. Apply as branch creates a separate join and keeps the existing steps connected here.</p>
           <button type="button" disabled={!configuration().command} onClick={() => apply(true)}>Apply as branch</button>
         </Show>
-        <label>{joining() ? 'Table A' : 'Input revision'}
-          <select value={inputA()} onChange={event => {
-            const id = event.currentTarget.value;
-            setInputA(id);
-            if (joining()) setRules(current => current.map(rule => ({ ...rule, left: blankRule.left })));
-            else {
-              setRows(String(tableAt(id)?.rows.length ?? ''));
-              const table = tableAt(id);
-              setColumns(String(table ? visibleColumns(table).length : ''));
-            }
-          }}>
-            <option value="">Select a table revision</option>
-            <For each={leftOptions()}>{option => <option value={option.revision.id}>{option.label}</option>}</For>
-          </select>
-        </label>
+        <div class="input-with-pick">
+          <label>{joining() ? 'Table A' : 'Input revision'}
+            <select ref={inputASelect} onChange={event => chooseInputA(event.currentTarget.value)}>
+              <option value="">Select a table revision</option>
+              <For each={leftOptions()}>{option => <option value={option.revision.id}>{option.label}</option>}</For>
+            </select>
+          </label>
+          <GraphPickButton controller={props.graphPick} fieldLabel={joining() ? 'Table A' : 'Input revision'}
+            acceptsRevision={revision => acceptsGraphInput(revision.id, inputAIds())}
+            onPickRevision={revision => chooseInputA(revision.id)} returnFocus={() => inputASelect} />
+        </div>
         <Show when={joining()} fallback={
           <Show when={left()}>{table => <>
             <p>Current size: {count(table().rows.length, 'row')} × {count(visibleColumns(table()).length, 'column')}</p>
@@ -192,14 +227,15 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
             </p>}</Show>
           </>}</Show>
         }>
-          <label>Table B <select value={inputB()} onChange={event => {
-            setInputB(event.currentTarget.value);
-            setRules(current => current.map(rule => ({ ...rule, right: blankRule.right })));
-            setIncluded([]);
-          }}>
-            <option value="">Select a table revision</option>
-            <For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For>
-          </select></label>
+          <div class="input-with-pick">
+            <label>Table B <select ref={inputBSelect} onChange={event => chooseInputB(event.currentTarget.value)}>
+              <option value="">Select a table revision</option>
+              <For each={props.options}>{option => <option value={option.revision.id}>{option.label}</option>}</For>
+            </select></label>
+            <GraphPickButton controller={props.graphPick} fieldLabel="Table B"
+              acceptsRevision={revision => acceptsGraphInput(revision.id, inputBIds())}
+              onPickRevision={revision => chooseInputB(revision.id)} returnFocus={() => inputBSelect} />
+          </div>
           <Show when={left() && right()}>
             <fieldset class="transform-rules">
               <legend>Match rules</legend>
@@ -259,8 +295,11 @@ function TransformEditor(props: TableTransformSettings & { close: () => void }) 
   </section>;
 }
 
-export default function TableTransformInspector(props: { settings: TableTransformSettings; children?: JSX.Element }) {
-  const settings = () => props.settings;
+export default function TableTransformInspector(props: {
+  settings: TableTransformSettings; children?: JSX.Element; closeInspector?: () => void; graphPick?: GraphPickController;
+}) {
+  const settings = (): TableTransformSettings => ({ ...props.settings, graphPick: props.settings.graphPick ?? props.graphPick });
+  const closeView = () => props.closeInspector?.();
   const [editing, setEditing] = createSignal(!settings().command);
   const [openedJoin, setOpenedJoin] = createSignal<TableTransformSettings>();
   const editorSettings = () => openedJoin() ?? settings();
@@ -282,10 +321,9 @@ export default function TableTransformInspector(props: { settings: TableTransfor
     setOpenedJoin(undefined);
   }
   return <Show when={editing()} fallback={<>
-    <div class="panel-title"><strong>Inspector</strong></div>
     {props.children}
     <section class="group-inspector" aria-label="Table operator settings">
-      <h2 class="operator-label"><OperatorIcon operation={`table.${settings().kind}`} />{title(settings().kind)}</h2>
+      <OperatorInspectorHeader title={title(settings().kind)} operation={`table.${settings().kind}`} close={closeView} />
       <p>{settings().kind === 'join' ? 'Table A' : 'Input'}: {labelFor(settings(), settings().inputA)}</p>
       <Show when={settings().kind === 'join' || settings().kind === 'concat'}><p>Table B: {labelFor(settings(), settings().inputB)}</p></Show>
       <Show when={resize()}>{command => <p>{count(command().rows, 'row')} × {count(resizeWidth(settings().options.find(item => item.revision.id === settings().inputA)?.revision.table, command()), 'column')}</p>}</Show>

@@ -18,3 +18,10 @@ export async function addBlankColumn(page: Page, name: string, type = 'text', cu
   if (currency) await form.getByLabel('New column currency').fill(currency);
   await form.getByRole('button', { name: 'Add column', exact: true }).click();
 }
+export async function selectOptionContaining(select: Locator, text: string) {
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const option = select.locator('option').filter({ hasText: new RegExp("^([#][0-9]+ · )?" + escaped + "$") });
+  const value = await option.getAttribute('value');
+  if (value === null) throw new Error(`No option containing ${JSON.stringify(text)}.`);
+  await select.selectOption(value);
+}

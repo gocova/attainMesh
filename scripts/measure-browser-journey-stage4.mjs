@@ -11,7 +11,7 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const executablePath = process.env.CHROME_BIN;
 if (!executablePath) throw new Error('Set CHROME_BIN to the Chromium executable path.');
 
-const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
 });
 let previewLog = '';
@@ -46,6 +46,13 @@ async function sampleBrowserRss(session, signal) {
   return samples;
 }
 const cell = (grid, x, y) => grid.locator(`[data-rgcol="${x}"][data-rgrow="${y}"]`);
+async function selectOptionContaining(select, text) {
+  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const option = select.locator('option').filter({ hasText: new RegExp("^([#][0-9]+ · )?" + escaped + "$") });
+  const value = await option.getAttribute('value');
+  if (value === null) throw new Error(`No option containing ${JSON.stringify(text)}.`);
+  await select.selectOption(value);
+}
 const previewCell = (preview, x, y) => preview.getByRole('gridcell').and(cell(preview, x, y));
 async function assertRenderedRows(preview) {
   await expect(preview.getByRole('status')).toContainText('Rows 1–3 of 3');
@@ -124,7 +131,7 @@ try {
   await phase('joinSetup', async () => {
     await page.getByRole('button', { name: 'Add join tables' }).click();
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
-    await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'notes · Revision 1' });
+    await selectOptionContaining(inspector.getByRole('combobox', { name: 'Table B', exact: true }), 'notes · Revision 1');
     await inspector.getByRole('combobox', { name: 'Column A 1', exact: true }).selectOption({ label: 'Source ID' });
     await inspector.getByRole('combobox', { name: 'Column B 1', exact: true }).selectOption({ label: 'ID' });
     await inspector.getByRole('checkbox', { name: 'Note', exact: true }).check();
@@ -142,7 +149,7 @@ try {
     await page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Join Tables revision/ }).click();
     const inspector = page.getByRole('complementary', { name: 'Inspector' });
     await inspector.getByRole('button', { name: 'Edit settings' }).click();
-    await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'notes · Revision 2' });
+    await selectOptionContaining(inspector.getByRole('combobox', { name: 'Table B', exact: true }), 'notes · Revision 2');
     await inspector.getByRole('combobox', { name: 'Column B 1', exact: true }).selectOption({ label: 'ID' });
     await inspector.getByRole('checkbox', { name: 'Note', exact: true }).check();
     await inspector.getByRole('button', { name: 'Apply', exact: true }).click();

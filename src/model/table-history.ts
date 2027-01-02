@@ -1,5 +1,6 @@
 import type { Cell, Column, Draft, InputTable, NodeId, RowKey, TableId } from './project.ts';
 import type { TableCommand } from './table.ts';
+import type { NodeNumbering } from './node-numbers.ts';
 
 export interface RowSet { readonly keys: readonly RowKey[] }
 export interface ColumnVersion { readonly id: string; readonly column: Column; readonly values: readonly (Cell | undefined)[] }
@@ -42,14 +43,16 @@ export function isSourceEditLineage(graph: TableGraph, tableId: TableId, revisio
   }
   return false;
 }
-export function revisionLabels(graph: TableGraph): ReadonlyMap<string, string> {
+export function revisionLabels(graph: TableGraph, numbering?: NodeNumbering): ReadonlyMap<string, string> {
   const counts = new Map<TableId, number>();
   const names = new Map(graph.nodes.map(node => [node.id, node.label]));
   return new Map(graph.revisions.map(revision => {
-    const number = (counts.get(revision.tableId) ?? 0) + 1;
-    counts.set(revision.tableId, number);
+    const revisionNumber = (counts.get(revision.tableId) ?? 0) + 1;
+    counts.set(revision.tableId, revisionNumber);
     const name = names.get(revision.nodeId);
-    return [revision.id, [revision.table.label, name, `Revision ${number}`].filter(Boolean).join(' · ')];
+    const nodeNumber = numbering?.numbers[revision.nodeId];
+    const prefix = typeof nodeNumber === 'number' && Number.isSafeInteger(nodeNumber) && nodeNumber > 0 ? [`#${nodeNumber}`] : [];
+    return [revision.id, [...prefix, revision.table.label, name, `Revision ${revisionNumber}`].filter(Boolean).join(' · ')];
   }));
 }
 

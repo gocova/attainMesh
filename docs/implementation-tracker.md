@@ -4,14 +4,19 @@ This tracks prepared and executed prompts for the AttainMesh [v0.5 roadmap](impl
 
 ## v0.5 · Set 270101_0f · General improvements
 
-**Status** — Implementation prompts prepared. Application changes and performance verification are pending.
+**Status** — Prompt 01 is implemented and independently reviewed in the working tree. Prompts 02–04 are pending.
 
 | Prompt | Planned change |
 | --- | --- |
-| [01. Node badges, Inspector header, and graph input picking](impl/270101_0f-general_improvements/01-node-identity-and-inspector.md) | Share stable node numbers across both node kinds, consolidate Inspector headers, and let users pick compatible graph inputs. |
+| [01. Node badges, Inspector header, and graph input picking](impl/270101_0f-general_improvements/01-node-identity-and-inspector.md) | Implemented. Shared project-wide numbers, non-teal badges, folded sticky Inspector headers, and **Pick from graph** for revision and program inputs. |
 | [02. Node removal and consumer repair](impl/270101_0f-general_improvements/02-node-removal-and-repair.md) | Start with confirmed deletion of unused nodes. Follow with single-node removal that highlights disconnected consumers until repair. |
 | [03. New table, CSV replacement, and world preview removal](impl/270101_0f-general_improvements/03-table-workflows.md) | Create sized tables in the Inspector, replace sources only when all affected live branches can refresh, and retire the dedicated preview while preserving active draw, simulation, and replay. |
 | [04. Operator improvements](impl/270101_0f-general_improvements/04-operators.md) | Add generated-value display precision, formula concatenation, text Contains, and a sortable Select columns Inspector. |
+
+- Prompt 01 stored `nodeNumbering { next, numbers }` as project display metadata with deterministic legacy backfill (table lineage nodes then program nodes) and non-reusing allocation. Badges and accessible names include `#N`; revision and program options show numbered labels; the shared sticky header adds `Inspector:` and `Close` for informational views; **Pick from graph** reveals the canvas and updates local drafts with compatibility, cycle, and multiple-port handling.
+- Review fixed graph picking for saved joins. It excludes the join's own output and downstream revisions, preserves the current match rules on reselect, and allows panning the background. The ordinary picker still supports creating a separate branch. The multi-output unit test now calls the same port selector as the Inspector. Operator guidance and action descriptions were preserved. No test-only production paths remained after review.
+- Independent verification passed typecheck, build, 40 affected Node tests, 41 affected Chromium tests, and the browser measurement journey through captured replay. The repeated workspace control showed overlapping timing ranges with slightly higher median times. The 100× speed and whole-browser memory objectives remain open, and interactive multi-output selection remains unverified in Chromium. [Stage ledger](impl/270101_0f-general_improvements/STATUS.md) and [Prompt 01 review evidence](impl/270101_0f-general_improvements/01-progress.md#independent-review).
+- Follow-up gives every **Pick from graph** dropdown the same selection synchronization. Chromium coverage checks manual switching after graph picks across table operators and program inputs, including both fields in Join and Concat. [Revision picker follow-up](impl/270101_0f-general_improvements/01-progress.md#revision-picker-follow-up).
 
 Compare surviving workflows against the stage-start baseline and preserve demonstrated fixture gains. The 100× speed and whole-browser memory objectives remain open. [Stage plan and performance gates](impl/270101_0f-general_improvements/README.md#speed-and-memory-gates)
 

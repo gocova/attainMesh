@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cell } from './grid-helpers';
+import { cell, selectOptionContaining } from './grid-helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -46,8 +46,7 @@ test('a new sort with the same input and settings creates a sibling', async ({ p
     .getByRole('button', { name: /Edit: sort-rows revision/ });
   for (let count = 1; count <= 2; count++) {
     await add.click();
-    await inspector.getByRole('combobox', { name: 'Input A', exact: true })
-      .selectOption({ label: 'Sample sources · Revision 1' });
+    await selectOptionContaining(inspector.getByRole('combobox', { name: 'Input A', exact: true }), 'Sample sources · Revision 1');
     await inspector.getByLabel('Sort key 1').selectOption({ label: 'Quota' });
     await inspector.getByRole('combobox', { name: 'Direction 1' }).selectOption('descending');
     await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -69,7 +68,7 @@ test('join requires two inputs and previews composite matches, blank values and 
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   const apply = inspector.getByRole('button', { name: 'Apply', exact: true });
   await expect(apply).toBeDisabled();
-  await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'notes · Revision 1' });
+  await selectOptionContaining(inspector.getByRole('combobox', { name: 'Table B', exact: true }), 'notes · Revision 1');
   await inspector.getByRole('combobox', { name: 'Column A 1', exact: true }).selectOption({ label: 'Source ID' });
   await inspector.getByRole('combobox', { name: 'Column B 1', exact: true }).selectOption({ label: 'ID' });
   await inspector.getByRole('button', { name: 'Add match rule' }).click();
@@ -90,7 +89,7 @@ test('join requires two inputs and previews composite matches, blank values and 
   await expect(cell(grid, 2, 1)).toHaveText('beta');
   await expect(cell(grid, 2, 2)).toHaveText('');
   const joins = page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Join Tables revision/ });
-  await expect(joins).toContainText('Table B: notes');
+  await expect(joins).toContainText(/Table B: #\d+ · notes/);
   await inspector.getByRole('button', { name: 'Edit settings' }).click();
   await apply.click();
   await expect(joins).toHaveCount(1);
@@ -110,7 +109,16 @@ test('join requires two inputs and previews composite matches, blank values and 
   await expect(joins).toHaveCount(1);
   await expect(grid.getByRole('button', { name: 'Sort Note', exact: true })).toHaveCount(0);
   await inspector.getByRole('button', { name: 'Edit settings' }).click();
-  await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'Renamed sources · Revision 2' });
+  const tableA = inspector.getByRole('combobox', { name: 'Table A', exact: true });
+  await tableA.locator('xpath=../..').getByRole('button', { name: 'Pick from graph' }).click();
+  await expect(joins).toBeDisabled();
+  const sourceNode = page.getByRole('region', { name: 'Node editor' })
+    .getByRole('button', { name: /Source revision 1.*Renamed sources/ });
+  await sourceNode.click();
+  await expect(tableA).toBeFocused();
+  await expect(inspector.getByRole('combobox', { name: 'Column A 1', exact: true })).toHaveValue('source-id');
+  await expect(apply).toBeEnabled();
+  await selectOptionContaining(inspector.getByRole('combobox', { name: 'Table B', exact: true }), 'Renamed sources · Revision 2');
   await inspector.getByRole('combobox', { name: 'Column B 1', exact: true }).selectOption({ label: 'Source ID' });
   await inspector.getByRole('combobox', { name: 'Column B 2', exact: true }).selectOption({ label: 'Quota' });
   await apply.click();
@@ -132,7 +140,7 @@ test('join and resize keep generated group keys out of the Inspector and grid', 
   await inspector.getByRole('button', { name: 'Apply grouping' }).click();
 
   await page.getByRole('button', { name: 'Add join tables' }).click();
-  await inspector.getByRole('combobox', { name: 'Table B', exact: true }).selectOption({ label: 'Sample sources · Revision 2' });
+  await selectOptionContaining(inspector.getByRole('combobox', { name: 'Table B', exact: true }), 'Sample sources · Revision 2');
   for (const side of ['A', 'B']) {
     const column = inspector.getByRole('combobox', { name: `Column ${side} 1`, exact: true });
     await expect(column.getByRole('option', { name: 'Group key' })).toHaveCount(0);
@@ -188,8 +196,8 @@ test('table and node names follow the same revisions into input selectors', asyn
   await expect(path.getByRole('button', { name: 'Counts by source' })).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: 'Add filter', exact: true }).click();
   const picker = inspector.getByRole('combobox', { name: 'Input revision', exact: true });
-  await expect(picker.locator('option:checked')).toHaveText('Sales roster · Counts by source · Revision 2');
-  await expect(picker.getByRole('option', { name: 'Sales roster · Revision 1', exact: true })).toHaveCount(1);
+  await expect(picker.locator('option:checked')).toHaveText(/^#\d+ · Sales roster · Counts by source · Revision 2$/);
+  await expect(picker.getByRole('option', { name: /^#\d+ · Sales roster · Revision 1$/, exact: true })).toHaveCount(1);
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   await path.getByRole('button', { name: 'Source', exact: true }).click();
   await expect(page.locator('revo-grid').getByRole('button', { name: 'Sort Source ID', exact: true })).toBeVisible();

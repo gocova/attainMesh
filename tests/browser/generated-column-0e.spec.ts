@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cell } from './grid-helpers';
+import { cell, selectOptionContaining } from './grid-helpers';
 
 async function importRoster(page: Page, rows: number) {
   await page.goto('/');
@@ -123,7 +123,7 @@ test('author, reopen, and replay Generate column from both workspace actions', a
   await page.getByRole('button', { name: 'Add multiply', exact: true }).click();
   await operator.getByLabel('Node name').fill('Squared draw');
   for (const port of ['Input 1', 'Input 2']) {
-    await operator.getByRole('combobox', { name: port, exact: true }).selectOption({ label: 'Projected draw · Output' });
+    await selectOptionContaining(operator.getByRole('combobox', { name: port, exact: true }), 'Projected draw · Output');
   }
   await operator.getByRole('button', { name: 'Apply operator' }).click();
   await expect(graph(page).getByRole('button', { name: /Squared draw/, pressed: true })).toBeVisible();

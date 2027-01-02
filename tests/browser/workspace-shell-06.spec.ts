@@ -37,7 +37,7 @@ test('home CSV import selects and exports exactly one source locally', async ({ 
   await expect(tree.getByRole('button', { name: 'Quarterly roster' })).toHaveAttribute('aria-current', 'true');
   await page.getByRole('button', { name: 'Add filter', exact: true }).click();
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await expect(inspector.getByRole('combobox', { name: 'Input revision' }).locator('option:checked')).toHaveText('Quarterly roster · Revision 1');
+  await expect(inspector.getByRole('combobox', { name: 'Input revision' }).locator('option:checked')).toHaveText(/^#\d+ · Quarterly roster · Revision 1$/);
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();

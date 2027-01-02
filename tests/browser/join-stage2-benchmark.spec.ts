@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { expect, test, type CDPSession } from '@playwright/test';
-import { cell } from './grid-helpers';
+import { cell, selectOptionContaining } from './grid-helpers';
 
 const runCommand = promisify(execFile);
 
@@ -36,7 +36,7 @@ test('join inspector preview and dependent refresh timing with generated payload
   await page.getByLabel('Active table').selectOption({label:'Sample sources'});
   await page.getByRole('button', {name:'Add join tables'}).click();
   const inspector=page.getByRole('complementary',{name:'Inspector'});
-  await inspector.getByRole('combobox',{name:'Table B',exact:true}).selectOption({label:'notes · Draw · Revision 2'});
+  await selectOptionContaining(inspector.getByRole('combobox',{name:'Table B',exact:true}), 'notes · Draw · Revision 2');
   await inspector.getByRole('combobox',{name:'Column A 1',exact:true}).selectOption({label:'Source ID'});
   await inspector.getByRole('combobox',{name:'Column B 1',exact:true}).selectOption({label:'ID'});
   await inspector.getByRole('checkbox',{name:'Note',exact:true}).check();

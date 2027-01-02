@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cell } from './grid-helpers';
+import { cell, selectOptionContaining } from './grid-helpers';
 
 async function setup(page: import('@playwright/test').Page, csv = 'Quota,Source ID,Note\n750,002,second\n500,001,first\n') {
   await page.goto('/');
@@ -20,7 +20,7 @@ test('append maps different column order, includes null-filled extras and reopen
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Concat revision/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Add concat', exact: true }).click();
-  await inspector.getByLabel('Input B').selectOption({ label: 'other · Revision 1' });
+  await selectOptionContaining(inspector.getByLabel('Input B'), 'other · Revision 1');
   await expect(inspector.getByRole('alert')).toContainText('Map all visible columns');
   await inspector.getByRole('checkbox', { name: 'Include unmatched columns' }).check();
   await expect(inspector.getByRole('region', { name: 'Concat preview' })).toContainText('4 rows × 3 columns');
@@ -31,9 +31,9 @@ test('append maps different column order, includes null-filled extras and reopen
   await expect(cell(grid, 2, 0)).toHaveText('');
   await expect(cell(grid, 2, 3)).toHaveText('first');
   const node = page.getByRole('region', { name: 'Node editor' }).getByRole('button', { name: /Concat revision/ });
-  await expect(node).toContainText('Table B: other');
+  await expect(node).toContainText(/Table B: #\d+ · other/);
   await inspector.getByRole('button', { name: 'Edit settings' }).click();
-  await expect(inspector.getByRole('combobox', { name: 'Input B', exact: true }).locator('option:checked')).toHaveText('other · Revision 1');
+  await expect(inspector.getByRole('combobox', { name: 'Input B', exact: true }).locator('option:checked')).toHaveText(/^#\d+ · other · Revision 1$/);
   await expect(inspector.getByLabel('Source ID from Input B').locator('option:checked')).toHaveText('Source ID');
   await expect(inspector.getByRole('checkbox', { name: 'Include unmatched columns' })).toBeChecked();
   await inspector.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -52,7 +52,7 @@ test('committed sorts pair matching employees while header sorting stays local',
   await page.getByLabel('Active table').selectOption({ label: 'Sample sources' });
   await sortCurrent();
   await page.getByRole('button', { name: 'Add concat', exact: true }).click();
-  await inspector.getByRole('combobox', { name: 'Input B', exact: true }).selectOption({ label: 'other · Revision 2' });
+  await selectOptionContaining(inspector.getByRole('combobox', { name: 'Input B', exact: true }), 'other · Revision 2');
   await inspector.getByLabel('Mode').selectOption('columns');
   await expect(inspector.getByRole('region', { name: 'Concat preview' })).toContainText('first');
   await inspector.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -73,7 +73,7 @@ test('conflicting names are unique and side-by-side edits survive switching mode
   await setup(page, 'Quota,Source ID,Source ID (B)\n750,003,third\n800,004,fourth\n');
   await page.getByRole('button', { name: 'Add concat', exact: true }).click();
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await inspector.getByLabel('Input B').selectOption({ label: 'other · Revision 1' });
+  await selectOptionContaining(inspector.getByLabel('Input B'), 'other · Revision 1');
   await inspector.getByLabel('Mode').selectOption('columns');
   const apply = inspector.getByRole('button', { name: 'Apply', exact: true });
   await expect(apply).toBeEnabled();
@@ -102,7 +102,7 @@ test('side-by-side pairs committed positions, resolves names, and replays genera
   await generator.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.getByRole('button', { name: 'Add concat', exact: true }).click();
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  await inspector.getByLabel('Input B').selectOption({ label: 'other · Revision 1' });
+  await selectOptionContaining(inspector.getByLabel('Input B'), 'other · Revision 1');
   await inspector.getByLabel('Mode').selectOption('columns');
   await inspector.getByLabel('Output name for Source ID').fill('Other employee');
   await expect(inspector.getByRole('region', { name: 'Concat preview' })).toContainText('2 rows × 6 columns');

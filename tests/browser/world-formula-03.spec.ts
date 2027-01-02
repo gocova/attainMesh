@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { cell, editCell } from './grid-helpers';
+import { cell, editCell, selectOptionContaining } from './grid-helpers';
 import { useFormula, chooseOperation, compactFormula, openStructuredMode, openTextMode, setFormulaText, setStructuredFormula, tokenButton } from './formula-helpers';
 
 const grid = (page: Page) => page.getByRole('treegrid', { name: 'Materialized table' });
@@ -136,7 +136,7 @@ test('generated draws are formula inputs in the picker, live preview and regular
   // The formula input picker can use the calculated revision while the grid still shows Draw.
   await page.getByRole('button', { name: 'Add column', exact: true }).click();
   await page.getByRole('button', { name: 'Calculated column', exact: true }).click();
-  await page.getByLabel('Input revision').selectOption({ label: 'plans · Revision 3' });
+  await selectOptionContaining(page.getByLabel('Input revision'), 'plans · Revision 3');
   await setStructuredFormula(page, '[Scaled] * 2');
   await expect(preview(calcForm(page)).getByRole('listitem')).toHaveText(expectedProduct(redrawn, quotas)
     .map(value => value === 'null' ? value : String(Number(value) * 2)));

@@ -11,6 +11,7 @@ import { concatTables } from './table-concat.ts';
 import type { RuntimeNodeInput } from '../core/unified.ts';
 import { addRevisionInput, executeAuthoring, lowerTableCommand } from '../compiler/table-compiler.ts';
 import { getTableRevision, isSourceEditLineage, type TableGraph, type TableNode, type TableRevision } from './table-history.ts';
+import { allocateNodeNumber, ensureNodeNumbering } from './node-numbers.ts';
 export { getTableRevision, isSourceEditLineage, revisionLabels, tableChildren } from './table-history.ts';
 export type { RowSet, ColumnVersion, TableRevision, TableNode, TableGraph } from './table-history.ts';
 export { compileTableLineage, captureProjectExecution, compileProjectExecution, planProjectExecution, tableExecutionSources } from '../compiler/table-compiler.ts';
@@ -149,15 +150,19 @@ export function renameGraphNode(draft: Draft, id: NodeId, name: string): Draft {
 export function seedTableGraph(draft: Draft, makeId: () => string): Draft {
   const original = draft.project.tableGraph;
   let graph = original ? restoreKeyVisibility(original) : { nodes: [], revisions: [], heads: {}, keyVisibilityVersion: 1 as const };
+  const addedNodeIds: NodeId[] = [];
   for (const table of draft.project.tables) {
     if (graph.heads[table.id]) continue;
     const revisionId = makeId(), nodeId = makeId() as NodeId;
     const revision = snapshot(table, revisionId, nodeId);
     graph = { ...graph, nodes: [...graph.nodes, { id: nodeId, tableId: table.id, output: revisionId, operation: 'source' }], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [table.id]: revisionId } };
+    addedNodeIds.push(nodeId);
   }
-  if (graph === original) return draft;
+  let project = ensureNodeNumbering(draft.project);
+  for (const nodeId of addedNodeIds) project = allocateNodeNumber(project, nodeId);
+  if (graph === original && project === draft.project) return draft;
   const heads = new Map(graph.revisions.filter(revision => graph.heads[revision.tableId] === revision.id).map(revision => [revision.tableId, revision.table]));
-  return { ...draft, project: { ...draft.project, tableGraph: graph, tables: draft.project.tables.map(table => heads.get(table.id) ?? table) } };
+  return { ...draft, project: { ...project, tableGraph: graph, tables: draft.project.tables.map(table => heads.get(table.id) ?? table) } };
 }
 export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: string, command: TableCommand, makeId: () => string, options?: { nodeId?: NodeId; label?: string; inputB?: string; replaceFilter?: boolean; replaceCalculation?: boolean; replaceGroup?: boolean; replaceCells?: boolean }): Draft {
   const graph = draft.project.tableGraph;
@@ -242,8 +247,9 @@ export function commitTableCommand(draft: Draft, tableId: TableId, selectedId: s
   const label = options?.label ?? (input !== selected ? previousNode?.label : undefined);
   const node: TableNode = { id: nodeId, ...(label && { label }), tableId, input: inputId, ...(right ? { inputB: right.id } : {}), output: revisionId, operation: stored.kind, command: stored };
   const otherDiagnostics = draft.diagnostics.filter(d => !isCalculationWarning(d) || !d.location || !('table' in d.location) || d.location.table !== tableId);
+  const numbered = allocateNodeNumber(draft.project, nodeId);
   return { ...draft, revision: (draft.revision + 1) as Revision, diagnostics: [...otherDiagnostics, ...calculationWarnings(table)],
-    project: { ...draft.project, tables: draft.project.tables.map(item => item.id === tableId ? table : item),
+    project: { ...numbered, tables: numbered.tables.map(item => item.id === tableId ? table : item),
       tableGraph: { ...graph, nodes: [...graph.nodes, node], revisions: [...graph.revisions, revision], heads: { ...graph.heads, [tableId]: revisionId } } } };
 }
 export function updateTableJoin(draft: Draft, nodeId: NodeId, inputA: string, inputB: string, command: JoinCommand): Draft {

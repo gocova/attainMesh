@@ -1,5 +1,5 @@
 import GenerateColumnInspector, { type GenerateSettings } from './generated-column-inspector.tsx';
-import { createSignal, For, Show } from 'solid-js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import type { GeneratorAsset, GeneratorCommand } from '../model/generator.ts';
 import type { ColumnId, InputTable, Node, ProjectVariable, Revision, RowKey } from '../model/project.ts';
 import type { ReplayValue, SimulationManifest } from '../services/simulation-protocol.ts';
@@ -12,11 +12,13 @@ import { tableCommandEditorMode, type tableCommandDraft } from './operator-catal
 import type { TableCommand } from '../model/table.ts';
 import { isCalculatedColumn, isInternalColumn, orderWithInternalColumns, visibleColumns } from '../model/table.ts';
 import GeneratorEditor, { type GeneratorSourceOption } from './generator-editor.tsx';
-import { OperatorIcon } from './operator-icons.tsx';
 import TableTransformInspector, { type TableTransformSettings } from './table-transform-inspector.tsx';
 import OperatorInspectorHeader from './operator-inspector-header.tsx';
 import { operatorDetails } from './operator-catalog.ts';
 import CalculatedColumnInspector, { type CalculateColumnSettings } from './calculated-column-inspector.tsx';
+import type { GraphPickController } from './graph-picking.ts';
+import GraphPickButton, { syncGraphInputSelect } from './graph-pick-button.tsx';
+import { nodeNumber, nodeNumberLabel, type NodeNumbering } from '../model/node-numbers.ts';
 
 type RowCommand = (Omit<Extract<TableCommand, { kind: 'add-row' }>, 'rowId'> | { kind: 'remove-row' }) & { rowId: string };
 
@@ -124,6 +126,9 @@ export default function Inspector(props: {
   tableTransform?: TableTransformSettings;
   generate?: GenerateSettings;
   tableInputPicker?: { title: string; selected: string; options: readonly { id: string; label: string }[]; change: (id: string) => void; cancel: () => void };
+  closeInspector?: () => void;
+  nodeNumbering?: NodeNumbering;
+  graphPick?: GraphPickController;
   filterHandoff?: (output?: InputTable) => void;
   operator?: Omit<ComponentProps<typeof OperatorInspector>, 'cancel'> & { cancel?: () => void };
   saveGroup: (command: Extract<TableCommand, { kind: 'group-by' }>) => void;
@@ -131,12 +136,22 @@ export default function Inspector(props: {
 }) {
   const [reset, setReset] = createSignal(0);
   const discard = () => setReset(value => value + 1);
-  const inputPicker = () => <Show when={props.tableInputPicker}>{picker =>
-    <label>Input revision <select value={picker().selected} onChange={event => picker().change(event.currentTarget.value)}>
-      <option value="">Select a table revision</option>
-      <For each={picker().options}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
-    </select></label>
-  }</Show>;
+  const close = () => props.closeInspector?.();
+  const pickerIds = createMemo(() => new Set((props.tableInputPicker?.options ?? []).map(option => option.id)));
+  const inputPicker = () => <Show when={props.tableInputPicker}>{picker => {
+    let select!: HTMLSelectElement;
+    syncGraphInputSelect(() => select, () => picker().selected, () => picker().options);
+    return <div class="input-with-pick">
+      <label>Input revision <select ref={select} onChange={event => picker().change(event.currentTarget.value)}>
+        <option value="">Select a table revision</option>
+        <For each={picker().options}>{revision => <option value={revision.id}>{revision.label}</option>}</For>
+      </select></label>
+      <GraphPickButton controller={props.graphPick} fieldLabel="Input revision"
+        acceptsRevision={revision => pickerIds().has(revision.id)}
+        onPickRevision={revision => picker().change(revision.id)}
+        returnFocus={() => select} />
+    </div>;
+  }}</Show>;
   const filterCommand = () => {
     const command = props.tableOperator?.command;
     return command && tableCommandEditorMode(command.kind) === 'filter' ? command as Extract<TableCommand, { kind: 'filter' }> : undefined;
@@ -163,7 +178,6 @@ export default function Inspector(props: {
   const configuring = () => props.generate || props.tableTransform || props.operator || props.group || props.tableOperator || props.calculation || props.tableInputPicker || props.asset;
   return <aside id="inspector" class={`side-panel inspector${configuring() ? ' table-transform-panel' : ''}`} aria-label="Inspector">
     <Show when={!props.tableTransform}>
-    <div class="panel-title"><strong>Inspector</strong></div>
     {worldReplay()}
     <Show when={props.generate?.key} keyed>{_key => <GenerateColumnInspector settings={props.generate!} />}</Show>
     <Show when={!props.tableOperator && !props.group && !props.calculation && props.tableInputPicker}>{picker =>
@@ -173,14 +187,14 @@ export default function Inspector(props: {
       </section>
     }</Show>
     <Show when={props.pendingCellBatch}>
-      <section aria-label="Table operator settings">
-        <h3>Edit cells</h3>
+      <section class="group-inspector" aria-label="Table operator settings">
+        <OperatorInspectorHeader title="Edit cells" close={close} />
         <p>Make your changes and apply them in the table editor.</p>
       </section>
     </Show>
     <Show when={props.pendingCellBatch ? undefined : props.cellBatch}>{batch =>
-      <section aria-label="Edit cells operator">
-        <h3>Edit cells</h3>
+      <section class="group-inspector" aria-label="Edit cells operator">
+        <OperatorInspectorHeader title="Edit cells" close={close} />
         <p>{batch().count} cell {batch().count === 1 ? 'edit' : 'edits'}</p>
         <button disabled={props.editingCells} onClick={() => batch().open()}>Edit batch</button>
       </section>
@@ -202,15 +216,18 @@ export default function Inspector(props: {
       }</Show>
     }</Show>
     <Show when={props.operator && JSON.stringify([props.operator.id, !!props.operator.node, reset()])} keyed>{_id =>
-      <OperatorInspector {...props.operator!} cancel={props.operator?.cancel ?? discard} />
+      <OperatorInspector {...props.operator!} cancel={props.operator?.cancel ?? discard} graphPick={props.graphPick} />
     }</Show>
     <Show when={!props.editingCells && props.group && JSON.stringify([props.group.key, reset()])} keyed>{_key => <GroupInspector input={props.group!.input}
       command={props.group!.command} save={props.saveGroup} cancel={props.group!.command ? discard : props.cancelGroup}
       inputPicker={props.tableInputPicker ? inputPicker() : undefined} />}</Show>
     <Show when={props.asset && JSON.stringify([props.asset.id, props.binding?.id])} keyed fallback={
       <Show when={props.node} fallback={<Show when={!props.generate && !props.group && !props.operator && !props.tableOperator && !props.calculation && !props.tableInputPicker && !props.cellBatch && !props.editingCells}><p class="muted">Select a graph node or generator to inspect it.</p></Show>}>{node => <>
-        <p class="eyebrow">NODE</p><h2 class="operator-label"><OperatorIcon operation={node().operation} />{node().label}</h2><p class="muted">{node().operation}</p>
-        <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
+        <section class="group-inspector" aria-label="Node details">
+          <OperatorInspectorHeader title={node().label} operation={node().operation} close={close} />
+          <p class="muted">{nodeNumberLabel(nodeNumber({ nodeNumbering: props.nodeNumbering }, node().id)) ? `${nodeNumberLabel(nodeNumber({ nodeNumbering: props.nodeNumbering }, node().id))} · ` : ''}{node().operation}</p>
+          <h3>Ports</h3><For each={node().ports}>{port => <p>{port.label} · {port.type} · {port.direction}</p>}</For>
+        </section>
       </>}</Show>
     }>
       {_id => <GeneratorEditor asset={props.asset!} assets={props.assets} variables={props.variables} binding={props.binding}
@@ -218,7 +235,7 @@ export default function Inspector(props: {
     </Show>
     </Show>
     <Show when={props.tableTransform?.key} keyed>{_key =>
-      <TableTransformInspector settings={props.tableTransform!}>{worldReplay()}</TableTransformInspector>
+      <TableTransformInspector settings={props.tableTransform!} closeInspector={props.closeInspector} graphPick={props.graphPick}>{worldReplay()}</TableTransformInspector>
     }</Show>
   </aside>;
 }
